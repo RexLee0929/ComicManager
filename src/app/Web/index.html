@@ -47,25 +47,27 @@ stroke-linecap:round;stroke-linejoin:round}
 /* 三栏铺满，页面本身永不滚动 */
 main{flex:1;display:grid;gap:11px;padding:0 11px 11px;
 grid-template-columns:minmax(310px,340px) minmax(310px,340px) minmax(0,1fr);overflow:hidden;min-height:0}
-main.scrape{grid-template-columns:minmax(272px,300px) minmax(300px,332px) minmax(0,1fr)}
+/* 刮削页只有两栏：设置搬进弹窗后，系列/候选拿回左栏，元数据与进度占右栏 */
+main.scrape{grid-template-columns:minmax(310px,370px) minmax(0,1fr)}
 .col{display:flex;flex-direction:column;gap:11px;min-height:0;min-width:0}
 /* 左栏面板多，窗口矮时在栏内滚动，不撑破整页（规范：滚动条只允许出现在面板内部） */
 .col.scroll{overflow-y:auto;overflow-x:hidden;padding-right:2px}
-.panel{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:11px 13px;flex:none;
-overflow:hidden}   /* 窗口矮的时候在面板边界裁掉，别让内容溢到页面外 */
+.panel{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:12px 14px;flex:none;
+overflow:hidden;box-shadow:0 1px 2px rgba(16,24,40,.035)}
+            /* 窗口矮的时候在面板边界裁掉，别让内容溢到页面外 */
 .col3 .panel{flex:1 1 0;min-height:0;display:flex;flex-direction:column}
 /* 需要「头部固定 + 列表自己滚」的面板：系列列表、搜索结果都用它 */
 .panel.stack{display:flex;flex-direction:column}
 .panel.stack>*:last-child{min-height:0}
 .act{margin-top:auto}
 
-h2{font-size:11.5px;font-weight:600;margin:0 0 8px;color:var(--dim);letter-spacing:.2px;
+h2{font-size:11.5px;font-weight:600;margin:0 0 8px;color:#6E6E6E;letter-spacing:.2px;
 display:flex;align-items:center;gap:6px}
 h2 .cnt{font-weight:400;color:var(--dim);margin-left:4px}
 h2 .rt{margin-left:auto;font-weight:400;font-size:11px;color:var(--dim)}
 .field{margin-bottom:9px}.field:last-child{margin-bottom:0}
 label.lbl{display:block;font-size:11.5px;color:var(--muted);margin-bottom:3px}
-input[type=text],input[type=number],select,textarea{width:100%;padding:5px 9px;border:1px solid #D9D9D9;
+input[type=text],input[type=number],input[type=password],select,textarea{width:100%;min-height:28px;padding:5px 9px;border:1px solid #D9D9D9;
 border-bottom-color:#B3B3B3;border-radius:4px;background:#FBFBFB;color:var(--ink);
 font-size:12.5px;font-family:inherit;outline:none;transition:.12s;user-select:text}
 select{padding:4px 6px;cursor:pointer}
@@ -89,6 +91,10 @@ cursor:pointer;color:var(--muted);transition:.12s;white-space:nowrap}
 .seg input:checked+label{background:#fff;color:var(--accent);font-weight:600;
 box-shadow:0 1px 1.5px rgba(0,0,0,.1)}
 .hint{font-size:11px;color:var(--dim);margin-top:3px;line-height:1.45}
+/* 只读的「标签 + 值」行：路径这类长文本用省略号，悬停看全 */
+.kvrow{display:flex;gap:8px;font-size:12px;line-height:1.65;min-width:0}
+.kvrow .k{color:var(--dim);flex:none;width:42px}
+.kvrow .v{color:var(--ink);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* 源目录列表：内部滚动，不超过 3 行 */
 .list{max-height:104px;overflow-y:auto;overflow-x:hidden;min-height:28px}
@@ -192,7 +198,8 @@ scrollbar-width:thin;scrollbar-color:#BFBFBF transparent}
 .form::-webkit-scrollbar-thumb{background:#C8C8C8;border-radius:5px;border:2px solid #FFF}
 .form::-webkit-scrollbar-thumb:hover{background:#A8A8A8}
 .form::-webkit-scrollbar-track{background:transparent}
-.grp{margin:0 0 8px}
+.grp{margin:0 0 10px}
+.grp:last-child{margin-bottom:0}
 .grp .gt{font-size:11px;color:var(--dim);font-weight:600;letter-spacing:.2px;margin:0 0 5px;
 padding-bottom:3px;border-bottom:1px solid var(--line2)}
 .fgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 9px}
@@ -201,7 +208,7 @@ padding-bottom:3px;border-bottom:1px solid var(--line2)}
 .fld.muted select,.fld.muted input{background:#F7F7F7}
 .fld label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px;
 overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fld input,.fld select,.fld textarea{font-size:12px;padding:3px 7px}
+.fld input,.fld select,.fld textarea{font-size:12px;padding:4px 8px}
 .fld textarea{height:52px}
 
 .pre{flex:1 1 0;min-height:56px;overflow:auto;background:#FAFAFA;border:1px solid var(--line);
@@ -272,6 +279,69 @@ box-shadow:0 8px 24px rgba(0,0,0,.14);opacity:0;transition:.16s}
 #confirm button{min-height:28px}
 #confirm button.danger{background:var(--err);border-color:var(--err);color:#fff;font-weight:600}
 #confirm button.danger:hover{background:var(--err-dark);border-color:var(--err-dark)}
+
+/* ------------------------------------------------------------------
+   设置页：与主界面同一套底色/描边/字体，左导航 + 右侧分组面板。
+   窗口变小的时候弹窗跟着缩，内容在 sdmain 里滚，按钮一律按内容宽度。
+   ------------------------------------------------------------------ */
+#settings{position:fixed;inset:0;z-index:120;display:none;align-items:center;justify-content:center;
+background:rgba(20,20,20,.28);backdrop-filter:blur(1px)}
+#settings.on{display:flex}
+.sdlg{width:min(860px,calc(100vw - 46px));height:min(556px,calc(100vh - 46px));
+background:var(--bg);border:1px solid var(--line);border-radius:10px;
+box-shadow:0 16px 48px rgba(0,0,0,.22);display:flex;flex-direction:column;overflow:hidden}
+.sdhead{height:44px;flex:none;display:flex;align-items:center;gap:10px;
+padding:0 14px;background:var(--card);border-bottom:1px solid var(--line)}
+.sdhead .sdt{font-size:13.5px;font-weight:600;color:var(--ink)}
+.sdhead .sdver{font-size:11px;color:var(--muted);padding:1px 7px;border:1px solid var(--line);
+border-radius:99px;background:#FAFAFA;flex:none}
+.sdhead .sdp{font-size:11px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;
+white-space:nowrap;max-width:52%}
+.sdhead button{width:auto;flex:none}
+.sdbody{flex:1 1 auto;display:flex;min-height:0;max-height:calc(100vh - 140px)}
+.sdnav{width:126px;flex:none;padding:9px 8px;display:flex;flex-direction:column;gap:3px;
+background:var(--card);border-right:1px solid var(--line)}
+.sdnav button{width:100%;min-height:30px;padding:5px 10px;text-align:left;font-size:12.5px;
+border-color:transparent;background:transparent;color:var(--muted);border-radius:6px}
+.sdnav button:hover{background:#F2F2F2;color:var(--ink);border-color:transparent}
+.sdnav button.on{background:var(--soft);color:var(--accent);border-color:transparent;font-weight:600}
+.sdmain{flex:1;min-width:0;overflow-y:auto;overflow-x:hidden;padding:12px 14px}
+/* 五个分组共用一套版式：卡片一张接一张，组内顺序统一为
+   标题 → 说明 → 字段 → 开关 → 提示 → 按钮行，间距全由这里定，标记里不写 inline margin */
+.ssec{display:none;flex-direction:column;gap:10px}
+.ssec.on{display:flex}
+.ssec .panel{flex:none;padding:12px 14px}
+.ssec .panel>h2{margin:0;display:flex;align-items:center;gap:6px}
+.ssec .panel>h2 .mini{margin-left:auto;float:none}
+.ssec .panel>*+*{margin-top:8px}
+.ssec .panel>h2+.hint,.ssec .panel>h2+.fld,.ssec .panel>h2+.row,
+.ssec .panel>h2+.fgrid,.ssec .panel>h2+.switches,.ssec .panel>h2+.list{margin-top:8px}
+.ssec .hint{margin-top:6px;line-height:1.55}
+.ssec .hint+.hint{margin-top:3px}
+.ssec .row>.hint{margin:0;flex:1;min-width:0}
+.ssec .fgrid.two{grid-template-columns:1fr 1fr}
+.ssec .fgrid{grid-template-columns:1fr 1fr}
+.ssec .list{max-height:96px}
+.ssec .grp{margin:10px 0 0;padding-top:9px;border-top:1px solid var(--line2)}
+.ssec .grp .gt{margin-bottom:5px}
+.ssec .seg{max-width:420px}
+.ssec .dbs{grid-template-columns:repeat(3,minmax(0,1fr));max-width:430px}
+.ssec .switches{max-width:none}
+.ssec .switch{justify-content:flex-start}
+/* 字符替换：一行 = 说明 + 下拉 + 右侧开关 */
+.ssec .rules{margin-top:9px;padding-top:8px;border-top:1px solid var(--line2)}
+.ssec .rule{gap:7px;min-height:30px}
+.ssec .rule .t{flex:none}
+.ssec .rule .to{font-size:11px;color:var(--dim);white-space:nowrap;flex:none}
+.ssec .rule select{width:78px;flex:none;height:26px;padding:2px 6px;font-size:12px}
+.ssec .rule .track{margin-left:auto}
+.ssec button{width:auto}
+.ssec .row>button{flex:none}
+.ssec button.wide{width:100%}
+/* 分组标题：一行标题 + 一句说明，替代原来只靠面板小标题的层级 */
+.sdesc{display:flex;align-items:baseline;gap:9px;padding:1px 3px}
+.sdesc b{font-size:13px;color:var(--ink);font-weight:600}
+.sdesc span{font-size:11.5px;color:var(--dim)}
 </style></head><body>
 
 <div id="app">
@@ -284,6 +354,7 @@ box-shadow:0 8px 24px rgba(0,0,0,.14);opacity:0;transition:.16s}
       <span class="tab" onclick="go('scrape')">出版漫画元数据刮削</span>
       <span class="sp"></span>
       <span class="tip">两个功能共用同一份源目录设置</span>
+      <span class="tab" onclick="settings()" title="设置（Ctrl+,）">设置</span>
     </div>
 
     <div class="home">
@@ -316,6 +387,7 @@ box-shadow:0 8px 24px rgba(0,0,0,.14);opacity:0;transition:.16s}
       <span class="tab" onclick="go('scrape')">出版漫画元数据刮削</span>
       <span class="sp"></span>
       <span class="tip" id="convTip"></span>
+      <span class="tab" onclick="settings()" title="设置（Ctrl+,）">设置</span>
     </div>
 
     <main>
@@ -331,17 +403,12 @@ box-shadow:0 8px 24px rgba(0,0,0,.14);opacity:0;transition:.16s}
         </div>
 
         <div class="panel">
-          <h2>源目录<span class="cnt" id="srcCount"></span></h2>
-          <div class="list" id="srcList"></div>
-          <button class="wide" onclick="addSrc('')">+ 添加目录</button>
-          <div class="hint" id="srcHint"></div>
-        </div>
-
-        <div class="panel">
-          <h2>输出目录</h2>
-          <div class="row">
-            <input type="text" id="out" class="grow" placeholder="例如 E:/temp/Library">
-            <button onclick="pick('out')">浏览</button>
+          <h2>目录<span class="cnt" id="pathCount"></span></h2>
+          <div class="kvrow"><span class="k">源目录</span><span class="v" id="pathSrc">未设置</span></div>
+          <div class="kvrow"><span class="k">输出</span><span class="v" id="pathOut">未设置</span></div>
+          <div class="row" style="margin-top:7px">
+            <button onclick="settings('convert')">修改目录</button>
+            <button onclick="pickOut()">换输出目录</button>
           </div>
         </div>
 
@@ -462,141 +529,46 @@ box-shadow:0 8px 24px rgba(0,0,0,.14);opacity:0;transition:.16s}
       <span class="tab on" onclick="go('scrape')">出版漫画元数据刮削</span>
       <span class="sp"></span>
       <span class="tip">Ctrl+E 打开选中漫画所在目录</span>
+      <span class="tab" onclick="settings()" title="设置（Ctrl+,）">设置</span>
     </div>
 
     <main class="scrape">
-      <!-- 第一栏：范围 / 来源 / 写入设置 -->
-      <section class="col scroll">
-        <div class="panel">
-          <h2>扫描范围<span class="cnt" id="scanCount"></span></h2>
-          <div class="list" id="scanList"></div>
-          <button class="wide" onclick="addScanSrc('')">+ 添加目录</button>
-          <div class="row" style="margin-top:6px" title="只扫 .cbz：CBR 是 RAR，改不了包内文件。">
-            <button class="grow" onclick="doScan()">扫描目录</button>
-            <button onclick="useConvertSources()">用转换页的</button>
-          </div>
-        </div>
-
-        <!-- 元数据：选哪些数据库、要不要互相补、要不要去别的库换 id -->
-        <div class="panel">
-          <h2>元数据</h2>
-          <div class="gt">数据库</div>
-          <div class="dbs" id="srcPick">
-            <label class="db" title="Bangumi：中文书名、出版社、卷数最全">
-              <input type="checkbox" data-src="bangumi"><i class="dot"></i><span class="nm">Bangumi</span></label>
-            <label class="db" title="MangaUpdates：作者、年份、类型最全">
-              <input type="checkbox" data-src="mangaupdates"><i class="dot"></i><span class="nm">MangaUpdates</span></label>
-            <label class="db" title="MangaDex：封面最清晰，简介多语言">
-              <input type="checkbox" data-src="mangadex"><i class="dot"></i><span class="nm">MangaDex</span></label>
-          </div>
-          <div class="hint">可多选；多选时按匹配度取最佳条目，再用勾选的源互相补空字段。</div>
-          <div class="switches one" style="margin-top:6px">
-            <div class="switch" title="选中的条目缺作者 / 出版社 / 分级这些字段时，去其他勾选的源找同名条目补上；已有值一律不动。">
-              <span class="t">从其他数据库补充</span>
-              <input type="checkbox" id="stFill"><label class="track" for="stFill"></label></div>
-          </div>
-          <button class="wide" style="margin-top:6px" id="btnExtra" onclick="doExternalIds()"
-                  title="对选中的、已经刮过（有原名或英文名）的系列，去 AniList / MAL / MangaBaka 反查 id，只补 id 不碰别的字段">
-            获取额外数据库 id<span id="extraCount"></span></button>
-          <div class="hint">只对已刮过、有<b>原名 / 英文名</b>的系列有效；AniList、MAL、MangaBaka 可直查，其余四家要 key。</div>
-        </div>
-
-        <!-- 写入：目标档位 + 产物开关 + 重命名 -->
-        <div class="panel">
-          <h2>写入</h2>
-          <div class="seg" id="stgTarget">
-            <input type="radio" name="starget" id="st_kc" value="kavitacustom"><label for="st_kc">Kavita Custom</label>
-            <input type="radio" name="starget" id="st_kav" value="kavita"><label for="st_kav">Kavita</label>
-            <input type="radio" name="starget" id="st_kom" value="komga"><label for="st_kom">Komga</label>
-          </div>
-          <div class="hint" id="stgHint" style="margin-top:3px"></div>
-          <div class="switches" style="margin-top:6px">
-            <div class="switch" title="写入前把原文件复制一份成 xxx.cbz.bak。只保留第一份，后面的写入不覆盖它。">
-              <span class="t">写前备份 .bak</span>
-              <input type="checkbox" id="stBackup"><label class="track" for="stBackup"></label></div>
-            <div class="switch" title="Kavita 系档位的写号规则：正传只写卷（Volume），话只写话（Number），两个字段不互相抄。单册里手动改过的册以手动值为准。切到 Kavita / Kavita Custom 档自动打开，可以手动关掉；Komga 档不生效。">
-              <span class="t">不写 Number</span>
-              <input type="checkbox" id="stSkipNum"><label class="track" for="stSkipNum"></label></div>
-            <div class="switch" title="番外的卷号写成 0（而不是清空），Number 按原有顺序保留 —— Specials 区里靠 Number 排序，也不会跟正传挤进同一张卷卡片。独立开关：关掉则番外卷号直接清空。Kavita Custom 档默认打开；Komga 档不生效。">
-              <span class="t">番外卷号占 0</span>
-              <input type="checkbox" id="stSpVolZero"><label class="track" for="stSpVolZero"></label></div>
-            <div class="switch" title="把来源站的封面下载成系列目录里的 cover.jpg。">
-              <span class="t">下载系列封面</span>
-              <input type="checkbox" id="stCover"><label class="track" for="stCover"></label></div>
-            <div class="switch" title="写 ComicInfo 的 SeriesGroup。Kavita 只认这个字段自动建「收藏」（Collections）——同 IP 的多部作品会归到一个收藏里；关掉就不写，Kavita 也不会自动建。">
-              <span class="t">生成收藏</span>
-              <input type="checkbox" id="stCollections"><label class="track" for="stCollections"></label></div>
-            <div class="switch" title="目录里已经有 cover.jpg 时也重新下载覆盖。">
-              <span class="t">覆盖已有封面</span>
-              <input type="checkbox" id="stCoverOver"><label class="track" for="stCoverOver"></label></div>
-          </div>
-          <div class="hint" style="margin-top:4px" id="presetHint"></div>
-          <div class="fgrid two" style="margin-top:6px">
-            <div class="fld"><label>封面版本</label>
-              <select id="stCoverPick" title="自动＝优先中文版，没有就用原版">
-                <option value="auto">自动</option>
-                <option value="zh">中文版</option>
-                <option value="original">原版</option>
-              </select></div>
-            <div class="fld"><label>封面尺寸</label>
-              <select id="stCoverW" title="下载后按这个宽度重编码成 JPEG">
-                <option value="0">原图</option>
-                <option value="800">800 宽</option>
-                <option value="1200">1200 宽</option>
-              </select></div>
-          </div>
-          <div class="row" style="align-items:center;margin-top:6px">
-            <span style="font-size:11.5px;color:var(--muted)">写入并发</span>
-            <span style="flex:1"></span>
-            <div style="width:62px" title="同时写入的系列数">
-              <input type="number" id="stThreads" min="1" max="8">
-            </div>
-          </div>
-
-          <details class="more" style="margin-top:7px">
-            <summary>按模板重命名文件夹与文件</summary>
-            <div style="margin-top:5px">
-              <input type="text" id="stRenTpl" placeholder="{series}/{prefix}{id}"
-                     title="第一段是文件夹的新名字，最后一段是文件名，不含扩展名">
-              <div class="hint" style="margin-top:3px">
-                <code>{series}</code> <code>{prefix}</code> <code>{id}</code> <code>{id3}</code>
-                <code>{vol}</code> <code>{num}</code> <code>{title}</code> <code>{year}</code>（不分大小写）<br>
-                <code>{prefix}</code> 是 V / SP，<code>{id}</code> 只有数字（两位 01），<code>{id3}</code> 三位（001），
-                想写成 V01 就用 <code>{prefix}{id}</code>。<br>
-                第一段 = 现有文件夹改成的名字，最后一段 = 每一本的文件名；<b>原地改名</b>，不会把书搬到别的文件夹。
-              </div>
-              <div class="row" style="margin-top:5px">
-                <button class="grow" onclick="doRename(true)">预览</button>
-                <button class="grow" onclick="doRename(false)">执行</button>
-              </div>
-            </div>
-          </details>
-        </div>
-      </section>
-
-      <!-- 第二栏：系列 / 候选 -->
+      <!-- 第一栏：系列 / 候选。扫描范围、数据库、写入设置都搬进了「设置」 -->
       <section class="col">
         <!-- 这两块必须自己是 flex 列：里面的 .slist / .cands 要靠 flex:1 + min-height:0
              才会出现内部滚动条。以前只是普通块，列表一长就把内容顶出可视区，滚不动也看不到。 -->
         <div class="panel stack" style="flex:1 1 0;min-height:0">
           <h2>系列<span class="cnt" id="seriesCount"></span><span class="rt" id="seriesHint"></span></h2>
-          <div class="row" style="margin-bottom:6px;align-items:center">
-            <button id="btnSelAll" class="mini" onclick="selectAllSeries()" title="全选 / 全不选">全选</button>
+          <div class="row" style="margin-bottom:6px;align-items:center;flex-wrap:wrap">
+            <button class="mini" onclick="doScan()" title="扫描设置里指定的目录，找出其中的 CBZ 系列">扫描目录</button>
+            <button class="mini" onclick="settings('meta')" title="设置扫描范围">扫描范围…</button>
             <span style="flex:1"></span>
+            <button id="btnSelAll" class="mini" onclick="selectAllSeries()" title="全选 / 全不选">全选</button>
             <button class="primary mini" id="btnAuto" onclick="doAutoScrape()"
                     title="对选中的系列：搜索 → 取匹配度最高的一条 → 拉详情（含每卷 ISBN）→ 直接写入">
               自动刮削<span id="autoCount"></span></button>
           </div>
           <div class="hint" style="margin:-2px 0 6px">点选一个；<b>Ctrl+点击</b>加选、<b>Shift+点击</b>选一段。</div>
           <div class="slist" id="seriesList"><div class="empty">先扫描目录</div></div>
+          <div class="row" style="margin-top:7px;flex:none;align-items:center">
+            <button class="mini" onclick="doRename(true)"
+                    title="按设置里的重命名模板预览结果，不动文件">重命名预览</button>
+            <button class="mini" onclick="doRename(false)"
+                    title="按设置里的模板原地改名，动文件前会先确认">执行重命名</button>
+            <span style="flex:1"></span>
+            <button class="mini" id="btnExtra" onclick="doExternalIds()"
+                    title="对选中的、已经刮过（有原名 / 英文名）的系列，去 AniList / MAL / MangaBaka 反查 id，只补 id 不碰别的字段；其余四家数据库要 key">获取额外数据库 id<span id="extraCount"></span></button>
+          </div>
         </div>
 
-        <div class="panel stack" style="flex:1 1 0;min-height:0">
+        <div class="panel stack" style="flex:1.3 1 0;min-height:0">
           <h2>搜索结果<span class="rt" id="candCount"></span></h2>
           <div class="row">
-            <input type="text" class="grow" id="term" placeholder="要查的系列名">
+            <input type="text" class="grow" id="term" placeholder="系列名，或粘贴条目链接"
+                   title="支持 Bangumi / MangaUpdates / MangaDex 的条目地址，粘贴后直接定位对应书籍">
             <button onclick="doSearch()" id="btnSearch">搜索</button>
           </div>
+          <div class="hint" style="margin:3px 0 0">可粘贴 Bangumi / MangaUpdates / MangaDex 条目链接直接取书；不需要勾选数据库。</div>
           <div class="cands" id="candList" style="margin-top:6px"><div class="empty">选中系列后搜索</div></div>
         </div>
       </section>
@@ -795,6 +767,280 @@ box-shadow:0 8px 24px rgba(0,0,0,.14);opacity:0;transition:.16s}
   </section>
 </div>
 
+
+<div id="settings">
+  <div class="sdlg">
+    <div class="sdhead">
+      <span class="sdt">设置</span>
+      <span class="sdver" id="aboutVer">…</span>
+      <span class="sdp" id="cfgPathHint"></span>
+      <span style="flex:1"></span>
+      <button class="mini" onclick="closeSettings()" title="Esc 也可以关闭">关闭</button>
+    </div>
+    <div class="sdbody">
+      <div class="sdnav">
+        <button class="on" data-sec="general" onclick="settingsTab('general')">通用</button>
+        <button data-sec="meta" onclick="settingsTab('meta')">元数据</button>
+        <button data-sec="write" onclick="settingsTab('write')">写入</button>
+        <button data-sec="convert" onclick="settingsTab('convert')">格式转换</button>
+        <button data-sec="api" onclick="settingsTab('api')">接口与认证</button>
+      </div>
+      <div class="sdmain" id="sdMain">
+
+        <section class="ssec on" id="sec-general">
+          <div class="sdesc"><b>通用</b><span>配置文件位置、日志与目录入口</span></div>
+          <div class="panel">
+            <h2>配置文件</h2>
+            <div class="hint">换位置后会把当前配置写到新文件，并在程序目录留一个 config.path 指针，下次启动照它找。空着保存 = 回程序目录。</div>
+            <div class="fld"><label>配置文件路径</label>
+              <div class="row">
+                <input type="text" class="grow" id="cfgPath" spellcheck="false" placeholder="默认在程序目录的 config.json">
+                <button onclick="pickConfigPath()">浏览</button>
+                <button class="primary" onclick="applyConfigPath()">应用</button>
+              </div>
+            </div>
+            <div class="row">
+              <button onclick="post({act:'open-config-dir'})">打开所在目录</button>
+              <button onclick="post({act:'open-appdir'})">打开程序目录</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h2>日志</h2>
+            <div class="hint">刮削每一步（搜索、补空、ISBN、写入）都会记一行，出问题先看这里。</div>
+            <div class="fld"><label>日志文件</label>
+              <input type="text" id="logPath" spellcheck="false" placeholder="默认在程序目录的 ComicManager.log">
+            </div>
+            <div class="switches one">
+              <div class="switch" title="关闭后只保留未捕获异常的崩溃日志，正常流程不再写文件。">
+                <span class="t">写日志到文件</span>
+                <input type="checkbox" id="logEnabled"><label class="track" for="logEnabled"></label></div>
+            </div>
+            <div class="hint">超过 4 MB 自动只留最后 1 MB。</div>
+            <div class="row">
+              <button onclick="post({act:'open-log'})">打开日志</button>
+              <button onclick="post({act:'clear-log-file'})">清空日志</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="ssec" id="sec-meta">
+          <div class="sdesc"><b>元数据</b><span>扫描哪些目录、用哪些数据库、要不要互相补字段</span></div>
+          <div class="panel">
+            <h2>扫描范围<span class="cnt" id="scanCount"></span></h2>
+            <div class="list" id="scanList"></div>
+            <button class="wide" onclick="addScanSrc('')">+ 添加目录</button>
+            <div class="row">
+              <button class="grow" onclick="doScan()"
+                      title="只扫 .cbz：CBR 是 RAR，改不了包内文件。">扫描目录</button>
+              <button onclick="useConvertSources()">用转换页的</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h2>数据库与补全</h2>
+            <div class="hint">可多选；按匹配度取最佳条目，再用勾选的源互相补空。默认严格校验错源，包内旧备注会被来源结果替换；确属同一作品但年份/卷号写法不同时，可开「宽松校验」重取详情。</div>
+            <div class="gt">数据库</div>
+            <div class="dbs" id="srcPick">
+              <label class="db" title="Bangumi：中文书名、出版社、卷数最全">
+                <input type="checkbox" data-src="bangumi"><i class="dot"></i><span class="nm">Bangumi</span></label>
+              <label class="db" title="MangaUpdates：作者、年份、类型最全">
+                <input type="checkbox" data-src="mangaupdates"><i class="dot"></i><span class="nm">MangaUpdates</span></label>
+              <label class="db" title="MangaDex：封面最清晰，简介多语言">
+                <input type="checkbox" data-src="mangadex"><i class="dot"></i><span class="nm">MangaDex</span></label>
+            </div>
+            <div class="switches">
+              <div class="switch" title="选中的条目缺作者 / 出版社 / 分级这些字段时，去其他勾选的源找同名条目补上；已有值一律不动。">
+                <span class="t">从其他数据库补充</span>
+                <input type="checkbox" id="stFill"><label class="track" for="stFill"></label></div>
+              <div class="switch" title="默认会拦住标题/作者/年份明显不符的条目。只有确认补的是同一作品、但年份或卷号写法不同时才打开；仍要求标题或作者有关联。">
+                <span class="t">宽松校验</span>
+                <input type="checkbox" id="stLoose"><label class="track" for="stLoose"></label></div>
+              <div class="switch" title="默认用来源结果替换包内旧元数据（只保留卷号、册号、语言、格式等本地事实）；打开后保留包内旧值，来源只补空字段。">
+                <span class="t">保留包内旧值</span>
+                <input type="checkbox" id="stKeepOld"><label class="track" for="stKeepOld"></label></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="ssec" id="sec-write">
+          <div class="sdesc"><b>写入</b><span>目标档位、产物开关、封面与重命名模板</span></div>
+          <div class="panel">
+            <h2>写入目标</h2>
+            <div class="seg" id="stgTarget">
+              <input type="radio" name="starget" id="st_kc" value="kavitacustom"><label for="st_kc">Kavita Custom</label>
+              <input type="radio" name="starget" id="st_kav" value="kavita"><label for="st_kav">Kavita</label>
+              <input type="radio" name="starget" id="st_kom" value="komga"><label for="st_kom">Komga</label>
+            </div>
+            <div class="hint" id="stgHint"></div>
+          </div>
+
+          <div class="panel">
+            <h2>产物与封面</h2>
+            <div class="switches">
+              <div class="switch" title="写入前把原文件复制一份成 xxx.cbz.bak。只保留第一份，后面的写入不覆盖它。">
+                <span class="t">写前备份 .bak</span>
+                <input type="checkbox" id="stBackup"><label class="track" for="stBackup"></label></div>
+              <div class="switch" title="Kavita 系档位的写号规则：正传只写卷（Volume），话只写话（Number），两个字段不互相抄。单册里手动改过的册以手动值为准。切到 Kavita / Kavita Custom 档自动打开，可以手动关掉；Komga 档不生效。">
+                <span class="t">不写 Number</span>
+                <input type="checkbox" id="stSkipNum"><label class="track" for="stSkipNum"></label></div>
+              <div class="switch" title="番外的卷号写成 0（而不是清空），Number 按原有顺序保留 —— Specials 区里靠 Number 排序，也不会跟正传挤进同一张卷卡片。独立开关：关掉则番外卷号直接清空。Kavita Custom 档默认打开；Komga 档不生效。">
+                <span class="t">番外卷号占 0</span>
+                <input type="checkbox" id="stSpVolZero"><label class="track" for="stSpVolZero"></label></div>
+              <div class="switch" title="把来源站的封面下载成系列目录里的 cover.jpg。">
+                <span class="t">下载系列封面</span>
+                <input type="checkbox" id="stCover"><label class="track" for="stCover"></label></div>
+              <div class="switch" title="写 ComicInfo 的 SeriesGroup。Kavita 只认这个字段自动建「收藏」（Collections）——同 IP 的多部作品会归到一个收藏里；关掉就不写，Kavita 也不会自动建。">
+                <span class="t">生成收藏</span>
+                <input type="checkbox" id="stCollections"><label class="track" for="stCollections"></label></div>
+              <div class="switch" title="目录里已经有 cover.jpg 时也重新下载覆盖。">
+                <span class="t">覆盖已有封面</span>
+                <input type="checkbox" id="stCoverOver"><label class="track" for="stCoverOver"></label></div>
+            </div>
+            <div class="hint" id="presetHint"></div>
+            <div class="fgrid two">
+              <div class="fld"><label>封面版本</label>
+                <select id="stCoverPick" title="自动＝优先中文版，没有就用原版">
+                  <option value="auto">自动</option>
+                  <option value="zh">中文版</option>
+                  <option value="original">原版</option>
+                </select></div>
+              <div class="fld"><label>封面尺寸</label>
+                <select id="stCoverW" title="下载后按这个宽度重编码成 JPEG">
+                  <option value="0">原图</option>
+                  <option value="800">800 宽</option>
+                  <option value="1200">1200 宽</option>
+                </select></div>
+            </div>
+            <div class="fld" style="max-width:220px"><label>写入并发</label>
+              <input type="number" id="stThreads" min="1" max="8" title="同时写入的系列数"></div>
+          </div>
+
+          <div class="panel">
+            <h2>重命名模板</h2>
+            <div class="hint">文件夹名和文件名各设各的；模板留空 = 这一边保持原名。变量不分大小写，<code>{id}</code> 两位、<code>{id3}</code> 三位，想写 V01 就用 <code>{prefix}{id}</code>。</div>
+            <div class="fgrid two">
+              <div class="fld"><label>文件夹名</label>
+                <input type="text" id="renDirTpl" placeholder="{series}"
+                       title="现有系列文件夹改成什么名字；留空则不改文件夹"></div>
+              <div class="fld"><label>文件名（不含扩展名）</label>
+                <input type="text" id="renFileTpl" placeholder="{prefix}{id}"
+                       title="每一本改成什么名字；留空则不改文件名"></div>
+            </div>
+            <div class="hint">
+              <code>{series}</code> <code>{zh}</code> <code>{orig}</code> <code>{en}</code>
+              <code>{year}</code> <code>{prefix}</code> <code>{id}</code> <code>{id3}</code>
+              <code>{vol}</code> <code>{num}</code> <code>{title}</code><br>
+              <code>{zh}</code> 中文名、<code>{orig}</code> 原名（日 / 韩）、<code>{en}</code> 英文名，没刮到就是空；
+              <b>原地改名</b>，不会把书搬到别的文件夹。
+            </div>
+            <div class="rules">
+              <div class="switch rule">
+                <span class="t">文件夹名里的空格</span>
+                <span class="to">替换为</span>
+                <select id="renDirSpace" title="文件夹名里的空格换成这个">
+                  <option value=".">.</option>
+                  <option value="-">-</option>
+                  <option value="_">_</option>
+                </select>
+                <input type="checkbox" id="renDirSpaceOn"><label class="track" for="renDirSpaceOn"></label>
+              </div>
+              <div class="switch rule">
+                <span class="t">文件名里的空格</span>
+                <span class="to">替换为</span>
+                <select id="renFileSpace" title="文件名里的空格换成这个">
+                  <option value=".">.</option>
+                  <option value="-">-</option>
+                  <option value="_">_</option>
+                </select>
+                <input type="checkbox" id="renFileSpaceOn"><label class="track" for="renFileSpaceOn"></label>
+              </div>
+              <div class="switch rule">
+                <span class="t">名字里的冒号</span>
+                <span class="to">替换为</span>
+                <select id="renColon" title="冒号同时管文件夹名和文件名">
+                  <option value=" ">空格</option>
+                  <option value=".">.</option>
+                  <option value="-">-</option>
+                  <option value="_">_</option>
+                </select>
+                <input type="checkbox" id="renColonOn"><label class="track" for="renColonOn"></label>
+              </div>
+            </div>
+            <div class="hint">冒号那条同时管文件夹名和文件名（Windows 本来就不允许名字里带冒号，关掉也会被清成下划线）。预览与执行在刮削页「系列」列表下面。</div>
+          </div>
+        </section>
+
+        <section class="ssec" id="sec-convert">
+          <div class="sdesc"><b>格式转换</b><span>源目录、输出目录与文件名模板</span></div>
+          <div class="panel">
+            <h2>源目录<span class="cnt" id="srcCount"></span></h2>
+            <div class="hint">一个目录一行，转换时按顺序扫；子目录由「保留目录结构」决定怎么放。</div>
+            <div class="list" id="srcList"></div>
+            <button class="wide" onclick="addSrc('')">+ 添加目录</button>
+            <div class="hint" id="srcHint"></div>
+          </div>
+
+          <div class="panel">
+            <h2>输出目录</h2>
+            <div class="hint">转换后的 CBZ 统一放到这里，可以留空——留空时输出到各源目录旁边。</div>
+            <div class="row">
+              <input type="text" id="out" class="grow" placeholder="例如 E:/temp/Library">
+              <button onclick="pick('out')">浏览</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h2>文件名模板</h2>
+            <div class="fld"><label>转换后的文件名</label><input type="text" id="tplMirror" readonly></div>
+            <div class="hint">模板与「目标服务器」联动，在转换页切换目标（双兼容 / Kavita / Komga）时自动换；这里只显示当前值。</div>
+          </div>
+        </section>
+
+        <section class="ssec" id="sec-api">
+          <div class="sdesc"><b>接口与认证</b><span>Bangumi 凭据、接口地址与镜像</span></div>
+          <div class="panel">
+            <h2>Bangumi 认证</h2>
+            <div class="hint">Bangumi 只支持浏览器授权码流程：App ID/Secret 不能单独换 token。也可从开发者页面直接生成个人 Access Token 粘贴到下方。</div>
+            <div class="fgrid two">
+              <div class="fld"><label>App ID</label><input type="text" id="bgmAppId" placeholder="可选"></div>
+              <div class="fld"><label>App Secret</label><input type="password" id="bgmSecret" placeholder="可选"></div>
+            </div>
+            <div class="fld"><label>回调地址（需填到 Bangumi 应用后台）</label>
+              <input type="text" id="bgmRedirect" value="http://127.0.0.1:8767/callback"></div>
+            <div class="fld"><label>授权链接</label>
+              <div class="row">
+                <input type="text" class="grow" id="bgmAuthUrl" placeholder="生成后显示在这里，复制到浏览器打开" readonly>
+                <button onclick="doBangumiAuth()">生成授权链接</button>
+                <button onclick="cancelBangumiAuth()">取消</button>
+              </div>
+            </div>
+            <div class="hint" id="bgmAuthMsg"></div>
+            <div class="fld"><label>Access Token（可直接粘贴）</label>
+              <input type="password" id="bgmToken" placeholder="留空则匿名访问"></div>
+            <div class="hint">凭据以明文保存在本机配置里，请勿在公用电脑上填写。</div>
+          </div>
+
+          <div class="panel">
+            <h2>接口地址</h2>
+            <div class="fgrid two">
+              <div class="fld"><label>API 地址</label>
+                <input type="text" id="bgmApiBase" spellcheck="false" placeholder="https://api.bgm.tv"></div>
+              <div class="fld"><label>站点地址</label>
+                <input type="text" id="bgmWebBase" spellcheck="false" placeholder="https://bgm.tv"></div>
+            </div>
+            <div class="row">
+              <button onclick="resetApiBase()">还原默认</button>
+              <span class="hint">留空用官方地址；直连不稳时可填镜像，搜索、详情、ISBN 全走这里。</span>
+            </div>
+          </div>
+        </section>
+
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="toast"></div>
 
 <div id="confirm">
@@ -820,6 +1066,7 @@ function go(page){
     $('pg-' + p).classList.toggle('on', p === page);
   });
   closeConfirm();
+  if ($('settings').classList.contains('on')) $('settings').classList.remove('on');
   if (page === 'scrape') pollScrape();
   report();
 }
@@ -852,6 +1099,7 @@ function setMode(m, silent){
 function countSrc(){
   const n = document.querySelectorAll('#srcList .srcrow').length;
   $('srcCount').textContent = n ? '　' + n + ' 个' : '';
+  updatePathSummary();
 }
 
 function addSrc(v){
@@ -863,6 +1111,11 @@ function addSrc(v){
   d.firstElementChild.addEventListener('input', saveCfg);
   $('srcList').appendChild(d);
   countSrc();
+}
+
+async function pickOut(){
+  await pick($('out'));
+  updatePathSummary();
 }
 
 async function pick(el){
@@ -903,7 +1156,24 @@ function getCfg(){
     scrape_cover_pick: $('stCoverPick').value,
     scrape_cover_width: parseInt($('stCoverW').value) || 0,
     scrape_fill_missing: $('stFill').checked,
-    rename_template: ($('stRenTpl').value || '').trim()
+    scrape_loose_check: $('stLoose').checked,
+    scrape_keep_old: $('stKeepOld').checked,
+    bangumi_app_id: ($('bgmAppId').value || '').trim(),
+    bangumi_app_secret: ($('bgmSecret').value || '').trim(),
+    bangumi_redirect_uri: ($('bgmRedirect').value || '').trim(),
+    bangumi_access_token: ($('bgmToken').value || '').trim(),
+    bangumi_api_base: ($('bgmApiBase').value || '').trim(),
+    bangumi_web_base: ($('bgmWebBase').value || '').trim(),
+    log_enabled: $('logEnabled').checked,
+    log_path: ($('logPath').value || '').trim(),
+    rename_dir_tpl: ($('renDirTpl').value || '').trim(),
+    rename_file_tpl: ($('renFileTpl').value || '').trim(),
+    rename_dir_space_on: $('renDirSpaceOn').checked,
+    rename_dir_space: $('renDirSpace').value,
+    rename_file_space_on: $('renFileSpaceOn').checked,
+    rename_file_space: $('renFileSpace').value,
+    rename_colon_on: $('renColonOn').checked,
+    rename_colon: $('renColon').value
   };
 }
 
@@ -913,9 +1183,74 @@ function saveCfg(){
   saveTimer = setTimeout(async () => {
     await fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({cfg: getCfg()})});
+    updatePathSummary();
     report({saved:'已保存'});
     setTimeout(() => report({saved:''}), 1200);
   }, 400);
+}
+
+/* ---------- 设置弹窗 ----------
+   设置页就是同一份配置的另一个入口：控件 id 不变，所以 getCfg/loadCfg 完全复用。
+   打开时记住停在哪个分组，菜单「设置」默认进通用。 */
+function settings(sec){
+  $('settings').classList.add('on');
+  if (!$('aboutVer').dataset.loaded){
+    fetch('/api/version').then(r => r.json()).then(j => {
+      const v = String(j.version || '');
+      $('aboutVer').textContent = v ? (v.charAt(0) === 'v' ? v : 'v' + v) : '版本未知';
+      $('aboutVer').title = j.name || 'ComicManager';
+      $('aboutVer').dataset.loaded = '1';
+    }).catch(() => { $('aboutVer').textContent = '版本未知'; });
+  }
+  settingsTab(sec || 'general');
+  syncCfgPathHint();
+}
+function closeSettings(){
+  $('settings').classList.remove('on');
+  saveCfg();
+}
+function settingsTab(sec){
+  document.querySelectorAll('.sdnav button').forEach(b =>
+    b.classList.toggle('on', b.dataset.sec === sec));
+  document.querySelectorAll('.ssec').forEach(s =>
+    s.classList.toggle('on', s.id === 'sec-' + sec));
+  const main = $('sdMain');
+  if (main) main.scrollTop = 0;
+}
+function syncCfgPathHint(){
+  const v = ($('cfgPath').value || '').trim();
+  $('cfgPathHint').textContent = v ? '配置文件：' + v : '';
+}
+async function pickConfigPath(){
+  const j = await api('/api/pick-config', {path: $('cfgPath').value.trim()});
+  if (j.path && !j.path.startsWith('ERR:')){ $('cfgPath').value = j.path; syncCfgPathHint(); }
+  else if (j.path) toast(String(j.path).replace('ERR:', ''), 3200);
+}
+async function applyConfigPath(){
+  const j = await api('/api/config/path', {path: $('cfgPath').value.trim()});
+  if (!j.ok){ toast('换配置位置失败：' + (j.err || '未知错误') + '（已保留原位置）', 4200); return; }
+  $('cfgPath').value = j.path;
+  syncCfgPathHint();
+  toast('配置已保存到 ' + j.path, 3200);
+}
+function resetApiBase(){
+  $('bgmApiBase').value = '';
+  $('bgmWebBase').value = '';
+  saveCfg();
+  toast('已还原为官方地址');
+}
+
+/* 转换页只留一张路径摘要卡：真正的输入框在设置里，避免两套同名字段打架 */
+function updatePathSummary(){
+  const srcBox = $('pathSrc');
+  if (!srcBox) return;
+  const src = [...document.querySelectorAll('#srcList input')].map(i => i.value.trim()).filter(Boolean);
+  const out = ($('out').value || '').trim();
+  srcBox.textContent = src.length ? src.join('；') : '未设置';
+  srcBox.title = src.join('\n');
+  $('pathOut').textContent = out || '未设置';
+  $('pathOut').title = out;
+  $('pathCount').textContent = src.length ? '　' + src.length + ' 个源目录' : '';
 }
 
 /* 把界面上的模式/目标回传给主窗口：菜单勾号与状态栏都靠这条通道同步 */
@@ -948,6 +1283,7 @@ function setTargetHint(){
   if (t === 'both'){ h.textContent = 'Volume 与 Number 都写，番外单独归类，两边都能正确排序。'; $('tpl').value = '{series} v{vol:02d}'; }
   if (t === 'kavita'){ h.textContent = '按 Volume 排序，文件名用 v01 形式。'; $('tpl').value = '{series} v{vol:02d}'; }
   if (t === 'komga'){ h.textContent = '按 Number 排序，文件名用 #001 形式，番外可用小数号插入正传。'; $('tpl').value = '{series} #{vol3}'; }
+  if ($('tplMirror')) $('tplMirror').value = $('tpl').value;
 }
 
 async function loadCfg(){
@@ -995,7 +1331,26 @@ async function loadCfg(){
   $('stCoverPick').value = c.scrape_cover_pick || 'auto';
   $('stCoverW').value = String(c.scrape_cover_width == null ? 800 : c.scrape_cover_width);
   $('stFill').checked = c.scrape_fill_missing !== false;
-  $('stRenTpl').value = c.rename_template || '{series}/{prefix}{id}';
+  $('stLoose').checked = !!c.scrape_loose_check;
+  $('stKeepOld').checked = !!c.scrape_keep_old;
+  $('bgmAppId').value = c.bangumi_app_id || '';
+  $('bgmSecret').value = c.bangumi_app_secret || '';
+  $('bgmRedirect').value = c.bangumi_redirect_uri || 'http://127.0.0.1:8767/callback';
+  $('bgmToken').value = c.bangumi_access_token || '';
+  $('bgmApiBase').value = c.bangumi_api_base || '';
+  $('bgmWebBase').value = c.bangumi_web_base || '';
+  $('logEnabled').checked = c.log_enabled !== false;
+  $('logPath').value = c.log_path || '';
+  $('cfgPath').value = c.config_path || '';
+  syncCfgPathHint();
+  $('renDirTpl').value = c.rename_dir_tpl == null ? '{series}' : c.rename_dir_tpl;
+  $('renFileTpl').value = c.rename_file_tpl == null ? '{prefix}{id}' : c.rename_file_tpl;
+  $('renDirSpaceOn').checked = !!c.rename_dir_space_on;
+  $('renDirSpace').value = c.rename_dir_space || '.';
+  $('renFileSpaceOn').checked = !!c.rename_file_space_on;
+  $('renFileSpace').value = c.rename_file_space || '.';
+  $('renColonOn').checked = !!c.rename_colon_on;
+  $('renColon').value = c.rename_colon == null ? '-' : c.rename_colon;
   setScrapeHint();
 
   /* 扫描目录单独存一份；第一次用就借转换页的源目录，省得再填一遍 */
@@ -1004,6 +1359,8 @@ async function loadCfg(){
   dirs.forEach(s => addScanSrc(s));
   if (!dirs.length) addScanSrc('');
   countScan();
+  updatePathSummary();
+  $('tplMirror').value = $('tpl').value;
 
   booting = false;
   go('home');   /* 需求：启动不直接进那两个大页面，先停在首页 */
@@ -1248,6 +1605,45 @@ async function api(path, body){
     body: JSON.stringify(body || {})})).json();
 }
 
+/* ---------- Bangumi 认证 ----------
+   App ID/Secret 只用来换 token，必须在浏览器里完成一次授权；
+   轮询本地回调的状态，成功后把 token 自动写回配置并填回表单。 */
+async function doBangumiAuth(){
+  const j = await api('/api/scrape/bangumi/auth/start', {
+    appId: ($('bgmAppId').value || '').trim(),
+    appSecret: ($('bgmSecret').value || '').trim(),
+    redirect: ($('bgmRedirect').value || '').trim()
+  });
+  if (j.err){ $('bgmAuthMsg').textContent = j.err; toast(j.err, 3000); return; }
+  $('bgmAuthUrl').value = j.url;
+  $('bgmAuthMsg').textContent = '已启动本地回调。请把上面的链接复制到浏览器完成授权；回调地址需与 Bangumi 应用后台一致。';
+  try { await navigator.clipboard.writeText(j.url); } catch(e){}
+  pollBangumiAuth();
+}
+
+async function pollBangumiAuth(){
+  let n = 0;
+  while (n++ < 90){
+    const s = await (await fetch('/api/scrape/bangumi/auth/status')).json();
+    $('bgmAuthMsg').textContent = s.message || '';
+    if (s.status === 'ok'){
+      const cfg = await (await fetch('/api/config')).json();
+      if (cfg && cfg.cfg) $('bgmToken').value = cfg.cfg.bangumi_access_token || '';
+      toast('Bangumi 授权完成', 2500);
+      return;
+    }
+    if (s.status === 'error'){ toast('授权失败：' + s.message, 4000); return; }
+    if (s.status === 'idle') return;
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  $('bgmAuthMsg').textContent = '等待超时，可重新生成授权链接';
+}
+
+async function cancelBangumiAuth(){
+  await api('/api/scrape/bangumi/auth/cancel', {});
+  $('bgmAuthMsg').textContent = '已取消';
+}
+
 /* 系列多选：点选一个 / Ctrl 加减 / Shift 选一段 / 全选 */
 function updateAutoCount(){
   const n = SEL >= 0 ? [...MULTI].filter(d => SERIES.some(s => s.dir === d)).length : 0;
@@ -1294,7 +1690,7 @@ function selectAllSeries(){
    keepApplied=true 时保留「已匹配」标记（写入完只是元数据变了，匹配结果还在） */
 async function doScan(quiet, keepApplied){
   const src = scanSources();
-  if (!src.length){ toast('请先添加扫描目录'); return; }
+  if (!src.length){ toast('请先在「设置 → 元数据」里添加扫描目录'); settings('meta'); return; }
 
   /* 重扫要保持「我正看着哪个系列」：以前一律跳到第 0 个，
      加了新的一本再扫描，界面先跳到别的系列上，看起来就像「没扫出来」。
@@ -1776,8 +2172,10 @@ function renderDiff(){
 async function doSearch(){
   const term = $('term').value.trim();
   if (!term){ toast('先填搜索词'); return; }
+  /* 粘贴条目链接时直取详情，不需要先勾数据库；链接识别由后端统一负责 */
+  const isUrl = /^https?:\/\//i.test(term);
   const src = curSources();
-  if (!src.length){ toast('至少勾一个元数据来源'); return; }
+  if (!isUrl && !src.length){ toast('至少勾一个元数据来源'); return; }
   LAST_TERM = term;
   $('candCount').textContent = '';
   $('candList').innerHTML = '<div class="empty">查询中…</div>';
@@ -1838,21 +2236,30 @@ async function pickCand(i){
   const j = await (await fetch('/api/scrape/fetch', {method:'POST',
     headers:{'Content-Type':'application/json'},
     body: JSON.stringify({source: c.source, id: c.id, term: $('term').value.trim(),
-      sources: curSources(), fillMissing: $('stFill').checked, volumes: wantVols})})).json();
+      sources: curSources(), fillMissing: $('stFill').checked,
+      looseCheck: $('stLoose').checked, volumes: wantVols})})).json();
   if (j.err){ toast(j.err, 3000); return; }
 
   const got = j.meta || {};
   const s = SERIES[SEL];
 
-  /* 以「表单现在的样子」打底，源站给了值的才覆盖。
-     之前拿 CUR（包内原始值）打底，换个候选就把上一次抓到的分级、阅读方向、ISBN
-     全丢了 —— 这就是「分级有时候又没了」的原因。 */
+  /* 默认让来源结果做主，避免包内旧备注 / 旧系列名在来源没给同名段时残留。
+     只保留本地事实（卷号 / 册号 / 语言 / 格式 / 扫描信息）；想保留全部旧值可开上面的开关。 */
   readForm();
-  const base = {};
-  Object.keys(META || {}).forEach(k => base[k] = META[k]);
+  const local = {};
+  ['volume','number','language','format','scanInformation'].forEach(k => {
+    if ((META || {})[k]) local[k] = META[k];
+  });
   META = blankMeta();
-  mergeMeta(META, base);
+  if ($('stKeepOld').checked) {
+    const base = {};
+    Object.keys(local).forEach(k => delete local[k]);
+    readForm();
+    Object.keys(META || {}).forEach(k => base[k] = META[k]);
+    mergeMeta(META, base);
+  }
   mergeMeta(META, got);
+  mergeMeta(META, local);
   if (!META.series) META.series = c.title;
 
   /* 卷/话是本地事实：整组模式下用第一本的，分册各自有号 */
@@ -1960,18 +2367,31 @@ async function restoreOriginal(){
 async function doRename(preview){
   const s = SERIES[SEL];
   if (!s){ toast('先选一个系列'); return; }
-  const tpl = ($('stRenTpl').value || '').trim() || '{series}/{prefix}{id}';
   const m = APPLIED[s.dir] || readForm();
 
-  const job = {
-    dir: s.dir, series: m.series || s.name, year: m.year || '',
-    files: s.files.map(f => ({path: f.path, label: f.label || '', volume: f.volume || '',
-                              number: f.number || '', title: f.title || ''}))
+  /* 三条字符替换规则由开关决定，关掉就传空串（C# 那边空 = 不替换） */
+  const pick = (on, sel) => on ? ($(sel).value || '') : '' ;
+  const body = {
+    dir_tpl: ($('renDirTpl').value || '').trim(),
+    file_tpl: ($('renFileTpl').value || '').trim(),
+    dir_space: pick($('renDirSpaceOn').checked, 'renDirSpace'),
+    file_space: pick($('renFileSpaceOn').checked, 'renFileSpace'),
+    colon: pick($('renColonOn').checked, 'renColon'),
+    jobs: [{
+      dir: s.dir,
+      series: m.series || s.name,
+      year: m.year || '',
+      chinese: m.seriesChinese || '',
+      original: m.seriesOriginal || '',
+      english: m.seriesEnglish || '',
+      files: s.files.map(f => ({path: f.path, label: f.label || '', volume: f.volume || '',
+                                number: f.number || '', title: f.title || ''}))
+    }]
   };
 
   const j = await (await fetch('/api/scrape/rename' + (preview ? '/preview' : ''),
     {method:'POST', headers:{'Content-Type':'application/json'},
-     body: JSON.stringify({template: tpl, jobs: [job]})})).json();
+     body: JSON.stringify(body)})).json();
   if (j.err){ toast(j.err, 4000); if (!preview) await doScan(true); return; }
 
   if (preview){
@@ -1986,10 +2406,18 @@ async function doRename(preview){
     const rel = p => String(p || '').replace(root + '\\', '').replace(root + '/', '');
     const base = p => String(p || '').split(/[\\\/]/).pop();
 
-    let h = '<div class="phead">模板 <b>' + esc(tpl) + '</b>　共 <b>' + files.length + '</b> 本'
+    const note = [];
+    if (body.dir_space) note.push('文件夹空格→' + body.dir_space);
+    if (body.file_space) note.push('文件名空格→' + body.file_space);
+    if (body.colon) note.push('冒号→' + (body.colon === ' ' ? '空格' : body.colon));
+
+    let h = '<div class="phead">文件夹 <b>' + esc((body.dir_tpl || '').trim() || '（不改）') + '</b>'
+          + '　文件名 <b>' + esc((body.file_tpl || '').trim() || '（不改）') + '</b>'
+          + '　共 <b>' + files.length + '</b> 本'
           + (changed ? '，要改 <b>' + changed + '</b> 本' : '，全部不用改')
           + (clash ? '　<span class="pill" style="color:#B45309;border-color:#F0C48A;background:#FFF7ED">同名冲突 ' + clash + ' 本</span>' : '')
-          + '<br>第一段 = 现有文件夹改名，最后一段 = 文件名；原地进行，不搬目录。</div>';
+          + '<br>' + (note.length ? esc(note.join('　')) + '　·　' : '')
+          + '原地改名，不搬目录。</div>';
 
     dirs.forEach(r => {
       h += '<div class="pdir">文件夹　<span class="mono">' + esc(base(r.src)) + '</span>'
@@ -2194,13 +2622,18 @@ async function runAutoScrape(targets, src){
       const d = await api('/api/scrape/fetch', {
         source: c.source, id: c.id, term: cleanTerm(s.name), sources: src,
         fillMissing: $('stFill').checked,
+        looseCheck: $('stLoose').checked,
         volumes: !!(s.files.length > 1 && c.source === 'bangumi')
       });
       if (!d.meta){ miss++; continue; }
 
       const m = blankMeta();
-      if (s.hasMeta && s.existing) mergeMeta(m, s.existing);
+      if ($('stKeepOld').checked && s.hasMeta && s.existing) mergeMeta(m, s.existing);
       mergeMeta(m, d.meta);
+      /* 本地事实不跟着来源清空 */
+      ['volume','number','language','format','scanInformation'].forEach(k => {
+        if (s.existing && s.existing[k]) m[k] = s.existing[k];
+      });
       inferMeta(m);
       const vi = applyVolumeIsbns(s, d.volumes);
       if (vi.single) m.gtin = vi.single;
@@ -2563,8 +2996,14 @@ $('useLimit').addEventListener('change', e => {
   $('limitWrap').style.display = e.target.checked ? '' : 'none';
 });
 
-document.querySelectorAll('#out,#tpl,#jobs,#limit,#stThreads,#stRenTpl,#term').forEach(el =>
+document.querySelectorAll('#out,#tpl,#jobs,#limit,#stThreads,#renDirTpl,#renFileTpl,#term,' +
+                         '#logPath,#cfgPath,#bgmApiBase,#bgmWebBase').forEach(el =>
   el.addEventListener('input', saveCfg));
+/* 三个替换开关 / 下拉：改完就落配置 */
+document.querySelectorAll('#renDirSpaceOn,#renDirSpace,#renFileSpaceOn,#renFileSpace,#renColonOn,#renColon')
+  .forEach(el => el.addEventListener('change', saveCfg));
+$('cfgPath').addEventListener('input', syncCfgPathHint);
+$('out').addEventListener('input', updatePathSummary);
 document.querySelectorAll('.form input,.form textarea').forEach(el =>
   el.addEventListener('input', () => { META = readForm(); }));
 
@@ -2653,6 +3092,12 @@ document.addEventListener('keydown', e => {
   if (e.altKey) return;
   const k = (e.key || '').toLowerCase();
 
+  /* 设置：Ctrl+, 打开；Esc 关闭（先关设置，再关确认条） */
+  if (e.ctrlKey && (k === ',' || k === '，')){ e.preventDefault(); settings(); return; }
+  if (k === 'escape' && $('settings').classList.contains('on')){
+    e.preventDefault(); closeSettings(); return;
+  }
+
   /* 方向键直接选册：不用先 Tab 聚焦到 chip 区。焦点在输入框 / chip 上时不接管
      （输入框里方向键移动光标；chip 上由 chip 自己的 keydown 处理）。 */
   if (PAGE === 'scrape' && !e.ctrlKey && !e.metaKey &&
@@ -2696,7 +3141,8 @@ document.addEventListener('keydown', e => {
 window.UI = {
   go(page){ go(page); },
   addSource(){ PAGE === 'scrape' ? addScanSrc('') : addSrc(''); },
-  pickOut(){ pick('out'); },
+  pickOut(){ pickOut(); },
+  settings(sec){ settings(sec); },
   preview(){ PAGE === 'scrape' ? doPreviewMeta() : doPreview(); },
   start(){ PAGE === 'scrape' ? writeAll() : doStart(); },
   stop(){ PAGE === 'scrape' ? doScrapeStop() : doStop(); },

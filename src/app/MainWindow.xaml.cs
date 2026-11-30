@@ -133,6 +133,8 @@ namespace ComicManager
                 case "open-appdir": OpenFolder(AppDomain.CurrentDomain.BaseDirectory); break;
                 case "open-config-dir": OpenFolder(Path.GetDirectoryName(Api.ConfigPath)); break;
                 case "open-log": OpenPath(App.LogPath); break;
+                case "clear-log-file": ClearLogFile(); break;
+                case "settings": Js("UI.settings()"); break;
 
                 case "clear-log": Js("UI.clearLog()"); break;
                 case "clear-preview": Js("UI.clearPreview()"); break;
@@ -278,6 +280,17 @@ namespace ComicManager
             catch (Exception ex) { ReportError("打开网页失败：" + url + " — " + ex.Message); }
         }
 
+        /// <summary>清空日志文件（保留文件本身，只清内容）。</summary>
+        void ClearLogFile()
+        {
+            try
+            {
+                if (File.Exists(App.LogPath)) File.WriteAllText(App.LogPath, "");
+                Toast("日志已清空");
+            }
+            catch (Exception ex) { ReportError("清空日志失败：" + ex.Message); }
+        }
+
         /// <summary>复制作者邮箱。点击邮箱不打开邮件客户端，只复制到剪贴板。</summary>
         void CopyEmail()
         {
@@ -317,7 +330,8 @@ namespace ComicManager
 
         async void OnLoaded(object sender, RoutedEventArgs e)
         {
-            Api.ConfigPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config.json");
+            // 配置可能在别的盘（设置页可改）：先读程序目录的 config.path 指针
+            Api.InitConfigPath(AppDomain.CurrentDomain.BaseDirectory);
 
             if (!Api.Start())
             {

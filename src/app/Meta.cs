@@ -1598,13 +1598,65 @@ namespace ComicManager
     /// <summary>HTTP 收口：统一 UA、超时、错误处理。所有网络源都走这里，别各写一套。</summary>
     public static class Net
     {
+        // .NET Framework 默认同一主机只允许 2 条并发连接；18 卷 ISBN 开了 8 个线程
+        // 实际还是每批只跑 2 个，整段刮削会被拖到半分钟。这里统一放宽到 16。
+        static Net()
+        {
+            ServicePointManager.DefaultConnectionLimit = 16;
+            ServicePointManager.Expect100Continue = false;
+        }
+
+        /// <summary>最近一次网络失败的原因（含 HTTP 状态码），给界面日志用。</summary>
+        public static string LastError { get; private set; }
+
         public static string UserAgent
         {
             get { return Brand.Name + "/" + Brand.Version + " (+https://github.com/rexlee/" + Brand.Name + ")"; }
         }
 
-        public static string PostJson(string url, string body, int timeoutMs)
+        /// <summary>站内搜索这类 application/x-www-form-urlencoded 请求；跟随 302 拿最终 HTML。</summary>
+        public static string PostForm(string url, string body, int timeoutMs)
         {
+            LastError = "";
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "POST";
+                req.ContentType = "application/x-www-form-urlencoded";
+                req.UserAgent = "Mozilla/5.0 (compatible; " + Brand.Name + "/" + Brand.Version + ")";
+                req.Accept = "text/html,application/xhtml+xml";
+                req.Timeout = timeoutMs;
+                req.ReadWriteTimeout = timeoutMs;
+                req.AllowAutoRedirect = true;
+                req.MaximumAutomaticRedirections = 4;
+                req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+
+                var bytes = new UTF8Encoding(false).GetBytes(body ?? "");
+                req.ContentLength = bytes.Length;
+                using (var s = req.GetRequestStream()) s.Write(bytes, 0, bytes.Length);
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var st = resp.GetResponseStream())
+                using (var r = new StreamReader(st, Encoding.UTF8))
+                    return r.ReadToEnd();
+            }
+            catch (WebException ex)
+            {
+                var resp = ex.Response as HttpWebResponse;
+                LastError = resp == null ? ex.Message : "HTTP " + (int)resp.StatusCode + " " + resp.StatusDescription;
+                App.Dump("HTTP POST " + url + "：" + LastError);
+                return null;
+            }
+            catch (Exception ex)
+            {
+                LastError = ex.Message;
+                App.Dump("HTTP POST " + url + "：" + ex.Message);
+                return null;
+            }
+        }
+
+        public static string PostJson(string url, string body, int timeoutMs, string bearer = null)
+        {
+            LastError = "";
             try
             {
                 var req = (HttpWebRequest)WebRequest.Create(url);
@@ -1612,6 +1664,8 @@ namespace ComicManager
                 req.ContentType = "application/json";
                 req.UserAgent = UserAgent;
                 req.Accept = "application/json";
+                if (!string.IsNullOrEmpty(bearer))
+                    req.Headers.Add(HttpRequestHeader.Authorization, "Bearer " + bearer);
                 req.Timeout = timeoutMs;
                 req.ReadWriteTimeout = timeoutMs;
                 req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
@@ -1627,24 +1681,30 @@ namespace ComicManager
             }
             catch (WebException ex)
             {
-                App.Dump("HTTP POST " + url + "：" + ex.Message);
+                var resp = ex.Response as HttpWebResponse;
+                LastError = resp == null ? ex.Message : "HTTP " + (int)resp.StatusCode + " " + resp.StatusDescription;
+                App.Dump("HTTP POST " + url + "：" + LastError);
                 return null;
             }
             catch (Exception ex)
             {
+                LastError = ex.Message;
                 App.Dump("HTTP POST " + url + "：" + ex.Message);
                 return null;
             }
         }
 
-        public static string GetText(string url, int timeoutMs)
+        public static string GetText(string url, int timeoutMs, string bearer = null)
         {
+            LastError = "";
             try
             {
                 var req = (HttpWebRequest)WebRequest.Create(url);
                 req.Method = "GET";
                 req.UserAgent = UserAgent;
                 req.Accept = "application/json";
+                if (!string.IsNullOrEmpty(bearer))
+                    req.Headers.Add(HttpRequestHeader.Authorization, "Bearer " + bearer);
                 req.Timeout = timeoutMs;
                 req.ReadWriteTimeout = timeoutMs;
                 req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
@@ -1654,8 +1714,16 @@ namespace ComicManager
                 using (var r = new StreamReader(s, Encoding.UTF8))
                     return r.ReadToEnd();
             }
+            catch (WebException ex)
+            {
+                var resp = ex.Response as HttpWebResponse;
+                LastError = resp == null ? ex.Message : "HTTP " + (int)resp.StatusCode + " " + resp.StatusDescription;
+                App.Dump("HTTP GET " + url + "：" + LastError);
+                return null;
+            }
             catch (Exception ex)
             {
+                LastError = ex.Message;
                 App.Dump("HTTP GET " + url + "：" + ex.Message);
                 return null;
             }

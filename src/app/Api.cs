@@ -27,6 +27,206 @@ namespace ComicManager
         static int _total, _done, _ok, _err, _skip;
         static string _current = "";
 
+        // ---------------------------------------------------------------- Bangumi 认证
+        public static string BangumiAccessToken = "";
+        public static string BangumiRefreshToken = "";
+        public static string BangumiAppId = "";
+        public static string BangumiAppSecret = "";
+        public static DateTime BangumiTokenExpire = DateTime.MinValue;
+        public const string DefaultBangumiRedirect = "http://127.0.0.1:8767/callback";
+
+        static TcpListener _oauthListener;
+        static Thread _oauthThread;
+        static string _oauthState = "";
+        static string _oauthRedirect = DefaultBangumiRedirect;
+        static string _oauthStatus = "idle";
+        static string _oauthMessage = "";
+
+        static string _lastAppliedToken = null;
+
+        public static void ApplyBangumiAuth(Dictionary<string, object> cfg)
+        {
+            var previous = _lastAppliedToken;
+            BangumiAccessToken = Core.GetStr(cfg, "bangumi_access_token", "");
+            BangumiRefreshToken = Core.GetStr(cfg, "bangumi_refresh_token", "");
+            BangumiAppId = Core.GetStr(cfg, "bangumi_app_id", "");
+            BangumiAppSecret = Core.GetStr(cfg, "bangumi_app_secret", "");
+            BangumiRedirectUri = Core.GetStr(cfg, "bangumi_redirect_uri", DefaultBangumiRedirect);
+            var secs = Core.GetInt(cfg, "bangumi_token_expire", 0);
+            BangumiTokenExpire = secs > 0 ? EpochUtc.AddSeconds(secs).ToLocalTime() : DateTime.MinValue;
+            if (previous != null && previous != BangumiAccessToken) MetaSources.ClearBangumiCache();
+            _lastAppliedToken = BangumiAccessToken;
+        }
+
+        public static string BangumiRedirectUri = DefaultBangumiRedirect;
+        static readonly DateTime EpochUtc = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        /// <summary>把授权得到的 token 落回配置；凭据变了要作废短时缓存。</summary>
+        public static void UpdateBangumiTokens(string access, string refresh, DateTime expire)
+        {
+            BangumiAccessToken = access ?? "";
+            BangumiRefreshToken = refresh ?? BangumiRefreshToken;
+            BangumiTokenExpire = expire;
+            var cfg = LoadConfig();
+            cfg["bangumi_access_token"] = BangumiAccessToken;
+            cfg["bangumi_refresh_token"] = BangumiRefreshToken;
+            cfg["bangumi_token_expire"] = expire > DateTime.MinValue
+                ? (long)(expire.ToUniversalTime() - EpochUtc).TotalSeconds : 0;
+            SaveConfig(cfg);
+            MetaSources.ClearBangumiCache();
+        }
+
+        /// <summary>
+        /// 启动本机回调监听并生成授权链接。Bangumi 只支持 authorization code，
+        /// App ID/Secret 不能单独换 token，必须在浏览器里完成一次用户授权。
+        /// </summary>
+        public static Dictionary<string, object> StartBangumiOAuth(string appId, string secret, string redirect)
+        {
+            if (string.IsNullOrEmpty(appId) || string.IsNullOrEmpty(secret))
+                return new Dictionary<string, object> { { "err", "请先填写 App ID 和 App Secret" } };
+
+            BangumiAppId = appId; BangumiAppSecret = secret;
+            BangumiRedirectUri = string.IsNullOrEmpty(redirect) ? DefaultBangumiRedirect : redirect.Trim();
+
+            StopBangumiOAuth();
+            try
+            {
+                var uri = new Uri(BangumiRedirectUri);
+                _oauthListener = new TcpListener(IPAddress.Loopback, uri.Port);
+                _oauthListener.Start();
+                _oauthState = Guid.NewGuid().ToString("N");
+                _oauthRedirect = BangumiRedirectUri;
+                _oauthStatus = "waiting";
+                _oauthMessage = "等待浏览器授权…";
+
+                var url = "https://bgm.tv/oauth/authorize?response_type=code&client_id="
+                        + Uri.EscapeDataString(appId)
+                        + "&redirect_uri=" + Uri.EscapeDataString(BangumiRedirectUri)
+                        + "&state=" + Uri.EscapeDataString(_oauthState);
+
+                _oauthThread = new Thread(delegate() { OAuthLoop(); });
+                _oauthThread.IsBackground = true;
+                _oauthThread.Start();
+                return new Dictionary<string, object>
+                {
+                    {"url", url}, {"redirect", BangumiRedirectUri}, {"status", _oauthStatus}
+                };
+            }
+            catch (Exception ex)
+            {
+                _oauthStatus = "error"; _oauthMessage = "无法启动本地回调：" + ex.Message;
+                return new Dictionary<string, object> { { "err", _oauthMessage } };
+            }
+        }
+
+        public static void StopBangumiOAuth()
+        {
+            try { if (_oauthListener != null) _oauthListener.Stop(); } catch { }
+            _oauthListener = null;
+            _oauthThread = null;
+        }
+
+        public static Dictionary<string, object> BangumiOAuthStatus()
+        {
+            return new Dictionary<string, object>
+            {
+                {"status", _oauthStatus}, {"message", _oauthMessage}, {"redirect", BangumiRedirectUri}
+            };
+        }
+
+        static void OAuthLoop()
+        {
+            try
+            {
+                using (var c = _oauthListener.AcceptTcpClient())
+                {
+                    var buf = new byte[8192];
+                    var sb = new StringBuilder();
+                    c.ReceiveTimeout = 15000;
+                    int n = c.GetStream().Read(buf, 0, buf.Length);
+                    if (n > 0) sb.Append(Encoding.UTF8.GetString(buf, 0, n));
+                    var first = sb.ToString().Split(new[] { "\r\n" }, StringSplitOptions.None)[0];
+                    var query = first.Length > 0 && first.Contains(" ") ? first.Split(' ')[1] : "";
+                    var code = QueryValue(query, "code");
+                    var state = QueryValue(query, "state");
+
+                    if (code.Length == 0 || state != _oauthState)
+                    {
+                        _oauthStatus = "error";
+                        _oauthMessage = "回调参数不对（code 缺失或 state 不匹配）";
+                        ReplyOAuth(c, false);
+                        return;
+                    }
+
+                    var token = ExchangeCode(code);
+                    if (string.IsNullOrEmpty(Core.GetStr(token, "access_token", "")))
+                    {
+                        _oauthStatus = "error";
+                        _oauthMessage = Core.GetStr(token, "err", "换 token 失败");
+                        ReplyOAuth(c, false);
+                        return;
+                    }
+
+                    var secs = Core.GetInt(token, "expires_in", 604800);
+                    UpdateBangumiTokens(Core.GetStr(token, "access_token", ""),
+                                        Core.GetStr(token, "refresh_token", ""),
+                                        DateTime.Now.AddSeconds(secs));
+                    _oauthStatus = "ok";
+                    _oauthMessage = "Bangumi 授权完成";
+                    ReplyOAuth(c, true);
+                }
+            }
+            catch (Exception ex)
+            {
+                _oauthStatus = "error"; _oauthMessage = "授权失败：" + ex.Message;
+            }
+            finally { StopBangumiOAuth(); }
+        }
+
+        static Dictionary<string, object> ExchangeCode(string code)
+        {
+            var body = "grant_type=authorization_code"
+                     + "&client_id=" + Uri.EscapeDataString(BangumiAppId)
+                     + "&client_secret=" + Uri.EscapeDataString(BangumiAppSecret)
+                     + "&code=" + Uri.EscapeDataString(code)
+                     + "&redirect_uri=" + Uri.EscapeDataString(BangumiRedirectUri);
+            for (int i = 0; i < 2; i++)   // 官方文档提到 token 端点偶发 500，直接重试一次
+            {
+                var txt = Net.PostForm("https://bgm.tv/oauth/access_token", body, 20000);
+                if (!string.IsNullOrEmpty(txt))
+                {
+                    var d = MiniJson.Parse(txt) as Dictionary<string, object>;
+                    if (d != null && Core.GetStr(d, "access_token", "").Length > 0) return d;
+                }
+            }
+            return new Dictionary<string, object> { { "err", "没有拿到 access token，请检查 App ID/Secret 与回调地址" } };
+        }
+
+        static string QueryValue(string query, string key)
+        {
+            foreach (var part in (query ?? "").TrimStart('?').Split('&'))
+            {
+                var kv = part.Split(new[] { '=' }, 2);
+                if (kv.Length == 2 && kv[0] == key) return Uri.UnescapeDataString(kv[1]);
+            }
+            return "";
+        }
+
+        static void ReplyOAuth(TcpClient c, bool ok)
+        {
+            try
+            {
+                var html = ok ? "Bangumi 授权完成，可以回到 ComicManager 了。"
+                              : "授权失败，可以回到 ComicManager 查看原因。";
+                var bytes = Encoding.UTF8.GetBytes("<meta charset=\"utf-8\"><h3>" + html + "</h3>");
+                var head = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "
+                                                   + bytes.Length + "\r\nConnection: close\r\n\r\n");
+                var s = c.GetStream();
+                s.Write(head, 0, head.Length); s.Write(bytes, 0, bytes.Length); s.Flush();
+            }
+            catch { }
+        }
+
         public static Dictionary<string, object> DefaultConfig()
         {
             return new Dictionary<string, object>
@@ -64,9 +264,33 @@ namespace ComicManager
                 {"scrape_cover_pick", "auto"},
                 {"scrape_cover_width", 800},
                 {"scrape_fill_missing", true},
+                {"scrape_loose_check", false},
+                {"scrape_keep_old", false},
+                {"bangumi_access_token", ""},
+                {"bangumi_refresh_token", ""},
+                {"bangumi_token_expire", 0},
+                {"bangumi_app_id", ""},
+                {"bangumi_app_secret", ""},
+                {"bangumi_redirect_uri", DefaultBangumiRedirect},
+                // 接口地址：留空用官方；网络环境需要镜像时在设置里改
+                {"bangumi_api_base", ""},
+                {"bangumi_web_base", ""},
                 {"scrape_rename", false},
                 {"rename_template", "{series}/{prefix}{id}"},
+                // 重命名：文件夹名 / 文件名各一个模板，三条字符替换规则各一个开关
+                {"rename_dir_tpl", "{series}"},
+                {"rename_file_tpl", "{prefix}{id}"},
+                {"rename_dir_space_on", false},
+                {"rename_dir_space", "."},
+                {"rename_file_space_on", false},
+                {"rename_file_space", "."},
+                {"rename_colon_on", false},
+                {"rename_colon", "-"},
                 {"last_dir", ""},
+                // 设置页：日志与配置文件路径（config_path 由 App 启动时写入指针文件）
+                {"log_enabled", true},
+                {"log_path", ""},
+                {"config_path", ""},
             };
         }
 
@@ -82,18 +306,108 @@ namespace ComicManager
                 }
             }
             catch { }
+            ApplyBangumiAuth(cfg);
+            MetaSources.ApplyEndpoints(cfg);
+            ApplyLogging(cfg);
+            cfg["config_path"] = ConfigPath ?? "";
             return cfg;
         }
+
+        /// <summary>最近一次保存失败的原因，给设置页的提示用。</summary>
+        public static string LastSaveError = "";
 
         public static bool SaveConfig(Dictionary<string, object> cfg)
         {
             try
             {
                 if (ConfigPath == null) return false;
+                ApplyBangumiAuth(cfg);
+                MetaSources.ApplyEndpoints(cfg);
+                ApplyLogging(cfg);
+                if (cfg.ContainsKey("config_path")) cfg["config_path"] = ConfigPath;
                 File.WriteAllText(ConfigPath, MiniJson.Serialize(cfg), new UTF8Encoding(false));
+                LastSaveError = "";
                 return true;
             }
-            catch { return false; }
+            catch (Exception ex)
+            {
+                LastSaveError = ex.Message;
+                return false;
+            }
+        }
+
+        /// <summary>日志开关与路径：保存即生效，不用重启。</summary>
+        static void ApplyLogging(Dictionary<string, object> cfg)
+        {
+            App.LogEnabled = Core.GetBool(cfg, "log_enabled", true);
+            var p = Core.GetStr(cfg, "log_path", "").Trim();
+            if (p.Length > 0)
+            {
+                try { p = Environment.ExpandEnvironmentVariables(p); } catch { }
+            }
+            App.LogPath = p.Length > 0 ? p : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ComicManager.log");
+        }
+
+        /// <summary>
+        /// 配置文件位置。指针文件固定放在程序目录（config.path），里面写真正的配置文件路径：
+        /// 换路径时不用改程序，下次启动先读指针。程序目录不可写时指针写失败，只影响下次启动。
+        /// </summary>
+        public static string BootstrapPath = "";
+
+        public static void InitConfigPath(string appDir)
+        {
+            BootstrapPath = Path.Combine(appDir, "config.path");
+            ConfigPath = Path.Combine(appDir, "config.json");
+            try
+            {
+                if (!File.Exists(BootstrapPath)) return;
+                var p = File.ReadAllText(BootstrapPath, Encoding.UTF8).Trim();
+                if (p.Length == 0) return;
+                p = Environment.ExpandEnvironmentVariables(p);
+                if (!Path.IsPathRooted(p)) p = Path.Combine(appDir, p);
+                if (Directory.Exists(p)) p = Path.Combine(p, "config.json");
+                ConfigPath = p;
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// 把配置迁到新路径并切换过去。空路径 = 回到程序目录。
+        /// 先写新文件再写指针，任何一步失败都保持原来的位置。
+        /// </summary>
+        public static string MoveConfig(string path)
+        {
+            var appDir = AppDomain.CurrentDomain.BaseDirectory;
+            var target = (path ?? "").Trim();
+            if (target.Length == 0) target = Path.Combine(appDir, "config.json");
+            try { target = Environment.ExpandEnvironmentVariables(target); } catch { }
+            if (Directory.Exists(target)) target = Path.Combine(target, "config.json");
+            if (!Path.IsPathRooted(target)) target = Path.Combine(appDir, target);
+            if (!target.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) target += ".json";
+
+            try
+            {
+                var dir = Path.GetDirectoryName(target);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+
+                var cfg = LoadConfig();
+                cfg["config_path"] = target;
+                File.WriteAllText(target, MiniJson.Serialize(cfg), new UTF8Encoding(false));
+
+                var pointer = target;
+                bool back = string.Equals(Path.GetFullPath(target),
+                                          Path.GetFullPath(Path.Combine(appDir, "config.json")),
+                                          StringComparison.OrdinalIgnoreCase);
+                if (back)
+                {
+                    try { if (File.Exists(BootstrapPath)) File.Delete(BootstrapPath); } catch { }
+                }
+                else File.WriteAllText(BootstrapPath, pointer, new UTF8Encoding(false));
+
+                ConfigPath = target;
+                return "";
+            }
+            catch (Exception ex) { return ex.Message; }
         }
 
         static void Log(string msg, string level)
@@ -449,6 +763,11 @@ namespace ComicManager
                 body = MiniJson.Serialize(Scrape.Status());
                 return;
             }
+            if (req.Method == "GET" && req.Path == "/api/scrape/bangumi/auth/status")
+            {
+                body = MiniJson.Serialize(BangumiOAuthStatus());
+                return;
+            }
             if (req.Method == "POST")
             {
                 var data = MiniJson.Parse(req.Body) as Dictionary<string, object>;
@@ -469,6 +788,24 @@ namespace ComicManager
                     body = MiniJson.Serialize(new Dictionary<string, object>
                     {
                         {"path", PickFolder(Core.GetStr(data, "path", ""))}
+                    });
+                    return;
+                }
+                if (req.Path == "/api/pick-config")
+                {
+                    body = MiniJson.Serialize(new Dictionary<string, object>
+                    {
+                        {"path", PickSaveFile(Core.GetStr(data, "path", ""))}
+                    });
+                    return;
+                }
+                if (req.Path == "/api/config/path")
+                {
+                    var want = Core.GetStr(data, "path", "");
+                    var err = MoveConfig(want);
+                    body = MiniJson.Serialize(new Dictionary<string, object>
+                    {
+                        {"ok", err.Length == 0}, {"path", ConfigPath ?? ""}, {"err", err}
                     });
                     return;
                 }
@@ -525,11 +862,36 @@ namespace ComicManager
                     }));
                     return;
                 }
+                if (req.Path == "/api/scrape/bangumi/auth/start")
+                {
+                    body = MiniJson.Serialize(Guard(delegate
+                    {
+                        return StartBangumiOAuth(Core.GetStr(data, "appId", ""),
+                                                 Core.GetStr(data, "appSecret", ""),
+                                                 Core.GetStr(data, "redirect", ""));
+                    }));
+                    return;
+                }
+                if (req.Path == "/api/scrape/bangumi/auth/cancel")
+                {
+                    StopBangumiOAuth();
+                    _oauthStatus = "idle"; _oauthMessage = "";
+                    body = "{\"ok\":true}";
+                    return;
+                }
                 if (req.Path == "/api/scrape/search")
                 {
                     body = MiniJson.Serialize(Guard(delegate
                     {
                         var term = Core.GetStr(data, "term", "");
+                        // 贴进搜索框的站点链接直接定位条目，不受数据库勾选影响
+                        if (MetaSources.LooksLikeUrl(term))
+                        {
+                            var direct = MetaSources.SearchUrl(term, delegate(string m) { Scrape.Log(m, "w"); });
+                            var directRows = new List<object>();
+                            foreach (var c in direct) directRows.Add(Scrape.CandidateToJson(c));
+                            return new Dictionary<string, object> { { "candidates", directRows.ToArray() } };
+                        }
                         var srcs = Core.GetList(data, "sources");
                         if (srcs.Count == 0) srcs = MetaSources.All.ToList();
                         var list = MetaSources.Search(term, srcs, delegate(string m) { Scrape.Log(m, "w"); });
@@ -551,7 +913,8 @@ namespace ComicManager
 
                         Metadata meta;
                         if (Core.GetBool(data, "fillMissing", false))
-                            meta = MetaSources.FetchMerged(src, id, term, srcs, log);
+                            meta = MetaSources.FetchMerged(src, id, term, srcs, log,
+                                                           !Core.GetBool(data, "looseCheck", false));
                         else
                             meta = MetaSources.Fetch(src, id, log);
 
@@ -563,7 +926,8 @@ namespace ComicManager
                         // 数量可能比库里的册数少（缺卷不给），前端按卷号对上才算数
                         if (Core.GetBool(data, "volumes", false))
                         {
-                            var vols = MetaSources.FetchVolumeIsbns(src, id, log);
+                            // 期望卷数一并传进去：API 只回了一部分单行本时，靠它决定要不要去网页补
+                            var vols = MetaSources.FetchVolumeIsbns(src, id, log, meta.Count);
                             var list = new List<object>();
                             foreach (var v in vols)
                                 list.Add(new Dictionary<string, object>
@@ -814,7 +1178,15 @@ namespace ComicManager
                     var preview = req.Path.EndsWith("/preview");
                     body = MiniJson.Serialize(Guard(delegate
                     {
-                        var template = Core.GetStr(data, "template", Renamer.DefaultTemplate);
+                        // 模板要区分「没传」和「传了空串」：空串 = 这一边保持原名（GetStr 会把空串当缺省）
+                        var opts = new Renamer.Opts
+                        {
+                            DirTemplate = RawStr(data, "dir_tpl", Renamer.DefaultDirTemplate),
+                            FileTemplate = RawStr(data, "file_tpl", Renamer.DefaultFileTemplate),
+                            DirSpace = RawStr(data, "dir_space", ""),
+                            FileSpace = RawStr(data, "file_space", ""),
+                            Colon = RawStr(data, "colon", "")
+                        };
                         var plans = new List<Renamer.Plan>();
 
                         var arr = data.ContainsKey("jobs") ? data["jobs"] as object[] : null;
@@ -828,6 +1200,15 @@ namespace ComicManager
                                 var series = Core.GetStr(d, "series", "");
                                 var year = Core.GetStr(d, "year", "");
                                 if (dir.Length == 0) continue;
+
+                                var ctx = new Renamer.Ctx
+                                {
+                                    Series = series,
+                                    Year = year,
+                                    Chinese = Core.GetStr(d, "chinese", ""),
+                                    Original = Core.GetStr(d, "original", ""),
+                                    English = Core.GetStr(d, "english", "")
+                                };
 
                                 var pairs = new List<KeyValuePair<string, string>>();
                                 var files = d.ContainsKey("files") ? d["files"] as object[] : null;
@@ -847,7 +1228,7 @@ namespace ComicManager
                                             Core.GetStr(fd, "title", "")));
                                     }
                                 }
-                                var plan = Renamer.Build(template, dir, series, year, pairs);
+                                var plan = Renamer.Build(opts, ctx, dir, pairs);
                                 if (plan.Items.Count > 0) plans.Add(plan);
                             }
                         }
@@ -1023,6 +1404,39 @@ namespace ComicManager
             return result;
         }
 
+        /// <summary>选「配置文件保存到哪儿」：默认给程序目录的 config.json，也接受已存在的 json。</summary>
+        static string PickSaveFile(string start)
+        {
+            var app = System.Windows.Application.Current;
+            if (app == null) return "ERR:程序界面还没准备好";
+
+            string result = "";
+            try
+            {
+                app.Dispatcher.Invoke(new Action(delegate
+                {
+                    try
+                    {
+                        using (var dlg = new System.Windows.Forms.SaveFileDialog())
+                        {
+                            dlg.Title = "选择配置文件位置";
+                            dlg.Filter = "配置文件 (*.json)|*.json|所有文件 (*.*)|*.*";
+                            dlg.FileName = "config.json";
+                            dlg.OverwritePrompt = false;   // 直接覆盖旧配置是允许的，这里只是换位置
+                            var begin = StartDir(start);
+                            if (begin.Length > 0) dlg.InitialDirectory = begin;
+                            var owner = app.MainWindow == null ? null : new OwnerHandle(app.MainWindow);
+                            var r = owner == null ? dlg.ShowDialog() : dlg.ShowDialog(owner);
+                            result = r == System.Windows.Forms.DialogResult.OK ? dlg.FileName : "";
+                        }
+                    }
+                    catch (Exception ex) { result = "ERR:" + ex.Message; }
+                }));
+            }
+            catch (Exception ex) { return "ERR:" + ex.Message; }
+            return result;
+        }
+
         /// <summary>
         /// 从输入框的现值推出「从哪儿打开」：目录本身、文件所在目录、或者还不存在的路径的父目录。
         /// 一路都不存在就返回空，交给「上次的目录」兜底。
@@ -1052,6 +1466,17 @@ namespace ComicManager
                 _h = new System.Windows.Interop.WindowInteropHelper(w).Handle;
             }
             public IntPtr Handle { get { return _h; } }
+        }
+
+        /// <summary>
+        /// 读字符串但**保留空串**：请求里显式传 ""（模板留空 = 保持原名）时不能回落到默认值，
+        /// 只有键根本不存在才用 def。
+        /// </summary>
+        static string RawStr(Dictionary<string, object> c, string k, string def)
+        {
+            object v;
+            if (c != null && c.TryGetValue(k, out v) && v != null) return v.ToString();
+            return def;
         }
 
         /// <summary>在资源管理器里定位一个文件/目录（选中漫画路径用）。</summary>

@@ -2,7 +2,7 @@
 
 {TAGLINE}
 
-把漫画站点下载的 EPUB 批量整理成 Kavita / Komga 能正确识别的 CBZ 库，并为已有 CBZ 补齐元数据。全部在本地完成；刮削与阅读方向判断按需联网，不发送文件内容。
+把漫画站点下载的 EPUB 批量整理成 Kavita / Komga 能正确识别的 CBZ 库，并为已有 CBZ 补齐元数据。转换在本机完成；刮削按需联网查询条目，只发送检索词与认证信息，不上传漫画文件。日志可能含路径与认证相关信息，分享前请检查脱敏。
 
 **主要功能**
 
@@ -17,7 +17,8 @@
 **快捷键**
 
 Ctrl+O 添加源目录　Ctrl+Shift+O 更换输出目录　Ctrl+E 打开输出目录
-Ctrl+L 清空日志　Ctrl+Shift+L 清空预演结果　Ctrl+S 仅应用本册（刮削页）　F5 刷新界面　Alt+F4 退出
+Ctrl+L 清空日志　Ctrl+Shift+L 清空预演结果　Ctrl+S 仅应用本册（刮削页）
+Ctrl+, 打开设置　F5 刷新界面　Alt+F4 退出
 
 {NAME} 是免费软件，依据 MIT License 分发。
 © 2026 {AUTHOR}　保留所有权利。

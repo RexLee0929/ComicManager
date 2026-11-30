@@ -96,8 +96,8 @@ tools/
 
 ```
 Scrape.Scan        目录 → 系列（父文件夹 = 系列）→ 每本的卷 / 话 / 标题 / Format
-Sources.Search     关键词 → 候选（主标题 + 全部别名打分；同分保持来源顺序）
-Sources.Fetch      候选 id → Metadata，并用其余已勾选来源补空字段
+Sources.Search     关键词 / 条目链接 → 候选（多轮变体取最高分，整串精确命中优先；同分保持来源顺序）
+Sources.Fetch      候选 id → Metadata；补空前校验是否同一作品，跨源并发拉取后按勾选顺序合并
 index.html         用户改字段，「对比」看将要覆盖什么
 MetaWriter.Write   按档位渲染 ComicInfo，只替换包内 XML；附带 .bak / 留档 / series.json / 封面
 ```
@@ -140,14 +140,17 @@ dotnet run -c Release --project tools/ui_render -- tools/_shots/ui
 - **`RichTextBox.Document` 赋值后 `PagePadding` 会被强制改回 `5,0,5,0`**，赋值时设一次没用 —— 必须在 `Doc.Loaded` 之后再压一次，并且每次自适应高度都顺手压（`AboutDialog.ZeroPadding`）。漏掉的现象是正文整体右移 5px，跟卡片内边距对不齐。
 - **`FlowDocument` 不计首段上边距和末段下边距**，所以关于窗卡片的上下留白只能放在 Border 的内边距里，放段落 Margin 上不会生效。
 - **`SizeToContent` 量不准含富文本的窗口**，会量偏小把底部按钮挤出窗口。关于窗改成在 `ContentRendered` 里按 `ExtentHeight − ViewportHeight` 自动校正。
-- **弹窗不要用系统 MessageBox，页面里不要用 `alert`**。前者是灰底直角方块、后者是 Chromium 自带样式，放到卡片界面里一眼就不搭。而且先问一句「能不能不弹」：成功 / 已复制 / 已保存走状态栏或页面 `toast()`；清缓存、恢复默认这类不可逆操作走页面底部的内联确认条（主按钮语义红、焦点先落「取消」）；只有未捕获异常这种「必须中断」的才用 `MsgDialog.Error`（写 `error.log` + 状态栏红字 + 带「打开日志」的错误框）。安装器同理走 `src/installer/MsgDialog.cs`；路径非法、权限不足做成页内一行警示色提示 + 主按钮置灰（`InstallForm.ValidateDir`），比弹窗少一次打断。
+- **弹窗不要用系统 MessageBox，页面里不要用 `alert`**。前者是灰底直角方块、后者是 Chromium 自带样式，放到卡片界面里一眼就不搭。而且先问一句「能不能不弹」：成功 / 已复制 / 已保存走状态栏或页面 `toast()`；清缓存、恢复默认这类不可逆操作走页面底部的内联确认条（主按钮语义红、焦点先落「取消」）；只有未捕获异常这种「必须中断」的才用 `MsgDialog.Error`（写入 `ComicManager.log` + 状态栏红字 + 带「打开日志」的错误框）。安装器同理走 `src/installer/MsgDialog.cs`；路径非法、权限不足做成页内一行警示色提示 + 主按钮置灰（`InstallForm.ValidateDir`），比弹窗少一次打断。
 - **菜单里的快捷键由页面执行**：键盘焦点几乎总在 WebView2 里，宿主窗口的 `PreviewKeyDown` 收不到，所以 `index.html` 里监听 `keydown`，宿主动作（如打开输出目录）用 `post({act:'open-out'})` 回传。窗口级全局热键仍然不注册。
 - **卸载登记项必须显式写 64 位注册表视图**：安装器是 AnyCPU + Prefer32Bit（32 位进程），`RegistryView.Default` 会写到 `HKCU\Software\WOW6432Node\…`，64 位的「设置 → 应用」读不到，卸载项等于没写。读取时两个视图都看，清理由此也覆盖旧版本留下的 32 位项。
 - **WinForms 的 TextBox 只认 CRLF**。内嵌的 LICENSE 常是 LF 行尾，直接塞进许可页会整篇挤成一段。`Program.cs` 的 `ToCrlf` 在展示前统一行尾。
 - **逐文件 `TryDelete` 会吞掉失败**。一个文件被占用或权限不足，卸载照样往下走，最后报「已从您的计算机上移除」——用户打开目录发现东西还在。删完必须用 `Program.RemainingFiles` 复查安装目录（豁免勾了保留的 `config.json` 和 `uninstall.exe` 自己），有残留就走「卸载未完全成功」页。别用「抛自定义异常」表达残留：那是预期内的正常分支，返回值 + 专用页更清楚。
 - **卸载向导一进入就检测占用会挡住信息**。程序开着时点卸载，向导直接落在「正在运行」页，用户连卸载内容、安装位置、「保留配置文件」都没看见。检测放在点「卸载」那一刻；`RemoveAll` 开头只复查占用并抛 `StillRunningException`，由向导切回占用页，绝不静默杀进程。
 - **改程序名不是改 exe 名就完事**：卸载登记项、安装目录、缓存目录、快捷方式文件名都带着旧名字。1.x 叫 ComicConverter，2.0 改名后老用户升级会变成两份并存（旧版还在应用列表里、旧快捷方式指向旧 exe、旧 `config.json` 新版读不到）。`Program.MigrateLegacyAfterInstall` 负责收尾：先搬 `config.json` 与 `origin-cache.json`，再删旧目录 / 卸载项 / 快捷方式。**设置复制失败或旧版正在运行时保留旧目录**，原因写进 `LegacyResult`，完成页用警示色说出来；`--silent` 一律不迁移。
-- 端口 `8765` 被上一个没退干净的实例占着的话，本地服务起不来。测试前先 `taskkill`。
+- 端口 `8765` 被上一个没退干净的实例占着的话，本地服务起不来。测试前先 `taskkill`。Bangumi OAuth 的本地回调默认用 `8767`，需要在应用后台登记同一个地址。
+- **配置路径有两层**：程序目录的 `config.path` 是指针文件，真正的配置由它指向；测试时改 `config.json` 前先确认指针指向哪里，别改错文件。`MoveConfig` 失败会保留原位，不要把指针当成唯一真相。
+- **接口地址只 Bangumi 可配**：`bangumi_api_base` / `bangumi_web_base` 留空走官方；MangaUpdates 与 MangaDex 的地址仍在代码里写死，改这两家要动源码。
+- **别把工作区的 Dev 版本当正式版**：`Brand.IsDev` 为 `true` 时，标题、关于和 `/api/version` 都会带 ` Dev` 后缀；发布前要改回 `false`，用户文档里不要写 Dev 字样。
 - **行尾**：仓库里的文本文件是 LF。用 Windows 上的编辑器改完记得确认没被转成 CRLF。
 
 ## 同步到发布目录

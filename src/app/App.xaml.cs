@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
@@ -8,7 +9,11 @@ namespace ComicManager
 {
     public partial class App : Application
     {
-        public static string LogPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "error.log");
+        /// <summary>日志文件路径与开关：设置页可改，保存后立即生效。</summary>
+        public static string LogPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ComicManager.log");
+
+        /// <summary>关闭后不再写日志（未捕获异常仍会落一份，避免排障时什么都没有）。</summary>
+        public static bool LogEnabled = true;
 
         static Mutex _mutex;
 
@@ -170,9 +175,52 @@ namespace ComicManager
         {
             try
             {
+                var dir = Path.GetDirectoryName(LogPath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
                 File.AppendAllText(LogPath, DateTime.Now.ToString("HH:mm:ss") + "  " + msg + "\r\n\r\n");
             }
             catch { }
+        }
+
+        /// <summary>
+        /// 运行日志（刮削各步骤、网络失败等）。与 Dump 分开：这里受「写日志」开关控制，
+        /// 但未捕获异常仍然无条件落盘 —— 关掉日志不该让崩溃变成静默。
+        /// </summary>
+        public static void WriteLog(string area, string msg)
+        {
+            if (!LogEnabled) return;
+            try
+            {
+                var dir = Path.GetDirectoryName(LogPath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+
+                // 日志无限涨没有意义，超过 4 MB 就只留最后 1 MB
+                var fi = new FileInfo(LogPath);
+                if (fi.Exists && fi.Length > 4 * 1024 * 1024)
+                {
+                    var tail = ReadTail(LogPath, 1024 * 1024);
+                    File.WriteAllText(LogPath, tail);
+                }
+                File.AppendAllText(LogPath,
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  [" + area + "] " + (msg ?? "") + "\r\n");
+            }
+            catch { }
+        }
+
+        static string ReadTail(string path, int bytes)
+        {
+            try
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    long start = Math.Max(0, fs.Length - bytes);
+                    fs.Seek(start, SeekOrigin.Begin);
+                    var buf = new byte[fs.Length - start];
+                    int read = fs.Read(buf, 0, buf.Length);
+                    return Encoding.UTF8.GetString(buf, 0, read);
+                }
+            }
+            catch { return ""; }
         }
     }
 }

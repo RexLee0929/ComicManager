@@ -98,6 +98,8 @@ namespace ComicManager
 
         public static void Log(string msg, string level)
         {
+            // 文件日志：设置页打开「写日志」后，每条步骤都会落盘，事后能查到是哪一步慢/失败
+            App.WriteLog(level == "e" ? "scrape/err" : "scrape", msg);
             lock (Sync)
             {
                 Logs.Add(new Dictionary<string, object>

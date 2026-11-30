@@ -15,6 +15,9 @@ namespace ComicManager
         public const string Author = "Rex Lee";
         public const string Email = "rexlee@rexleepro.com";
 
+        /// <summary>编辑区里的测试版标识；正式发布时改回 false。</summary>
+        public static readonly bool IsDev = false;
+
         static string _version;
 
         /// <summary>形如 1.1.0。</summary>
@@ -41,6 +44,7 @@ namespace ComicManager
                         var nv = asm.GetName().Version;
                         _version = nv == null ? "0.0.0" : nv.Major + "." + nv.Minor + "." + nv.Build;
                     }
+                    if (IsDev) _version += " Dev";
                 }
                 return _version;
             }

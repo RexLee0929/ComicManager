@@ -111,10 +111,13 @@ namespace ComicManager
 
             tree.Add(Pair("工具(_T)", new List<Item>
             {
+                Of("设置(_S)…", "settings", "settings", "Ctrl+,"),
+                Sep(),
                 Of("打开程序目录(_P)", "open-appdir", "window"),
                 Of("打开配置目录(_C)", "open-config-dir", "settings"),
                 Sep(),
-                Of("查看错误日志(_L)", "open-log", "file"),
+                Of("查看日志(_L)", "open-log", "file"),
+                Of("清空日志(_K)", "clear-log-file", "clean"),
                 Of("刷新界面(_F)", "reload", "refresh", "F5"),
                 Sep(),
                 Of("获取 WebView2 运行时(_W)", "webview2", "download")
