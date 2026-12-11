@@ -56,7 +56,10 @@ namespace ComicManager
                 var parts = new List<string>();
                 if (!string.IsNullOrEmpty(Year)) parts.Add(Year);
                 if (!string.IsNullOrEmpty(Type)) parts.Add(Type);
-                parts.Add(Math.Round(Score * 100) + "%");
+                /* 与搜索词一字不差时直接写「同名」而不是 100%：
+                   候选列表里几十条看起来都沾边，只有这一条是能放心点的，
+                   把「100%」换成文字比数字更一眼认得出。 */
+                parts.Add(ExactHit ? "同名" : Math.Round(Score * 100) + "%");
                 return string.Join(" · ", parts.ToArray());
             }
         }
@@ -123,8 +126,351 @@ namespace ComicManager
         public const string Bangumi = "bangumi";
         public const string MangaUpdates = "mangaupdates";
         public const string MangaDex = "mangadex";
+        public const string MangaBaka = "mangabaka";
+        public const string AniList = "anilist";
+        public const string Mal = "mal";
+        public const string Kxx = "kxx";
 
-        public static readonly string[] All = { Bangumi, MangaUpdates, MangaDex };
+        /// <summary>
+        /// 全部可用的补全源。顺序 = 补空时的默认优先序（用户可在设置里按语言调）。
+        /// 注意：搜索结果只走 Bangumi（见 Api 的 /api/scrape/search），这里的顺序
+        /// 只影响「补空」用哪个源先填。
+        /// </summary>
+        public static readonly string[] All =
+        {
+            Bangumi, MangaUpdates, MangaDex, MangaBaka, AniList, Mal, Kxx
+        };
+
+        // ------------------------------------------------------------ 语言优先级
+        // 语言代码直接用 BCP-47 的粗粒度写法，够用且好读：
+        //   zh-Hans 简体中文 / zh-Hant 繁体中文 / ja 日文 / en 英文
+        public static string[] LangPriority = { "zh-Hans", "zh-Hant", "en" };
+
+        /// <summary>没抓到优先级语言时，是否允许用其他语言的源补。</summary>
+        public static bool AllowOtherLang = true;
+
+        // ------------------------------------------------------------ 搜索名字顺序
+        /// <summary>
+        /// 拿哪个名字去搜 / 去判同一本：默认 中文名 → 英文名 → 原名，可在设置里手动排序。
+        /// 主力库是 Bangumi（中文条目表现最好），所以默认中文在前；跨语言库搜不到时自动落到后面的名字。
+        /// </summary>
+        public static string[] NameOrder = { "chinese", "english", "original" };
+
+        /// <summary>
+        /// 「认定是同一本」的最低标题分（百分比）。默认 100 = 必须完全同名才补。
+        ///
+        /// 之前只靠「严格 / 宽松」两个布尔值兜，76% 这种「候选标题里包含搜索词」的
+        /// 弱证据，只要作者或年份随便沾一项就能凑够 2 分过审 —— 于是搜「EVANGELION四格新世纪」
+        /// 把《Neon Genesis Evangelion》整组（英文名/作者/分级/阅读方向）补了进来。
+        /// 分数摆到明面上：低于这个数一律不认，边界不用再猜。
+        /// </summary>
+        public static int MatchScore = 100;
+
+        /* 人工锁定：某个系列在某个库里到底对应哪一条。
+           自动匹配做得再保守，也总有「这个库根本没有这本书」「它在别的库叫另一个名字」的情况 ——
+           此时搜索只会返回一堆同名热门条目，靠分数闸门只能保证「不写错」，救不回「写得对」。
+           唯一的解法是让人指着说「就是这条」：锁定的源不再搜索，直接用这条的详情补空，
+           也就跳过了同一作品判定（人已经确认过，不需要程序再猜）。
+
+           key 用主库键 + 主库 id（bangumi:419814），不用书名 —— 书名会改、
+           而且同一部作品在磁盘上的系列名和主库标题未必一致。 */
+        public static Dictionary<string, Dictionary<string, PinEntry>> Pins =
+            new Dictionary<string, Dictionary<string, PinEntry>>(StringComparer.OrdinalIgnoreCase);
+
+        public sealed class PinEntry
+        {
+            public string Id = "";
+            public string Title = "";
+        }
+
+        /// <summary>从配置里读回锁定表。值是 { "id": ..., "title": ... }。</summary>
+        public static void ApplyPins(Dictionary<string, object> cfg)
+        {
+            Pins.Clear();
+            if (cfg == null) return;
+            object raw;
+            if (!cfg.TryGetValue("scrape_pins", out raw)) return;
+            var all = raw as Dictionary<string, object>;
+            if (all == null) return;
+
+            foreach (var kv in all)
+            {
+                if (string.IsNullOrEmpty(kv.Key)) continue;
+                var inner = kv.Value as Dictionary<string, object>;
+                if (inner == null) continue;
+                var map = new Dictionary<string, PinEntry>(StringComparer.OrdinalIgnoreCase);
+                foreach (var iv in inner)
+                {
+                    if (string.IsNullOrEmpty(iv.Key)) continue;
+                    var entry = new PinEntry();
+                    var one = iv.Value as Dictionary<string, object>;
+                    if (one != null)
+                    {
+                        entry.Id = (Core.GetStr(one, "id", "") ?? "").Trim();
+                        entry.Title = (Core.GetStr(one, "title", "") ?? "").Trim();
+                    }
+                    else
+                    {
+                        entry.Id = (iv.Value as string ?? "").Trim();   // 早期写法只存 id
+                    }
+                    if (entry.Id.Length > 0) map[iv.Key] = entry;
+                }
+                if (map.Count > 0) Pins[kv.Key] = map;
+            }
+        }
+
+        /// <summary>
+        /// 把「手填的一串东西」收成纯 id。用户常常直接粘整条网址（或者复制时带了标题），
+        /// 原样写进 &lt;MangaDexId&gt; 会变成一坨 URL，下次既认不出也用不了。
+        /// 认不出就原样返回（比如 MangaUpdates 的短码，宁可留着也别吞掉）。
+        /// </summary>
+        public static string NormalizeId(string source, string raw)
+        {
+            var s = (raw ?? "").Trim().Trim('"', '\'', '<', '>', ' ');
+            if (s.Length == 0) return "";
+            if (s.StartsWith("http", StringComparison.OrdinalIgnoreCase)) s = s.TrimEnd('/');
+
+            string hit;
+            switch (source)
+            {
+                case Bangumi:
+                    if (Regex.IsMatch(s, @"^\d+$")) return s;
+                    hit = Regex.Match(s, @"(?:subject|subjects)/(\d+)", RegexOptions.IgnoreCase).Groups[1].Value;
+                    return hit.Length > 0 ? hit : s;
+                case MangaDex:
+                    if (Regex.IsMatch(s, @"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
+                        return s.ToLowerInvariant();
+                    hit = Regex.Match(s, @"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})").Groups[1].Value;
+                    return hit.Length > 0 ? hit.ToLowerInvariant() : s;
+                case Kxx:
+                    if (Regex.IsMatch(s, @"^\d+$")) return s;
+                    hit = Regex.Match(s, @"/(?:c|comic)/(\d+)\.htm", RegexOptions.IgnoreCase).Groups[1].Value;
+                    return hit.Length > 0 ? hit : s;
+                case MangaUpdates:
+                    if (Regex.IsMatch(s, @"^\d+$")) return s;
+                    hit = Regex.Match(s, @"/series/([^/?#\s]+)", RegexOptions.IgnoreCase).Groups[1].Value;
+                    return hit.Length > 0 ? hit : s;
+                case AniList:
+                    hit = Regex.Match(s, @"/manga/(\d+)", RegexOptions.IgnoreCase).Groups[1].Value;
+                    if (hit.Length > 0) return hit;
+                    return Regex.Replace(s, "[^0-9]", "");
+                case Mal:
+                    hit = Regex.Match(s, @"/manga/(\d+)", RegexOptions.IgnoreCase).Groups[1].Value;
+                    if (hit.Length > 0) return hit;
+                    return Regex.Replace(s, "[^0-9]", "");
+                case MangaBaka:
+                    hit = Regex.Match(s, @"/manga/(\d+)", RegexOptions.IgnoreCase).Groups[1].Value;
+                    return hit.Length > 0 ? hit : s;
+                default:
+                    return s;
+            }
+        }
+
+        /// <summary>写盘前把所有外部 id 收成纯 id（表单里可能粘的是整条网址）。</summary>
+        public static void CleanIds(Metadata m)
+        {
+            if (m == null) return;
+            m.BangumiId = NormalizeId(Bangumi, m.BangumiId);
+            m.MangaUpdatesId = NormalizeId(MangaUpdates, m.MangaUpdatesId);
+            m.MangaDexId = NormalizeId(MangaDex, m.MangaDexId);
+            m.KxxId = NormalizeId(Kxx, m.KxxId);
+            m.AniListId = NormalizeId(AniList, m.AniListId);
+            m.MalId = NormalizeId(Mal, m.MalId);
+            m.MangaBakaId = NormalizeId(MangaBaka, m.MangaBakaId);
+        }
+
+        public static string PinId(string key, string source)        {
+            if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(source)) return "";
+            Dictionary<string, PinEntry> map;
+            if (!Pins.TryGetValue(key, out map) || map == null) return "";
+            PinEntry e;
+            return map.TryGetValue(source, out e) && e != null ? (e.Id ?? "") : "";
+        }
+
+        /// <summary>某个系列的锁定表：源 → { id, title }，直接给页面渲染。</summary>
+        public static Dictionary<string, object> PinMap(string key)
+        {
+            var res = new Dictionary<string, object>();
+            if (string.IsNullOrEmpty(key)) return res;
+            Dictionary<string, PinEntry> map;
+            if (!Pins.TryGetValue(key, out map) || map == null) return res;
+            foreach (var kv in map)
+                res[kv.Key] = new Dictionary<string, object>
+                {
+                    {"id", kv.Value.Id}, {"title", kv.Value.Title}
+                };
+            return res;
+        }
+
+        public static void ApplyLangConfig(Dictionary<string, object> cfg)
+        {
+            int min = 100;
+            var raw = (Core.GetStr(cfg, "scrape_min_score", "") ?? "").Trim();
+            if (raw.EndsWith("%")) raw = raw.Substring(0, raw.Length - 1).Trim();
+            if (int.TryParse(raw, out min))
+                MatchScore = Math.Max(50, Math.Min(100, min));
+            else
+                MatchScore = 100;      // 没填 / 填错：回到「必须完全同名」
+
+            var arr = Core.GetList(cfg, "lang_priority");
+            var list = new List<string>();
+            foreach (var one in arr)
+            {
+                var v = NormalizeLang(one);
+                if (v.Length > 0 && !list.Contains(v)) list.Add(v);
+            }
+            if (list.Count == 0) list.AddRange(new[] { "zh-Hans", "zh-Hant", "en" });
+            LangPriority = list.ToArray();
+            AllowOtherLang = Core.GetBool(cfg, "lang_fill_other", true);
+
+            /* 搜索 / 匹配时先拿哪个名字去撞：中文名 → 英文名 → 原名（默认），可手动排序。
+               默认中文在前是因为主力库是 Bangumi、目的是拿中文元数据；
+               但跨语言库里中文名常常一条都搜不到，这时才轮到英文名、原名。 */
+            var order = Core.GetList(cfg, "scrape_name_order");
+            var names = new List<string>();
+            foreach (var one in order)
+            {
+                var v = NormalizeNameKind(one);
+                if (v.Length > 0 && !names.Contains(v)) names.Add(v);
+            }
+            if (names.Count == 0) names.AddRange(new[] { "chinese", "english", "original" });
+            NameOrder = names.ToArray();
+        }
+
+        /// <summary>名字种类的合法值：chinese / english / original（兼容旧写法 zh / en / jp）。</summary>
+        public static string NormalizeNameKind(string v)
+        {
+            var s = (v ?? "").Trim().ToLowerInvariant();
+            if (s == "chinese" || s == "zh" || s == "zh-hans" || s == "zh-hant" || s == "cn") return "chinese";
+            if (s == "english" || s == "en") return "english";
+            if (s == "original" || s == "jp" || s == "ja" || s == "raw") return "original";
+            return "";
+        }
+
+        public static string NameKindLabel(string k)
+        {
+            switch (NormalizeNameKind(k))
+            {
+                case "chinese": return "中文名";
+                case "english": return "英文名";
+                case "original": return "原名";
+            }
+            return k;
+        }
+
+        /// <summary>按设置里的顺序挑出可用于搜索的名字（去空、去重）。</summary>
+        public static List<string> SearchNames(Metadata m)
+        {
+            var list = new List<string>();
+            if (m == null) return list;
+            /* KMOE 站名排最前：它是站上的原始写法（`EVA:碇真嗣侦探日记`），
+               而系列名常常是转换时被合法化过的目录名（`EVA_碇真嗣侦探日记`），
+               拿后者去搜，下划线会当成关键词的一部分，命中率明显更差。 */
+            var kmoe = (m.KmoeName ?? "").Trim();
+            if (kmoe.Length > 0) list.Add(kmoe);
+            foreach (var k in NameOrder)
+            {
+                var v = PickName(m, k);
+                if (!string.IsNullOrEmpty(v) && !list.Contains(v)) list.Add(v);
+            }
+            // 一个都没挑到（三个字段全空）：退回系列名，至少别让搜索直接空转
+            if (list.Count == 0 && !string.IsNullOrEmpty(m.Series)) list.Add(m.Series);
+            return list;
+        }
+
+        /// <summary>
+        /// 某一类名字取哪一个字段：中文名优先 SeriesChinese，没有就看显示名够不够「中文」；
+        /// 英文名优先 SeriesEnglish（字段定义就是英文），其次是拉丁字母的系列名。
+        /// </summary>
+        static string PickName(Metadata m, string kind)
+        {
+            switch (NormalizeNameKind(kind))
+            {
+                case "chinese":
+                    if (!string.IsNullOrEmpty(m.SeriesChinese)) return m.SeriesChinese.Trim();
+                    if (Metadata.HasChinese(m.LocalizedSeries)) return m.LocalizedSeries.Trim();
+                    if (Metadata.HasChinese(m.Series)) return m.Series.Trim();
+                    return "";
+                case "english":
+                    if (!string.IsNullOrEmpty(m.SeriesEnglish)) return m.SeriesEnglish.Trim();
+                    if (IsAsciiTitle(m.Series)) return m.Series.Trim();
+                    return "";
+                case "original":
+                    if (!string.IsNullOrEmpty(m.SeriesOriginal)) return m.SeriesOriginal.Trim();
+                    // 原名没单独存时，系列名只在它确实不是中文、也不是纯英文时才算原名
+                    if (!Metadata.HasChinese(m.Series) && !IsAsciiTitle(m.Series)) return m.Series.Trim();
+                    return "";
+            }
+            return "";
+        }
+
+        public static string NormalizeLang(string v)
+        {
+            var s = (v ?? "").Trim().ToLowerInvariant();
+            if (s.Length == 0) return "";
+            if (s == "zh" || s == "zh-cn" || s == "zh-sg" || s == "chs" || s == "sc") return "zh-Hans";
+            if (s == "zh-tw" || s == "zh-hk" || s == "zh-mo" || s == "cht" || s == "tc") return "zh-Hant";
+            if (s == "ja" || s == "jp" || s == "jpn") return "ja";
+            if (s == "en" || s == "eng") return "en";
+            if (s == "ko" || s == "kor") return "ko";
+            return s;
+        }
+
+        public static string LangLabel(string lang)
+        {
+            switch (NormalizeLang(lang))
+            {
+                case "zh-Hans": return "简体中文";
+                case "zh-Hant": return "繁体中文";
+                case "ja": return "日文";
+                case "en": return "英文";
+                case "ko": return "韩文";
+            }
+            return lang;
+        }
+
+        /// <summary>某个源返回的内容主要是什么语言 —— 决定它在补空队列里的位置。</summary>
+        public static string LangOf(string source)
+        {
+            switch (source)
+            {
+                case Bangumi: return "zh-Hans";      // 中文站，summary / 标签都是中文
+                case Kxx: return "zh-Hant";          // 繁体站，取值时转简体
+                default: return "en";                // MangaUpdates / MangaDex 默认 / MangaBaka / AniList / MAL
+            }
+        }
+
+        /// <summary>
+        /// 源在补空队列里的语言等级：0 = 优先级最高。
+        /// Kxx.Moe 是「兜底库」，不管语言排第几都放到队列最后 —— 它只补别人都没有的字段。
+        /// </summary>
+        static int LangRank(string source)
+        {
+            if (source == Kxx) return LangPriority.Length + 1;
+
+            var lang = LangOf(source);
+            int i = Array.IndexOf(LangPriority, lang);
+            if (i >= 0) return i;
+            if (lang == "zh-Hans" && Array.IndexOf(LangPriority, "zh-Hant") >= 0)
+                return Array.IndexOf(LangPriority, "zh-Hant");
+            if (lang == "zh-Hant" && Array.IndexOf(LangPriority, "zh-Hans") >= 0)
+                return Array.IndexOf(LangPriority, "zh-Hans");
+            return LangPriority.Length + 2;
+        }
+
+        /// <summary>
+        /// 该源是否允许参与补空（按「允许其他语言补全」开关）。
+        /// 判定看真实内容语言，不看排队顺序 —— 兜底库的语言在列表里就允许。
+        /// </summary>
+        public static bool LangAllowed(string source)
+        {
+            var lang = LangOf(source);
+            if (Array.IndexOf(LangPriority, lang) >= 0) return true;
+            if (lang == "zh-Hans" && Array.IndexOf(LangPriority, "zh-Hant") >= 0) return true;
+            if (lang == "zh-Hant" && Array.IndexOf(LangPriority, "zh-Hans") >= 0) return true;
+            return AllowOtherLang;
+        }
+
 
         // ------------------------------------------------------------ 可配置的接口地址
         // 部分网络环境下 api.bgm.tv / bgm.tv 直连不稳，用户可以在设置里换成镜像。
@@ -132,10 +478,34 @@ namespace ComicManager
         public static string ApiBase = "https://api.bgm.tv";
         public static string WebBase = "https://bgm.tv";
 
+        // 其余几个源也都允许改地址：MangaBaka 从 api.mangabaka.dev 迁到了 .org，
+        // Kxx.Moe 的域名更是会换（kzo.moe / kxx.moe 都见过），写死必然失效。
+        public static string MangaBakaBase = "https://api.mangabaka.org";
+        public static string AniListBase = "https://graphql.anilist.co";
+        public static string MalBase = "https://api.myanimelist.net/v2";
+        public static string KxxBase = "https://kxx.moe";
+
+        /// <summary>KxxBase 的主机名（设置里可以改成别的镜像域名）。</summary>
+        static string KxxHostOf()
+        {
+            Uri u;
+            if (Uri.TryCreate(KxxBase, UriKind.Absolute, out u)) return u.Host.ToLowerInvariant();
+            return "";
+        }
+        public static string KxxCookie = "";
+        public static string MalClientId = "";
+
         public static void ApplyEndpoints(Dictionary<string, object> cfg)
         {
             var api = NormalizeBase(Core.GetStr(cfg, "bangumi_api_base", ""), "https://api.bgm.tv");
             var web = NormalizeBase(Core.GetStr(cfg, "bangumi_web_base", ""), "https://bgm.tv");
+            MangaBakaBase = NormalizeBase(Core.GetStr(cfg, "mangabaka_base", ""), "https://api.mangabaka.org");
+            AniListBase = NormalizeBase(Core.GetStr(cfg, "anilist_base", ""), "https://graphql.anilist.co");
+            MalBase = NormalizeBase(Core.GetStr(cfg, "mal_base", ""), "https://api.myanimelist.net/v2");
+            KxxBase = NormalizeBase(Core.GetStr(cfg, "kxx_base", ""), "https://kxx.moe");
+            KxxCookie = NormalizeCookie(Core.GetStr(cfg, "kxx_cookie", ""));
+            MalClientId = (Core.GetStr(cfg, "mal_client_id", "") ?? "").Trim();
+
             // 设置是每次保存都整体回写的，地址没变就别清缓存，否则一旦输入就白等一次网络
             if (api == ApiBase && web == WebBase) return;
             ApiBase = api;
@@ -143,13 +513,88 @@ namespace ComicManager
             ClearBangumiCache();
         }
 
-        static string NormalizeBase(string v, string fallback)
+        public static string NormalizeBase(string v, string fallback)
         {
             var s = (v ?? "").Trim();
             if (s.Length == 0) return fallback;
             if (!s.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
                 && !s.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) s = "https://" + s;
             return s.TrimEnd('/');
+        }
+
+        /// <summary>
+        /// Cookie 文本规范化。浏览器里抄出来的形态很杂：
+        /// 有的带 "Cookie:" 前缀、有的分好几行（VLIBSID / VOLSKEY / VOLSESS 各一行）、
+        /// 有的分号后面没空格、有的从 DevTools 表格视图复制成「键&lt;TAB&gt;值」。
+        /// HttpWebRequest 的头部值里不允许出现 CR/LF，原样塞进 Headers.Add 会直接抛异常
+        /// （表现为「连接失败」而不是「Cookie 失效」，很难查），所以统一在这里收拢成
+        /// 单行 `k=v; k=v` 的规范形态；顺手丢掉不是 k=v 的碎片与重复项。
+        /// </summary>
+        public static string NormalizeCookie(string raw)
+        {
+            var s = (raw ?? "").Trim();
+            if (s.Length == 0) return "";
+            s = Regex.Replace(s, @"^[ \t]*cookie[ \t]*:[ \t]*", "", RegexOptions.IgnoreCase);
+            // 换行是「分隔」不是「空格」：分行粘贴的三行如果只折成空格，
+            // 会并成一条 `VLIBSID=abc VOLSKEY=def`，值里带着下一个键名，站点永远不认。
+            s = Regex.Replace(s, @"[\r\n]+", ";");
+            s = s.Replace("\t", " ");
+
+            var parts = new List<string>();
+            var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var seg in s.Split(';'))
+            {
+                var p = seg.Trim();
+                if (p.Length == 0) continue;
+
+                string k, v;
+                var eq = p.IndexOf('=');
+                if (eq > 0)
+                {
+                    k = p.Substring(0, eq).Trim();
+                    v = p.Substring(eq + 1).Trim().Trim('"');
+                }
+                else
+                {
+                    // DevTools 表格视图复制出来是「键<空白>值」，换成 ; 之后只剩空格
+                    var sp = p.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (sp.Length != 2) continue;
+                    k = sp[0]; v = sp[1].Trim('"');
+                }
+                // 键必须是 token：`Accept:` / `Accept-Language:` 这类别的请求头会被切成
+                // 「Accept: */*」两段，放进来就是一条垃圾 cookie，还占着位置。
+                if (!Regex.IsMatch(k, @"^[A-Za-z0-9_\-\.]+$")) continue;
+                if (!keys.Add(k)) continue;                  // 同名只留第一份
+                parts.Add(k + "=" + v);
+            }
+            return string.Join("; ", parts.ToArray());
+        }
+
+        /// <summary>规范化之后有几个 k=v：给设置页的「测试连接」回显用。</summary>
+        public static int CookieCount(string cookie)
+        {
+            var s = (cookie ?? "").Trim();
+            if (s.Length == 0) return 0;
+            var n = 0;
+            foreach (var seg in s.Split(';'))
+                if (seg.IndexOf('=') > 0) n++;
+            return n;
+        }
+
+        /// <summary>Cookie 里的键名（不含值）：测试连接时回显「认出了哪几项」，值不落日志。</summary>
+        public static string CookieNames(string cookie)
+        {
+            var s = (cookie ?? "").Trim();
+            if (s.Length == 0) return "";
+            var list = new List<string>();
+            foreach (var seg in s.Split(';'))
+            {
+                var p = seg.Trim();
+                var eq = p.IndexOf('=');
+                if (eq <= 0) continue;
+                list.Add(p.Substring(0, eq).Trim());
+            }
+            return string.Join(" + ", list.ToArray());
         }
 
         public static string ApiUrl(string path)
@@ -169,8 +614,33 @@ namespace ComicManager
                 case Bangumi: return "Bangumi";
                 case MangaUpdates: return "MangaUpdates";
                 case MangaDex: return "MangaDex";
+                case MangaBaka: return "MangaBaka";
+                case AniList: return "AniList";
+                case Mal: return "MAL";
+                case Kxx: return "KMOE";
             }
             return key;
+        }
+
+        /// <summary>
+        /// 某一条目在站点上的地址。「预览」按钮要给出可点开的链接，就靠它。
+        /// 前端也有一份同样的映射（dbPath），两边改动要一起改。
+        /// </summary>
+        public static string EntryUrl(string source, string id)
+        {
+            if (string.IsNullOrEmpty(id)) return "";
+            var q = Uri.EscapeDataString(id);
+            switch (source)
+            {
+                case Bangumi: return WebBase + "/subject/" + q;
+                case MangaUpdates: return "https://www.mangaupdates.com/series/" + q;
+                case MangaDex: return "https://mangadex.org/title/" + q;
+                case Kxx: return (KxxBase ?? "https://kxx.moe").TrimEnd('/') + "/c/" + q + ".htm";
+                case MangaBaka: return "https://mangabaka.org/manga/" + q;
+                case AniList: return "https://anilist.co/manga/" + q;
+                case Mal: return "https://myanimelist.net/manga/" + q;
+            }
+            return "";
         }
 
         /// <summary>搜索框里贴的是站点条目链接（而不是书名）时走直取流程。</summary>
@@ -233,7 +703,16 @@ namespace ComicManager
                 source = MangaUpdates;
                 m = FetchMangaUpdates(id);
             }
-            else throw new FormatException("暂不支持这个站点：" + u.Host + "（支持 Bangumi / MangaUpdates / MangaDex）");
+            else if (host == "kzo.moe" || host == "kxx.moe" || host == KxxHostOf())
+            {
+                // 详情页是 /c/<id>.htm（老的 /comic/<id>.htm 已经 404，但留着无妨，
+                // 用户可能从旧书签里粘过来）
+                var mm = Regex.Match(path, @"/(?:c|comic)/(\d+)\.htm", RegexOptions.IgnoreCase);
+                if (!mm.Success) throw new FormatException("不是 KMOE 条目链接（需要 /c/数字.htm）");
+                source = Kxx; id = mm.Groups[1].Value;
+                m = FetchKxx(id);
+            }
+            else throw new FormatException("暂不支持这个站点：" + u.Host + "（支持 Bangumi / MangaUpdates / MangaDex / KMOE）");
 
             if (m == null) throw new FormatException("这个链接没有返回条目详情，请确认地址或稍后重试");
             Finalize(m);
@@ -335,6 +814,10 @@ namespace ComicManager
             if (src == Bangumi) part = SearchBangumi(term, log);
             else if (src == MangaUpdates) part = SearchMangaUpdates(term, log);
             else if (src == MangaDex) part = SearchMangaDex(term, log);
+            else if (src == MangaBaka) part = SearchMangaBaka(term, log);
+            else if (src == AniList) part = SearchAniList(term, log);
+            else if (src == Mal) part = SearchMal(term, log);
+            else if (src == Kxx) part = SearchKxx(term, log);
             else part = new List<Candidate>();
 
             if (part != null)
@@ -404,16 +887,63 @@ namespace ComicManager
                 if (s.Length == 0) continue;
 
                 if (s == t) best = Math.Max(best, 1.0);
-                else if (s.StartsWith(t) || t.StartsWith(s)) best = Math.Max(best, 0.86);
-                else if (s.IndexOf(t, StringComparison.Ordinal) >= 0) best = Math.Max(best, 0.76);
-                else best = Math.Max(best, Dice(t, s) * 0.9);
+                else if (s.StartsWith(t) || t.StartsWith(s))
+                {
+                    /* 前缀只有在长度接近时才算证据：残缺的 "Evangelion" 是
+                       "Evangelion: 3.0 (-120min.)" 的前缀，但显然不是同一本。
+                       短于对方一半的串按半个信号算。 */
+                    var r = Math.Min(t.Length, s.Length) / (double)Math.Max(t.Length, s.Length);
+                    best = Math.Max(best, r < 0.5 ? 0.5 : 0.86);
+                }
+                else if (s.IndexOf(t, StringComparison.Ordinal) >= 0)
+                {
+                    /* 「包含」同理。真实事故：包内英文名被写成残缺的 "Evangelion"，
+                       而 EVA 本体的完整标题 "Neon Genesis Evangelion" 一定包含它 ——
+                       每次补空都先撞一次 EVA 本体（76%），整条链路被一个残缺名带偏。
+                       短于对方一半的查询串只给半个分。 */
+                    best = Math.Max(best, t.Length * 2 < s.Length ? 0.38 : 0.76);
+                }
+                else best = Math.Max(best, Math.Max(Dice(t, s) * 0.9, AbbrevSame(t, s) ? 1.0 : 0));
             }
             return Math.Round(best, 3);
+        }
+
+        /// <summary>
+        /// 「缩写前缀 + 同一核心书名」当成同一本。
+        ///
+        /// 真实场景：Bangumi 上叫「新世纪福音战士 碇真嗣侦探日记」，Kxx.Moe 上叫「EVA:碇真嗣偵探日記」——
+        /// 系列名被缩成三个字母，核心书名一字不差。二元组相似度只有 54%，100% 的闸门永远过不了，
+        /// 于是自动匹配直接报「Kxx.Moe 未匹配到」，用户只能手填 id。
+        ///
+        /// 限定得很死，避免变成「包含就算同一本」：
+        /// 1. 公共**后缀**（核心书名）至少 6 个字 —— 太短的后缀（「使徒来袭」）不认；
+        /// 2. 短的一方去掉这段后缀后，剩下的前缀必须非空且不超过 3 个字母数字（EVA / NG / SF 这类缩写）；
+        /// 3. 后缀要占短的一方一半以上。
+        /// 这样「新世纪福音战士」对「新世纪福音战士 碇真嗣侦探日记」这种前缀关系不会被误判
+        /// （那两者的公共部分在**开头**，后缀是「战士」对「日记」，根本对不上）。
+        /// </summary>
+        static bool AbbrevSame(string a, string b)
+        {
+            if (a.Length < 7 || b.Length < 7) return false;
+            int n = 0;
+            while (n < a.Length && n < b.Length && a[a.Length - 1 - n] == b[b.Length - 1 - n]) n++;
+            if (n < 6) return false;
+
+            var shortSide = a.Length <= b.Length ? a : b;
+            var prefix = shortSide.Substring(0, shortSide.Length - n);
+            if (prefix.Length == 0 || prefix.Length > 3) return false;
+            foreach (var c in prefix)
+                if (c > 127 || !char.IsLetterOrDigit(c)) return false;
+            return n * 10 >= shortSide.Length * 5;
         }
 
         static string Norm(string s)
         {
             if (string.IsNullOrEmpty(s)) return "";
+            /* 繁简先归一：Kxx.Moe 全站繁体（「老師的星期五」），Bangumi 是简体（「老师的星期五」），
+               不归一的话二元组只重合一半，同一部作品算出来才 54%，Kxx 永远补不进来。
+               作者名、出版社名同理（「ダヨオ」不受影响，繁体社名才受益）。 */
+            s = Chinese.ToSimplified(s, true);
             var sb = new StringBuilder(s.Length);
             foreach (var c in s.ToLowerInvariant())
             {
@@ -450,6 +980,10 @@ namespace ComicManager
                 if (source == Bangumi) m = FetchBangumi(id);
                 else if (source == MangaUpdates) m = FetchMangaUpdates(id);
                 else if (source == MangaDex) m = FetchMangaDex(id);
+                else if (source == MangaBaka) m = FetchMangaBaka(id);
+                else if (source == AniList) m = FetchAniList(id);
+                else if (source == Mal) m = FetchMal(id);
+                else if (source == Kxx) m = FetchKxx(id);
                 if (m != null) Finalize(m);
                 return m;
             }
@@ -466,43 +1000,260 @@ namespace ComicManager
         /// 不该让用户手填。只在字段为空时补，已有值一律不动（标签/类型做并集）。
         /// strict=false 是用户明确确认过的宽松模式：忽略年份/卷号/ISBN 冲突，但仍要求身份有关联。
         /// </summary>
-        public static Metadata FetchMerged(string source, string id, string term,
-                                           List<string> sources, Action<string> log, bool strict = true)
+        /// <summary>这条详情里有哪些关键项（日志用，最多列 6 个）。</summary>
+        public static string BriefFields(Metadata m)
         {
+            if (m == null) return "";
+            var got = new List<string>();
+            foreach (var kv in new[]
+            {
+                new[] { "原名", m.SeriesOriginal }, new[] { "中文名", m.SeriesChinese },
+                new[] { "英文名", m.SeriesEnglish }, new[] { "罗马名", m.SeriesRomaji },
+                new[] { "作者", m.Writer }, new[] { "出版社", m.Publisher },
+                new[] { "年份", m.Year }, new[] { "卷数", m.Count },
+                new[] { "简介", m.Summary }, new[] { "类型", m.Genre }
+            })
+                if (!string.IsNullOrEmpty((kv[1] ?? "").Trim())) got.Add(kv[0]);
+            return got.Count == 0 ? "" : string.Join("、", got.Take(6).ToArray());
+        }
+
+        public static Metadata FetchMerged(string source, string id, string term,
+                                           List<string> sources, Action<string> log, bool strict = true,
+                                           int minScore = -1, Dictionary<string, string> known = null)
+        {
+            if (minScore < 0) minScore = MatchScore;   // 调用方没传就跟着设置走
             var m = Fetch(source, id, log);
             if (m == null) return null;
+            if (log != null)
+                log("从 " + LabelOf(source) + " #" + id + " 取到《" + (m.Series ?? "") + "》"
+                    + (BriefFields(m).Length > 0 ? "：" + BriefFields(m) : ""));
             if (sources == null || sources.Count == 0) return m;
 
-            // 搜索词先给用户输入的那个，不行再换原名/译名：
+            // 补空队列按「语言优先级」排，而不是按用户勾选顺序：
+            // 主库（Bangumi）已经给过的字段不会被覆盖，这里决定的是「谁先补空」。
+            // 不在优先级列表里的源，只有允许其他语言补全时才参与，且排在最后。
+            var queue = new List<string>();
+            foreach (var s in sources.Where(x => !string.IsNullOrEmpty(x)).Distinct())
+            {
+                if (s == source) continue;
+                if (!LangAllowed(s))
+                {
+                    if (log != null) log("跳过 " + LabelOf(s) + "：语言（" + LangLabel(LangOf(s))
+                                       + "）不在优先级列表内，且未允许其他语言补全");
+                    continue;
+                }
+                queue.Add(s);
+            }
+            // OrderBy 是稳定排序：同语言的源保持原来的勾选顺序
+            queue = queue.OrderBy(LangRank).ToList();
+            if (queue.Count == 0) return m;
+
+            // 搜索词先给用户输入的那个，再按设置里的「名字顺序」（默认 中文名 → 英文名 → 原名）：
             // 中文译名在 MangaUpdates / MangaDex 上常常搜不到，反倒是日文原名一搜一个准。
             // 搜索框里贴的是链接时，那个链接不能当关键词用，直接从详情里的各种名字起步。
             var terms = new List<string>();
-            if (!LooksLikeUrl(term))
-                foreach (var t in new[] { term, m.LocalizedSeries, m.Series })
-                    if (!string.IsNullOrEmpty(t) && !terms.Contains(t)) terms.Add(t);
+            var anchor = LooksLikeUrl(term) ? "" : (term ?? "").Trim();
+            if (anchor.Length > 0) terms.Add(anchor);
+            foreach (var t in SearchNames(m))
+                if (!terms.Contains(t)) terms.Add(t);
             foreach (var t in NamesOf(m).Take(2))
                 if (!terms.Contains(t)) terms.Add(t);
             if (terms.Count == 0) return m;
+            /* 用户没敲词（从系列里存的名字直接进）时，锚点跟着取名顺序走：
+               默认中文名 —— 它才是「这本书在中文库里叫什么」，比原名更能认出台版条目。 */
+            if (anchor.Length == 0 && terms.Count > 0) anchor = terms[0];
+
+            /* 先核一件事：主库这条到底是不是用户想刮的那本。
+               搜索词是用户自己敲的目录名/系列名，主库是他从结果里点的一条 ——
+               一旦点错（实测把 2009 年的商品目录当成了「EVANGELION四格新世紀」），
+               后面所有源都会围着这个错条目转，日志只写「补了 N 项」，看不出根子在哪。
+               所以名字对不上时先明说，并且不再拿这个词去给候选放行：
+               否则正确的 Kxx 数据会被补到一本毫不相干的画集上。
+
+               判据只认「名字真的像」（Score ≥ 50%），不认「共同的拉丁词」——
+               EVANGELION 这种系列名在这几十本书里都有，拿它当证据等于没证据：
+               实测「CR新世紀エヴァンゲリオン パーフェクトグッズカタログ」就是这么混进来的。 */
+            bool anchorOk = anchor.Length == 0 || LooksSameTitle(anchor, m);
+            if (!anchorOk && log != null)
+                log("注意：主库《" + m.Series + "》与搜索词「" + anchor + "」对不上（"
+                    + Math.Round(Score(anchor, m.Series, "", "") * 100) + "%）—— 多半是条目选错了，"
+                    + "回到搜索结果重选一条；本次仍按当前条目补空，但不再用这个词认书。");
+            var bookAnchor = anchorOk ? anchor : "";
 
             var tagPicks = new List<TagPick>();
+            /* 一条来源被接受后的全部动作（补空 + 留痕）。锁定的源和自动搜到的源都走这里 ——
+               同一条链路写成两份，迟早会有一份漏掉「名字留痕」这类保护。 */
+            Action<string, Candidate, Metadata, string, string> apply = delegate(string s, Candidate best,
+                                                                                Metadata other, string t, string pinned)
+            {
+                // 标签/类型单独处理，不跟 FillFrom 一起填：
+                // 主库（Bangumi）已经给了中文标签时，其他库的英文标签只会把输入框撑长、把
+                // 中文挤到看不见 —— 所以「有就不补，没有才补，补优先中文」。
+                // 候选先攒起来，等所有来源都核对完再统一挑，避免先勾的英文库抢先占位。
+                var g0 = m.Genre; var t0 = m.Tags;
+                tagPicks.Add(new TagPick { Source = s, Genre = other.Genre ?? "", Tags = other.Tags ?? "" });
+
+                var gaps = GapFields(m);
+                /* 这里能换掉的只有一种情况：已有值不是中文、新值含中文，且不是原名/英文名这两项
+                   （见 Metadata.FillFrom 的说明）。除此以外一律「有值就不动」——
+                   用户明确要求：其他库是对 Bangumi 的补充，不是覆盖。 */
+                var upgraded = new List<string>();
+                m.FillFrom(other, true, upgraded);
+                m.Genre = g0; m.Tags = t0;    // 标签/类型不在这里落，回到统一择优
+                var done = new List<string>();
+                foreach (var g in gaps)
+                    if (g.Value(m) != null && g.Value(m).Trim().Length > 0) done.Add(g.Key);
+                if (done.Count == 0 && upgraded.Count == 0) return;
+                if (log == null) return;
+                if (done.Count == 0)
+                {
+                    log("用 " + LabelOf(s) + "《" + best.Title + "》把 " + upgraded.Count
+                        + " 项非中文内容换成了中文：" + string.Join("、", upgraded.ToArray()));
+                    return;
+                }
+
+                // 带上「用哪一条、按什么方式认定的」：错源时只看「补了 5 项」根本无从判断
+                // 是哪个库的哪一条、凭什么过的（EVA 混进来的那次就是完全静默）。
+                var how = pinned.Length > 0 ? "（按" + pinned + "，跳过自动匹配）"
+                                 : "（搜索「" + t + "」，匹配 " + Math.Round(best.Score * 100) + "%）";
+                log("用 " + LabelOf(s) + "《" + best.Title + "》补了 " + done.Count + " 项："
+                    + string.Join("、", done.ToArray()) + how);
+                if (upgraded.Count > 0)
+                    log("　另有 " + upgraded.Count + " 项把非中文换成了中文：" + string.Join("、", upgraded.ToArray())
+                        + "（原标题、英文名不动）");
+
+                // 名字是最容易被污染的一项：别的库匹配到「同名但另一部」的作品时，
+                // 简介、年份可能都对不上而被拦下，名字却因为这一轮通过就写进去了，
+                // 事后完全看不出是从哪一条来的。补到名字时单独留一行，带条目 id 和它自己的标题 —— 对不对一眼就能核。
+                var bits = new List<string>();
+                foreach (var k in new[] { "中文名", "原名", "英文名", "系列名" })
+                    if (done.Contains(k)) bits.Add(k + "=" + NameByKey(m, k));
+                if (bits.Count > 0)
+                    log("　名字取自 " + LabelOf(s) + " #" + best.Id + "《" + best.Title + "》（"
+                        + (pinned.Length > 0 ? pinned : "标题匹配 " + Math.Round(best.Score * 100) + "%")
+                        + "）：" + string.Join("　", bits.ToArray()));
+            };
+
+            /* 有系列里记下的 id 的源先落地：直接按 id 取，不再搜索。
+               「按源锁定」那一套已经撤掉（页面上换成「外部数据库 id」框，同一个用途、
+               而且写进 XML / series.json 能跨次生效），所以这里只剩 series.json 里那份 id。 */
+            var free = new List<string>();
+            var answered = new HashSet<string>();   // 已经认下条目的源，后面不再搜第二遍
+            foreach (var s in queue)
+            {
+                var pin = "";
+                var fromSeries = false;
+                /* 系列里记过这个源的 id（上次抓过的条目）→ 直接取它。
+                   标题搜索在这个库本来就常常搜不到（中文名对它没意义），
+                   有 id 还去搜，等于把上次的结论扔掉重猜一遍。 */
+                if (known != null)
+                {
+                    string kv;
+                    if (known.TryGetValue(s, out kv) && !string.IsNullOrEmpty(kv))
+                    {
+                        pin = kv.Trim();
+                        fromSeries = true;
+                    }
+                }
+                if (pin.Length == 0) { free.Add(s); continue; }
+                var locked = Fetch(s, pin, log);
+                if (locked == null)
+                {
+                    if (log != null)
+                        log("系列里记下的 " + LabelOf(s) + " 条目 #" + pin + " 取不到，改回按名字搜索");
+                    free.Add(s);
+                    continue;
+                }
+                var fixedCand = new Candidate
+                {
+                    Source = s,
+                    Id = pin,
+                    Title = string.IsNullOrEmpty(locked.Series) ? pin : locked.Series,
+                    Score = 1
+                };
+                if (fromSeries && log != null)
+                    log("按系列里记下的 " + LabelOf(s) + " id #" + pin + " 补空（不再搜索）");
+                /* 记下的 id 是上一轮的结论，程序不再复核 —— 这正是它的用途，
+                   但也意味着一旦存错（上次匹配错还写进了 XML / series.json），之后每次都错，
+                   而日志里只写「补了 N 项」，看不出错在哪。名字和搜索词对不上时提一句。 */
+                if (log != null && anchor.Length > 0 && !LooksSameTitle(anchor, locked))
+                    log("注意：" + LabelOf(s) + " #" + pin + "《" + fixedCand.Title + "》与搜索词「"
+                        + anchor + "」不是同一个名字；若这不是要的那本，把「外部数据库 id」里这一行的 id 清掉。");
+                apply(s, fixedCand, locked, null, fromSeries ? "系列里记下的 id" : "你指定的条目");
+                answered.Add(s);
+            }
+            queue = free;
+            if (queue.Count == 0)
+            {
+                ApplyTagPicks(m, tagPicks, log);
+                Finalize(m);
+                return m;
+            }
+
+            /* 最后仍然没匹配上的源：日志里要明说「这个库没找到」，
+               否则一次抓取只看到「补了 N 项」，另几个库到底搜没搜、搜到没搜到完全是黑盒。 */
+            /* 一个源一旦认下了条目，后面的搜索词就别再拿它去搜第二遍 ——
+               否则换个词又搜到同系列另一条（或别的书），日志里冒出一句
+               「跳过 KMOE 候选 …」，看起来像「明明选对了还跳过」。 */
+            var missed = new List<string>();
             foreach (var t in terms)
             {
-                // 各源的搜索与详情互不依赖，并发拉取；合并仍按 sources 的顺序同步做，
-                // 保持「先勾选的源优先补」的原有语义。
+                var todo = queue.Where(x => !answered.Contains(x)).ToList();
+                if (todo.Count == 0) break;
+                // 各源的搜索与详情互不依赖，并发拉取；合并按 queue（= 语言优先级）同步做。
                 var found = new System.Collections.Concurrent.ConcurrentDictionary<string, Tuple<Candidate, Metadata>>();
                 var threads = new List<Thread>();
-                foreach (var s in sources.Distinct())
+                foreach (var s in todo)
                 {
-                    if (s == source) continue;
                     var src = s;
                     var th = new Thread(delegate()
                     {
                         try
                         {
-                            var best = Search(t, new List<string> { src }, null).FirstOrDefault();
-                            if (best == null || best.Score < 0.75) return;
-                            var other = Fetch(src, best.Id, null);
-                            if (other != null) found[src] = Tuple.Create(best, other);
+                            var cands = Search(t, new List<string> { src }, null);
+                            if (cands == null || cands.Count == 0) return;
+
+                            /* 取分最高的那条。以前是 FirstOrDefault —— 站内排序和我们的评分不一定
+                               一致，第一条分低就整个源放弃，而真正对的那条可能排在第二、第三。 */
+                            Candidate best = null;
+                            foreach (var c in cands)
+                                if (best == null || c.Score > best.Score) best = c;
+
+                            Metadata other = null;
+                            if (best != null && best.Score >= 0.75) other = Fetch(src, best.Id, null);
+
+                            /* MangaUpdates 的主标题是罗马字 / 英文，拿中文名或日文原名去搜，
+                               站内第一条往往就是它（用户手动搜也是这个结果），但标题分是 0 ——
+                               于是每次都被「标题相似度不够」挡掉。
+                               它的详情里带 associated（中文译名、日文原名都在里面），
+                               所以按**站内排名第一条**取一次详情，用别名再认一次，认出来才算。
+                               注意不能用 cands[0]：Search 会按分数/名字重排，站内顺序已经丢了。 */
+                            if (src == MangaUpdates && other == null)
+                            {
+                                var raw = SearchMangaUpdates(t, null);
+                                var tops = (raw == null) ? new List<Candidate>() : raw.Take(3).ToList();
+                                foreach (var top in tops)
+                                {
+                                    var alt = Fetch(MangaUpdates, top.Id, null);
+                                    if (alt == null) continue;
+                                    double hit = 0; string hitName = "";
+                                    foreach (var n in NamesOf(alt))
+                                    {
+                                        if (string.IsNullOrEmpty(n)) continue;
+                                        var sc = Score(t, n, "");
+                                        if (sc > hit) { hit = sc; hitName = n; }
+                                    }
+                                    if (hit < 0.75) continue;
+                                    top.Title = hitName;
+                                    top.Score = hit;
+                                    best = top;
+                                    other = alt;
+                                    break;
+                                }
+                            }
+
+                            if (best == null || other == null) return;
+                            found[src] = Tuple.Create(best, other);
                         }
                         catch { }
                     });
@@ -512,50 +1263,47 @@ namespace ComicManager
                 }
                 foreach (var th in threads) th.Join();
 
-                foreach (var s in sources)
+                foreach (var s in todo)
                 {
                     Tuple<Candidate, Metadata> pair;
-                    if (!found.TryGetValue(s, out pair)) continue;
+                    if (!found.TryGetValue(s, out pair))
+                    {
+                        if (!missed.Contains(s)) missed.Add(s);
+                        continue;
+                    }
+                    missed.Remove(s);
                     var best = pair.Item1; var other = pair.Item2;
 
                     // 同名不同作、同作不同卷是补空最常见的错源。先核对身份再填，
                     // 宁可这一项空着让用户手填，也别把别的书的信息写进来。
                     string why;
-                    if (!SameWork(m, best, other, strict, out why))
+                    if (!SameWork(m, best, other, strict, minScore, s == Kxx, bookAnchor, out why))
                     {
                         if (log != null)
-                            log("跳过 " + LabelOf(s) + " 候选《" + best.Title + "》：" + why
-                                + (strict ? "（可在元数据里开「宽松校验」后重试）" : ""));
+                        {
+                            // 建议要跟原因对上：被年份/卷号挡下的，让人去调分数没有任何用，
+                            // 真正能用的是「在外部数据库 id 里手填这个库的条目 id」。
+                            var tip = why.StartsWith("标题相似度")
+                                ? "（确认是同一本的话，可调低设置里的「同一本认定分」）"
+                                : "（确认就是这条的话，把它的条目 id 填进「外部数据库 id」那一行，再点「抓取」）";
+                            log("跳过 " + LabelOf(s) + " 候选《" + best.Title + "》（搜索「" + t + "」）：" + why
+                                + (strict ? tip : ""));
+                        }
                         continue;
                     }
 
-                    // 标签/类型单独处理，不跟 FillFrom 一起填：
-                    // 主库（Bangumi）已经给了中文标签时，其他库的英文标签只会把输入框撑长、把
-                    // 中文挤到看不见 —— 所以「有就不补，没有才补，补优先中文」。
-                    // 候选先攒起来，等所有来源都核对完再统一挑，避免先勾的英文库抢先占位。
-                    var g0 = m.Genre; var t0 = m.Tags;
-                    tagPicks.Add(new TagPick
-                    {
-                        Source = s,
-                        Genre = other.Genre ?? "",
-                        Tags = other.Tags ?? ""
-                    });
-
-                    var gaps = GapFields(m);
-                    if (gaps.Count > 0)
-                    {
-                        m.FillFrom(other);
-                        m.Genre = g0; m.Tags = t0;    // 标签/类型不在这里落，回到统一择优
-                        var done = new List<string>();
-                        foreach (var g in gaps)
-                            if (g.Value(m) != null && g.Value(m).Trim().Length > 0) done.Add(g.Key);
-                        if (done.Count > 0 && log != null)
-                            log("用 " + LabelOf(s) + " 补了 " + done.Count + " 项：" + string.Join("、", done.ToArray()));
-                    }
+                    apply(s, best, other, t, "");
+                    answered.Add(s);
                 }
                 // 关键字段齐了就不再换词重搜，别把时间花在多余的请求上
                 if (!HasGaps(m)) break;
             }
+            if (log != null && missed.Count > 0)
+                log("没有匹配到："
+                    + string.Join("、", missed.Select(LabelOf).ToArray())
+                    + "（按标题试过：" + string.Join(" / ", terms.Take(3).ToArray())
+                    + "；若确认站里有这本，把它的条目 id 填进「外部数据库 id」对应那行）");
+
             ApplyTagPicks(m, tagPicks, log);
             Finalize(m);   // 合并后语言可能才补上，这时才能正确推阅读方向
             return m;
@@ -595,34 +1343,68 @@ namespace ComicManager
             }
         }
 
-        /// <summary>已有值就返回空串（表示不要动）；否则挑第一条含中日文的，再退第一条非空的。</summary>
+        /// <summary>
+        /// 已有值就返回空串（表示不要动）；唯一例外是「已有值不是中文、候选是中文」——
+        /// 那种情况必须换，否则英文库先占位后，中文库再也没机会。
+        /// 否则按语言优先级挑第一条非空的，只有允许其他语言补全时才会落到优先级之外的源。
+        /// </summary>
         static string PickTagValue(string current, List<TagPick> picks, bool genre, out string from)
         {
             from = "";
-            if (!string.IsNullOrEmpty((current ?? "").Trim())) return "";
-
-            foreach (var wantCjk in new[] { true, false })
+            var cur = (current ?? "").Trim();
+            Func<TagPick, string> get = delegate(TagPick p)
             {
-                foreach (var p in picks)
-                {
-                    var v = ((genre ? p.Genre : p.Tags) ?? "").Trim();
-                    if (v.Length == 0) continue;
-                    if (wantCjk && !HasCjk(v)) continue;
-                    from = p.Source;
-                    return v;
-                }
-            }
+                return ((genre ? p.Genre : p.Tags) ?? "").Trim();
+            };
+
+            var cands = picks.Where(delegate(TagPick p) { return get(p).Length > 0; }).ToList();
+            /* 中文优先，与设置里的语言顺序无关：设置里把英文排到繁体前面时，
+               「类型」不该因此变成 Mystery / Sci-fi —— 那正是实测踩过的坑。 */
+            var zh = cands.Where(delegate(TagPick p) { return IsChineseValue(get(p)); })
+                          .OrderBy(delegate(TagPick p) { return LangRank(p.Source); }).ToList();
+            var rest = cands.Where(delegate(TagPick p) { return !IsChineseValue(get(p)); })
+                            .Where(delegate(TagPick p)
+                            {
+                                return AllowOtherLang
+                                    || Array.IndexOf(LangPriority, LangOf(p.Source)) >= 0;
+                            })
+                            .OrderBy(delegate(TagPick p) { return LangRank(p.Source); }).ToList();
+
+            if (zh.Count > 0) { from = zh[0].Source; return get(zh[0]); }
+            if (cur.Length > 0) return "";        // 已有值且不是中文：没中文可换就不动
+            if (rest.Count > 0) { from = rest[0].Source; return get(rest[0]); }
             return "";
+        }
+
+        /// <summary>这一项算不算中文内容（日文汉字不算 —— 判据见 IsCjkNonChinese）。</summary>
+        static bool IsChineseValue(string v)
+        {
+            var s = (v ?? "").Trim();
+            return s.Length > 0 && Metadata.HasChinese(s) && !Metadata.IsCjkNonChinese(s);
         }
 
         // ------------------------------------------------------------ 跨库身份校验
         /// <summary>同一作品的各种名字：中文译名 / 原名 / 英文名都要拿来比对。</summary>
+        /// <summary>
+        /// 「这个名字和这份元数据是不是同一本书」——只比名字，取所有语言名里的最高分。
+        /// 外部 id 那一栏的「抓取」用它做最后一道检查：id 打错一位，取回来的书名
+        /// 一眼就能看出来不是这本（实测把 EVA 本体的 MangaDex id 填进了四格新世纪）。
+        /// </summary>
+        public static double BestTitleScore(string name, Metadata m)
+        {
+            if (string.IsNullOrEmpty(name) || m == null) return 0;
+            double best = 0;
+            foreach (var n in NamesOf(m))
+                if (!string.IsNullOrEmpty(n)) best = Math.Max(best, Score(name, n, ""));
+            return best;
+        }
+
         static List<string> NamesOf(Metadata m)
         {
             var list = new List<string>();
             if (m == null) return list;
             foreach (var s in new[] { m.Series, m.SeriesChinese, m.SeriesOriginal,
-                                      m.SeriesEnglish, m.LocalizedSeries, m.AlternateSeries })
+                                      m.SeriesEnglish, m.SeriesRomaji, m.LocalizedSeries, m.AlternateSeries })
                 if (!string.IsNullOrEmpty(s) && !list.Contains(s)) list.Add(s);
             return list;
         }
@@ -630,8 +1412,10 @@ namespace ComicManager
         /// <summary>
         /// 补空前的同一作品判定：标题分 + 作者 / 出版社 / 年份至少两项能对上。
         /// 不同语言的名字往往一字不重合，所以不单靠标题；年份差过大或卷号不同一律否掉。
+        /// anchor 是用户自己敲进搜索框的那个词（目录名 / 系列名），见下面的说明。
         /// </summary>
-        static bool SameWork(Metadata a, Candidate cand, Metadata b, bool strict, out string reason)
+        static bool SameWork(Metadata a, Candidate cand, Metadata b, bool strict, int minScore,
+                             bool editionYear, string anchor, out string reason)
         {
             var bn = new List<string>();
             if (cand != null)
@@ -641,13 +1425,64 @@ namespace ComicManager
             }
             foreach (var s in NamesOf(b)) AddName(bn, s);
 
+            /* ts 只能是「像不像」，不能证明「是不是同一部」。
+               真实事故：某本书的英文名被上一版从别名里抓成了残缺的 "Evangelion"，
+               拿它去搜 MangaDex，EVA 的别名 "Evangelion (manga)" 让前缀分拿到 0.86，
+               于是英文名/作者/分级/阅读方向整组补了进来。
+               所以「强标题」必须是**两个名字完全相同**（繁简归一后），不是分高就行。 */
+            bool exactName = false;
             double ts = 0;
             foreach (var x in NamesOf(a))
+            {
+                var nx = Norm(x);
+                if (nx.Length == 0) continue;
                 foreach (var y in bn)
+                {
+                    var ny = Norm(y);
+                    if (ny.Length == 0) continue;
+                    if (nx == ny) exactName = true;
                     ts = Math.Max(ts, Score(x, y, "", ""));
+                }
+            }
 
+            /* 用户输的那个词本身是一条证据，而且是这套流程里唯一不带猜测性质的证据：
+               目录名写的往往就是**这个版本的书名**，而主库里只有原作名。
+               实例：「EVANGELION四格新世紀」在 Bangumi 上叫「エヴァンゲリオン 四コマ新世紀」，
+               Kxx.Moe 站内搜索返回的第一条恰恰也叫「EVANGELION四格新世紀」，
+               只拿主库名字去比只有 28%，于是正确的那条被 100% 闸门挡掉，
+               最后只能退而求其次手动锁到「新世紀福音戰士」。
+               全等（繁简归一后）才算，前缀/包含一律不认 —— 残缺名正好是靠前缀混进来的。 */
+            bool anchorHit = false;
+            var na = Norm(anchor);
+            if (na.Length >= 4)
+            {
+                foreach (var y in bn)
+                    if (Norm(y) == na) { anchorHit = true; break; }
+            }
+            if (anchorHit)
+            {
+                exactName = true;
+                ts = 1.0;
+            }
+
+            /* 硬阈值：先按设置里的「同一本认定分」砍一刀，再做后面的证据累加。
+               这是用户唯一能一眼看懂的一道闸 —— 默认 100%，只有名字（繁简归一后）
+               完全一致才补；76% 那种「包含关系」不管作者年份多像，都不再放行。
+               想放宽到 86%（互为前缀），在设置里把分数调下来即可。 */
+            int pct = (int)Math.Round(ts * 100);
+            if (pct < minScore)
+            {
+                reason = "标题相似度 " + pct + "% 低于阈值 " + minScore + "%";
+                return false;
+            }
+
+            /* 标题分分两档：
+               - 完全同名：强证据，算两项；
+               - 只是相似（前缀 / 包含 / 二元组重合）：算一项，必须再有作者/出版社/年份兜底。
+               76% 这种分只能当「一半证据」——候选标题里含某个残缺名字，说明不了任何事。 */
+            bool strongTitle = exactName;
             int hits = 0;
-            if (ts >= 0.72) hits += 2;       // 标题高度一致，本身就顶两项
+            if (strongTitle) hits += 2;
             else if (ts >= 0.55) hits += 1;
 
             bool author = SharesToken(a.Writer + " / " + a.Penciller, b.Writer + " / " + b.Penciller);
@@ -657,14 +1492,29 @@ namespace ComicManager
             if (pub) hits++;
             if (year) hits++;
 
+            /* 光靠标题相似度过关是不够的：数据源没给年份、作者写法跨语言对不上时，
+               「疑似标题」会独占两项。所以除了凑够 2 分，还要求至少有一项实质佐证
+               —— 标题完全一致、作者重合、出版社重合、年份相近，四者必居其一。 */
+            bool corroborated = strongTitle || author || pub || year;
+
             var av = VolMark(a.Series); var bv = VolMark(b.Series);
             bool volConflict = strict && av.Length > 0 && bv.Length > 0 && av != bv;
             bool gtinConflict = strict && !string.IsNullOrEmpty(a.GTIN) && !string.IsNullOrEmpty(b.GTIN)
                               && a.GTIN != b.GTIN;
-            bool yearConflict = strict && !string.IsNullOrEmpty(a.Year) && !string.IsNullOrEmpty(b.Year)
-                              && !year && ts < 0.9;
+            /* 年份差得远超「同一部作品在不同库」的正常误差（连载开始 vs 首卷出版一般就差一两年），
+               就判定是另一部作品。原来这里留了个 ts < 0.9 的口子——标题一模一样时不算冲突，
+               可「同名不同作」恰恰是标题一字不差的重灾区（Kingdom / Monster / 各种 Rebirth），
+               于是标题一项就够 2 分，年份差十年也照样放行，英文名和简介就跟着错源走了。
+               阈值取 3 年：既挡住同名不同作，又不误伤跨库起始年写法不同的同一部作品。
+               真碰到差得更多的同一作品，设置里打开「宽松校验」即可恢复旧行为。
 
-            if (hits >= 2 && !volConflict && !gtinConflict && !yearConflict)
+               例外：Kxx.Moe 的「最後出版」是**那个版本**的出版年（台版/港版往往比日版晚好几年），
+               拿它跟 Bangumi 的原作起始年比必然对不上 —— 实测「EVANGELION四格新世纪」
+               Bangumi 1996 / Kxx 2001，于是唯一的地区来源被年份挡在门外。
+               这类源只在「书名完全一致」时才放过年份冲突，别的一概照旧。 */
+            bool yearConflict = strict && !(editionYear && exactName) && YearsApart(a.Year, b.Year) > 3;
+
+            if (hits >= 2 && corroborated && !volConflict && !gtinConflict && !yearConflict)
             {
                 reason = "";
                 return true;
@@ -673,9 +1523,10 @@ namespace ComicManager
             var why = new List<string> { "标题 " + Math.Round(ts * 100) + "%" };
             if (volConflict) why.Add("卷号 " + av + "/" + bv);
             if (gtinConflict) why.Add("ISBN 不同");
-            if (!string.IsNullOrEmpty(a.Year) && !string.IsNullOrEmpty(b.Year) && !year)
+            if (!string.IsNullOrEmpty(a.Year) && !string.IsNullOrEmpty(b.Year) && !year
+                && !(editionYear && exactName))
                 why.Add("年份 " + a.Year + "/" + b.Year);
-            if (!author && hits < 2) why.Add("作者/出版社也不一致");
+            if (!corroborated) why.Add("作者/出版社/年份都对不上，标题只是近似");
             reason = string.Join("，", why.ToArray());
             return false;
         }
@@ -684,6 +1535,18 @@ namespace ComicManager
         {
             var v = (s ?? "").Trim();
             if (v.Length > 0 && !list.Contains(v)) list.Add(v);
+        }
+
+        /// <summary>
+        /// 名字看起来是不是同一个：只是为了在「按记下的 id 直接取」时提醒一句，
+        /// 所以门槛放得很低（半个分就算），宁可少报也别让人被无关的警告淹没。
+        /// </summary>
+        static bool LooksSameTitle(string anchor, Metadata m)
+        {
+            if (string.IsNullOrEmpty(anchor) || m == null) return true;
+            foreach (var n in NamesOf(m))
+                if (Score(anchor, n, "", "") >= 0.5) return true;
+            return false;
         }
 
         /// <summary>类型/标签合并：保留已有词，只追加没出现过的，避免来源语言不同就整组覆盖。</summary>
@@ -721,6 +1584,14 @@ namespace ComicManager
             int ya, yb;
             if (!int.TryParse(YearOf(a ?? ""), out ya) || !int.TryParse(YearOf(b ?? ""), out yb)) return false;
             return Math.Abs(ya - yb) <= 2;
+        }
+
+        /// <summary>两个年份差几年；任一边没有年份就返回 -1（表示「判断不了」，不算冲突）。</summary>
+        static int YearsApart(string a, string b)
+        {
+            int ya, yb;
+            if (!int.TryParse(YearOf(a ?? ""), out ya) || !int.TryParse(YearOf(b ?? ""), out yb)) return -1;
+            return Math.Abs(ya - yb);
         }
 
         /// <summary>标题里显式写出的单行本卷号，用来挡住「同一系列的第 N 卷」被当成同一本。</summary>
@@ -997,7 +1868,7 @@ namespace ComicManager
                 {
                     var body = "{\"query\":" + MiniJson.Serialize(AniListQuery)
                              + ",\"variables\":{\"s\":" + MiniJson.Serialize(term) + "}}";
-                    var txt = Net.PostJson("https://graphql.anilist.co", body, 20000);
+                    var txt = Net.PostJson(AniListBase, body, 20000);
                     if (string.IsNullOrEmpty(txt)) continue;
 
                     var root = MiniJson.Parse(txt) as Dictionary<string, object>;
@@ -1034,7 +1905,7 @@ namespace ComicManager
                 if (!string.IsNullOrEmpty(res.MangaBakaId)) break;
                 try
                 {
-                    var url = "https://api.mangabaka.org/v1/series/search?limit=6&q=" + Uri.EscapeDataString(term);
+                    var url = MangaBakaBase + "/v1/series/search?limit=6&q=" + Uri.EscapeDataString(term);
                     var txt = Net.GetText(url, 20000);
                     if (string.IsNullOrEmpty(txt)) continue;
 
@@ -1075,10 +1946,18 @@ namespace ComicManager
         {
             var all = new List<KeyValuePair<string, Func<Metadata, string>>>
             {
+                // 名字也算缺项：以前不在这里，于是「16 项都齐了、只有英文名空着」时
+                // FillFrom 根本不跑，英文名永远补不上；反过来补到了也一条日志都没有，
+                // 出了错源完全无从追。四个名字都单独列出来，补到哪个就记哪个。
+                Pair("中文名", x => x.SeriesChinese), Pair("原名", x => x.SeriesOriginal),
+                Pair("英文名", x => x.SeriesEnglish), Pair("系列名", x => x.Series),
                 Pair("作者", x => x.Writer), Pair("画师", x => x.Penciller),
                 Pair("出版社", x => x.Publisher), Pair("品牌/书系", x => x.Imprint),
                 Pair("简介", x => x.Summary), Pair("年份", x => x.Year),
                 Pair("类型", x => x.Genre), Pair("标签", x => x.Tags),
+                // 地区 / 更新状态只有 Kxx.Moe 这种站点给，之前漏在补空清单外，
+                // 于是 Kxx 明明解析出了「地區：日本」也写不进来 —— 用户看到的「地区没补到」就是这。
+                Pair("地区", x => x.Region), Pair("更新状态", x => x.Status),
                 Pair("分级", x => x.AgeRating), Pair("阅读方向", x => x.Manga),
                 Pair("总卷数", x => x.Count), Pair("语言", x => x.LanguageISO),
                 Pair("合集", x => x.SeriesGroup), Pair("译者", x => x.Translator),
@@ -1092,6 +1971,19 @@ namespace ComicManager
                 if (string.IsNullOrEmpty(v) || v.Trim().Length == 0) gaps.Add(p);
             }
             return gaps;
+        }
+
+        /// <summary>按中文键名取回名字，给「名字取自 …」那条日志用。</summary>
+        static string NameByKey(Metadata m, string key)
+        {
+            switch (key)
+            {
+                case "中文名": return m.SeriesChinese ?? "";
+                case "原名": return m.SeriesOriginal ?? "";
+                case "英文名": return m.SeriesEnglish ?? "";
+                case "系列名": return m.Series ?? "";
+            }
+            return "";
         }
 
         static KeyValuePair<string, Func<Metadata, string>> Pair(string key, Func<Metadata, string> f)
@@ -1125,15 +2017,78 @@ namespace ComicManager
         /// 显示名取中文优先 —— 这是你自己看的名字；另外两个库里查不到中文名时还要靠它们反查，
         /// 所以不能只留一个。
         /// </summary>
+        /// <summary>
+        /// 这串拉丁字母是**日文读音转写**（罗马字），还是真正的英文名？
+        ///
+        /// 只看拼写、不查词典：罗马字里有英文几乎不出现的连续元音 uu/ii/aa、
+        /// 日文音节 sh/ch/tsu/ji，以及助词「 no 」；一旦出现英文虚词就按英文算。
+        /// 「Neon Genesis Evangelion」没有这些特征 → 英文；
+        /// 「Evangelion Yonkoma Zenshuu」「Shingeki no Kyojin」→ 罗马字。
+        ///
+        /// 宁可把个别英文名误判成罗马字（用户能在表单里改），也不要把罗马字当英文名
+        /// 写进 SeriesEnglish —— 后者等于把「这本书的英文名」彻底写错，而且再也补不回来。
+        /// </summary>
+        public static bool LooksRomaji(string s)
+        {
+            var t = (s ?? "").Trim().ToLowerInvariant();
+            if (t.Length == 0) return false;
+
+            var padded = " " + t + " ";
+            foreach (var w in new[] { " the ", " of ", " and ", " to ", " in ", " an ", " is ", " are ",
+                                      " my ", " your ", " his ", " her ", " this ", " that ", " with ",
+                                      " for ", " from ", " project ", " school ", " story ", " days " })
+                if (padded.IndexOf(w, StringComparison.Ordinal) >= 0) return false;
+
+            if (padded.IndexOf(" no ", StringComparison.Ordinal) >= 0) return true;   // 日文助词
+            if (Regex.IsMatch(t, "uu|ii|aa")) return true;                            // 长音
+            if (Regex.IsMatch(t, "sh[aeiou]|ch[aeiou]|tsu|j[aeiou]")) return true;    // 日文音节
+            return false;
+        }
+
+        /// <summary>拉丁字母的名字按「英文 / 罗马字」归位，已有的值不覆盖。</summary>
+        public static void SetLatinName(Metadata m, string name)
+        {
+            if (m == null) return;
+            var v = (name ?? "").Trim();
+            if (v.Length == 0 || !IsLatinTitle(v)) return;
+            if (LooksRomaji(v))
+            {
+                if (string.IsNullOrEmpty(m.SeriesRomaji)) m.SeriesRomaji = v;
+                return;
+            }
+            if (string.IsNullOrEmpty(m.SeriesEnglish)) m.SeriesEnglish = v;
+        }
+
         static void SetNames(Metadata m, string zh, string original, string english, string fallback)
         {
             m.SeriesChinese = (zh ?? "").Trim();
             m.SeriesOriginal = (original ?? "").Trim();
-            m.SeriesEnglish = (english ?? "").Trim();
+            /* 拉丁名要分「英文名」和「罗马字」：以前一律塞 SeriesEnglish，
+               MU 那种只有罗马字的库就把英文名写成了 Yonkoma Zenshuu。 */
+            m.SeriesEnglish = "";
+            SetLatinName(m, (english ?? "").Trim());
 
-            var display = m.SeriesChinese.Length > 0 ? m.SeriesChinese
-                        : (m.SeriesOriginal.Length > 0 ? m.SeriesOriginal
-                        : (m.SeriesEnglish.Length > 0 ? m.SeriesEnglish : (fallback ?? "")));
+            // 显示名按「语言优先级」挑：用户把英文排第一时，Series 就该是英文名。
+            // 默认顺序（简中 → 繁中 → 英文）与原来的「中文优先」完全一致。
+            var order = new List<string>();
+            foreach (var lang in LangPriority)
+            {
+                var key = lang == "ja" ? "orig" : (lang == "en" ? "en" : "zh");
+                if (!order.Contains(key)) order.Add(key);
+            }
+            foreach (var key in new[] { "zh", "orig", "en" })
+                if (!order.Contains(key)) order.Add(key);
+
+            var display = "";
+            foreach (var key in order)
+            {
+                display = key == "zh" ? m.SeriesChinese
+                        : (key == "orig" ? m.SeriesOriginal : m.SeriesEnglish);
+                if (display.Length > 0) break;
+                display = "";
+            }
+            if (display.Length == 0) display = fallback ?? "";
+
             m.Series = display;
             // Kavita 的本地化名：显示的不是中文时把中文名放这里；两者相同就留空
             m.LocalizedSeries = (m.SeriesChinese.Length > 0 && m.SeriesChinese != display) ? m.SeriesChinese : "";
@@ -1149,6 +2104,23 @@ namespace ComicManager
             {
                 if (c >= '\u0250') return false;      // 假名、汉字、谚文都不算
                 if (char.IsLetter(c)) any = true;
+            }
+            return any;
+        }
+
+        /// <summary>
+        /// 只用 ASCII 字符的标题。IsLatinTitle 太宽 —— 越南语（Đảo Hải Tặc）、
+        /// 各种带变音符的转写都算「拉丁」，但它们绝不是英文名。
+        /// 别名里没有「英文名」字段时用它兜底，宁可空着也别写进一门外语。
+        /// </summary>
+        static bool IsAsciiTitle(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            bool any = false;
+            foreach (var c in s)
+            {
+                if (c > '\u007e') return false;
+                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) any = true;
             }
             return any;
         }
@@ -1389,7 +2361,7 @@ namespace ComicManager
         {
             if (string.IsNullOrEmpty(key)) return false;
             foreach (var w in new[] { "书系", "書系", "文库", "文庫", "丛书", "叢書",
-                                      "レーベル", "レーベル名", "ブランド", "label", "imprint" })
+                                      "品牌", "レーベル", "レーベル名", "ブランド", "label", "imprint" })
                 if (IndexOfIgnore(key, w) >= 0) return true;
             return false;
         }
@@ -1455,7 +2427,7 @@ namespace ComicManager
             var d = MiniJson.Parse(txt) as Dictionary<string, object>;
             if (d == null) return null;
 
-            var m = new Metadata { SourceName = LabelOf(Bangumi), SourceId = id };
+            var m = new Metadata { SourceName = LabelOf(Bangumi), SourceId = id, BangumiId = id };
             var nameCn = S(d, "name_cn");
             var name = S(d, "name");
             SetNames(m, nameCn, name, "", name);
@@ -1467,6 +2439,10 @@ namespace ComicManager
 
             // 先解析 infobox：作者、出版社、别名都要先拿到，后面过滤标签时才知道该剔掉哪些词
             var noise = new List<string>();
+            /* 别名里猜出来的英文名先存着，等整张 infobox 走完再决定要不要用 ——
+               infobox 的顺序是条目编辑者随手排的，别名常排在「英文名」前面，
+               边扫边写会出现「拼音先占位、真正的英文名字段反而写不进去」。 */
+            var aliasEn = "";
             foreach (var box in Objs(Get(d, "infobox")))
             {
                 var key = S(box, "key");
@@ -1500,7 +2476,8 @@ namespace ComicManager
                     // 品牌/书系：角川的「電撃コミックス」、集英社的「ジャンプ・コミックス」都在这。
                     // 字段名各条目写法不统一（书系 / レーベル / ブランド / 出版社系列 …），
                     // 所以按关键词包含判断，别只认死几个整名。
-                    m.Imprint = Join(m.Imprint, val);
+                    // 偶尔有人把「網絡 / 台版」这类版次写进レーベル，那跟书系不是一回事，挡掉。
+                    if (!IsEditionWord(val)) m.Imprint = Join(m.Imprint, val);
                 }
                 else if (IsSeriesKey(key))
                 {
@@ -1512,22 +2489,38 @@ namespace ComicManager
                     m.GTIN = FirstDigits(val);
                 }
                 else if (key == "发售日" || key == "连载开始") { if (string.IsNullOrEmpty(m.Year)) m.Year = YearOf(val); }
+                else if (key == "英文名" || key == "英文" || key == "English")
+                {
+                    // Bangumi 的 infobox 里本来就有专门的「英文名」字段，而且它是唯一有明确语义的英文名来源。
+                    // 以前没认这个键，反而在「别名」里抓第一个拉丁词当英文名 —— 中文/韩国作品的别名
+                    // 常是拼音或罗马字（Doupo Cangqiong / Hayeolgi），于是 SeriesEnglish 被写成拼音，
+                    // 后面 MangaBaka / AniList 的真空英文名因为「字段已填」再也补不上。
+                    var en = InfoboxValue(Get(box, "value")).Trim();
+                    if (en.Length > 0) SetLatinName(m, en);
+                }
                 else if (key == "别名")
                 {
                     // 别名里往往藏着英文名（有的作品 Bangumi 只在别名里写英文），
-                    // 那是去 AniList / MangaBaka 反查时命中率最高的一个词，单独留下来
+                    // 那是去 AniList / MangaBaka 反查时命中率最高的一个词，全部留下来当搜索词。
+                    // 但只在没有任何明确英文名时才把它当 SeriesEnglish，且要求是全 ASCII
+                    // （Đảo Hải Tặc 这类带变音符的越南语 / 各种转写不算英文）。
                     noise.AddRange(SplitWords(val));
                     foreach (var a in SplitWords(val))
                     {
                         var s = a.Trim();
                         if (s.Length < 2) continue;
-                        if (IsLatinTitle(s)) { if (string.IsNullOrEmpty(m.SeriesEnglish)) m.SeriesEnglish = s; }
-                        else if (HasKana(s)) { if (string.IsNullOrEmpty(m.SeriesOriginal)) m.SeriesOriginal = s; }
+                        if (HasKana(s)) { if (string.IsNullOrEmpty(m.SeriesOriginal)) m.SeriesOriginal = s; }
+                        else if (IsAsciiTitle(s) && aliasEn.Length == 0) aliasEn = s;
                     }
                 }
                 else if (key == "册数" || key == "卷数") { m.Count = FirstInt(val); }
                 else if (key == "话数") { if (string.IsNullOrEmpty(m.Count)) m.Count = FirstInt(val); }
             }
+
+            /* 整张 infobox 走完再补：明确写了「英文名」的字段优先，别名里猜出来的只是兜底。
+               两条都没命中就让英文名空着 —— 交给 MangaBaka / AniList / MAL / MangaDex 这些
+               真正的英文库去补（补到了会在日志里写「名字取自 谁 #id《它自己的标题》」）。 */
+            if (aliasEn.Length > 0) SetLatinName(m, aliasEn);
 
             // 标签：全量保留，但要分「类型」和「标签」两批 —— 两边同值就不是分类了。
             // Bangumi 的标签没有类别信息，只能靠词表分：命中类型词表的进 Genre，
@@ -1889,14 +2882,45 @@ namespace ComicManager
             return list;
         }
 
+        /// <summary>
+        /// MangaUpdates 有两个 id：站上的短码（anfwmqg）和 API 的数字 id。
+        /// 页面/系列链接用短码，API 只认数字 —— 以前把数字当 id 存进系列链接，
+        /// 拼出来是 series/12345 这种打不开的地址，预览也因为拿短码去问 API 而失败。
+        /// </summary>
+        static string MangaUpdatesApiId(string id, out string shortId)
+        {
+            shortId = (id ?? "").Trim();
+            var cut = shortId.IndexOfAny(new[] { '/', '?', '#' });
+            if (cut >= 0) shortId = shortId.Substring(0, cut);
+            if (Regex.IsMatch(shortId, @"^\d+$")) return shortId;
+
+            var page = Net.GetText("https://www.mangaupdates.com/series/" + Uri.EscapeDataString(shortId), 15000);
+            var im = string.IsNullOrEmpty(page) ? null : Regex.Match(page, "\"identifier\"\\s*:\\s*(\\d+)");
+            return (im != null && im.Success) ? im.Groups[1].Value : "";
+        }
+
         static Metadata FetchMangaUpdates(string id)
         {
-            var txt = Net.GetText("https://api.mangaupdates.com/v1/series/" + id, 15000);
+            string shortId;
+            var apiId = MangaUpdatesApiId(id, out shortId);
+            if (apiId.Length == 0) return null;
+
+            var txt = Net.GetText("https://api.mangaupdates.com/v1/series/" + apiId, 15000);
             if (string.IsNullOrEmpty(txt)) return null;
             var d = MiniJson.Parse(txt) as Dictionary<string, object>;
             if (d == null) return null;
 
-            var m = new Metadata { SourceName = LabelOf(MangaUpdates), SourceId = id };
+            var m = new Metadata { SourceName = LabelOf(MangaUpdates), SourceId = shortId, MangaUpdatesId = shortId };
+
+            /* 规范地址是 series/<短码>/<slug>。API 回的 url 就是它 —— 拆开分别存，
+               id 字段只放短码（填在界面上也认得），slug 只用来拼链接。 */
+            var muUrl = S(d, "url");
+            var um = Regex.Match(muUrl ?? "", @"/series/([^/?#\s]+)(?:/([^/?#\s]+))?");
+            if (um.Success)
+            {
+                m.MangaUpdatesId = um.Groups[1].Value;
+                if (um.Groups[2].Success) m.MangaUpdatesSlug = um.Groups[2].Value;
+            }
             m.Series = S(d, "title");
             m.SeriesSort = m.Series;
             m.Summary = Clean(S(d, "description"));
@@ -1944,8 +2968,8 @@ namespace ComicManager
             }
 
             var alts = new List<string>();
-            // MU 的主标题一般是罗马字/英文，先当作英文名
-            if (IsLatinTitle(m.Series)) m.SeriesEnglish = m.Series;
+            // MU 的主标题一般是罗马字或英文，交给判定分派（罗马字别写成英文名）
+            SetLatinName(m, m.Series);
             foreach (var a in Objs(Get(d, "associated")))
             {
                 var n = S(a, "title");
@@ -1959,7 +2983,13 @@ namespace ComicManager
                 if (a == m.Series) continue;
                 if (HasKana(a)) { if (ja.Length == 0) ja = a; }
                 else if (HasCjk(a)) { if (zh.Length == 0) zh = a; }
-                else if (IsLatinTitle(a)) { if (string.IsNullOrEmpty(m.SeriesEnglish)) m.SeriesEnglish = a; }
+                else if (IsLatinTitle(a) && string.IsNullOrEmpty(m.SeriesEnglish) && SharesToken(m.Series, a))
+                {
+                    // 拉丁文不等于英文名：实测 MU 的 associated 里塞着越南语（Đảo Hải Tặc）、
+                    // 印尼语和各种转写，以前「第一个拉丁文就当英文名」会把越南语译名写进
+                    // SeriesEnglish。现在只认和主标题能对上词的；对不上就空着交给别的库。
+                    SetLatinName(m, a);
+                }
             }
             SetNames(m, zh, ja, m.SeriesEnglish, m.Series);
 
@@ -2013,7 +3043,7 @@ namespace ComicManager
             if (it == null) return null;
 
             var attr = Get(it, "attributes");
-            var m = new Metadata { SourceName = LabelOf(MangaDex), SourceId = id };
+            var m = new Metadata { SourceName = LabelOf(MangaDex), SourceId = id, MangaDexId = id };
             var titles = Get(attr, "title");
             SetNames(m, FirstStr(titles, "zh", "zh-hk"), FirstStr(titles, "ja", "ko"),
                      FirstStr(titles, "en"), BestTitle(titles));
@@ -2080,7 +3110,798 @@ namespace ComicManager
             return m;
         }
 
-        /// <summary>标题字典里按 zh → ja-ro → en → 第一个 的顺序取。</summary>
+        // ------------------------------------------------------------ MangaBaka
+        // 2026 年起旧域名 api.mangabaka.dev 已停用（直接回 500 并提示换 .org），
+        // 默认地址必须用 api.mangabaka.org；地址可在设置里改。
+        static List<Candidate> SearchMangaBaka(string term, Action<string> log)
+        {
+            var url = MangaBakaBase + "/v1/series/search?limit=12&q=" + Uri.EscapeDataString(term);
+            var txt = Net.GetText(url, 15000);
+            if (string.IsNullOrEmpty(txt)) { if (log != null) log("MangaBaka 没有响应：" + Net.LastError); return null; }
+
+            var root = MiniJson.Parse(txt) as Dictionary<string, object>;
+            var list = new List<Candidate>();
+            foreach (var it in Objs(Get(root, "data")))
+            {
+                var names = MangaBakaNames(it);
+                list.Add(new Candidate
+                {
+                    Source = MangaBaka,
+                    Id = S(it, "id"),
+                    Title = names.Count > 0 ? names[0] : S(it, "title"),
+                    TitleAlt = names.Count > 1 ? names[1] : "",
+                    Aliases = string.Join("|", names.ToArray()),
+                    Year = S(it, "year"),
+                    Type = S(it, "type"),
+                    CoverUrl = MangaBakaCover(it),
+                    Summary = Clean(S(it, "description"))
+                });
+            }
+            return list;
+        }
+
+        static Metadata FetchMangaBaka(string id)
+        {
+            var txt = Net.GetText(MangaBakaBase + "/v1/series/" + Uri.EscapeDataString(id), 15000);
+            if (string.IsNullOrEmpty(txt)) return null;
+            var root = MiniJson.Parse(txt) as Dictionary<string, object>;
+            var it = Get(root, "data") as Dictionary<string, object> ?? root;
+            if (it == null) return null;
+
+            var m = new Metadata { SourceName = LabelOf(MangaBaka), SourceId = id, MangaBakaId = id };
+            var zh = MangaBakaSecondary(it, "zh", "zh-hans", "zh-hant", "zh-cn", "zh-tw");
+            SetNames(m, zh, S(it, "native_title"), S(it, "title"), S(it, "romanized_title"));
+            // 这个库本来就单列了 romanized_title：英文名为空时把它落到罗马名字段
+            if (string.IsNullOrEmpty(m.SeriesRomaji)) SetLatinName(m, S(it, "romanized_title"));
+
+            m.Summary = Clean(S(it, "description"));
+            m.Year = S(it, "year");
+            m.Status = MangaBakaStatus(S(it, "status"));
+            m.Count = S(it, "total_volumes");
+            if (m.Count.Length == 0) m.Count = S(it, "final_volume");
+            m.CoverUrl = MangaBakaCover(it);
+            m.CoverUrlOriginal = m.CoverUrl;
+            m.Web = "https://mangabaka.org/manga/" + id;
+            m.SourceUrl = m.Web;
+
+            var rating = S(it, "content_rating");
+            if (rating == "safe") m.AgeRating = "Everyone";
+            else if (rating == "suggestive") m.AgeRating = "Teen";
+            else if (rating == "explicit") m.AgeRating = "Adults Only";
+
+            var genres = new List<string>();
+            foreach (var g in Objs(Get(it, "genres_v2")))
+            {
+                var name = S(g, "name");
+                if (name.Length > 0 && !genres.Contains(name)) genres.Add(name);
+            }
+            if (genres.Count == 0)
+                foreach (var o in Get(it, "genres") as object[] ?? new object[0])
+                {
+                    var name = (o as string ?? "").Trim();
+                    if (name.Length > 0 && !genres.Contains(name)) genres.Add(name);
+                }
+            if (genres.Count > 0) m.Genre = string.Join(", ", genres.ToArray());
+
+            var tags = new List<string>();
+            foreach (var t in Objs(Get(it, "tags_v2")))
+            {
+                var name = S(t, "name");
+                if (name.Length > 0 && !tags.Contains(name)) tags.Add(name);
+                if (tags.Count >= 30) break;
+            }
+            if (tags.Count > 0) m.Tags = string.Join(", ", tags.ToArray());
+
+            var authors = new List<string>();
+            foreach (var o in Get(it, "authors") as object[] ?? new object[0])
+            {
+                var name = (o as string ?? "").Trim();
+                if (name.Length > 0 && !authors.Contains(name)) authors.Add(name);
+            }
+            m.Writer = string.Join(", ", authors.ToArray());
+
+            var artists = new List<string>();
+            foreach (var o in Get(it, "artists") as object[] ?? new object[0])
+            {
+                var name = (o as string ?? "").Trim();
+                if (name.Length > 0 && !artists.Contains(name)) artists.Add(name);
+            }
+            m.Penciller = string.Join(", ", artists.ToArray());
+
+            // MangaBaka 的 publishers 是「各语言版本的出版社」列表，不是「出版社 + 书系」。
+            // 只取第一个当出版社；不要把第二个塞进 Imprint —— 那会把英文社名写进中文书系。
+            foreach (var p in Objs(Get(it, "publishers")))
+            {
+                var name = S(p, "name");
+                if (name.Length == 0) continue;
+                m.Publisher = name;
+                break;
+            }
+
+            // 顺手带回 AniList / MAL 的 id：Kavita 的外部元数据面板认这两个
+            var src = Get(it, "source");
+            var anilist = S(Get(src, "anilist"), "id");
+            if (anilist.Length > 0) m.AniListId = anilist;
+            var mal = S(Get(src, "myanimelist"), "id");
+            if (mal.Length == 0) mal = S(Get(src, "mal"), "id");
+            if (mal.Length > 0) m.MalId = mal;
+
+            Finalize(m);
+            return m;
+        }
+
+        static List<string> MangaBakaNames(Dictionary<string, object> it)
+        {
+            var names = new List<string>();
+            void Add(string s)
+            {
+                var v = (s ?? "").Trim();
+                if (v.Length > 0 && !names.Contains(v)) names.Add(v);
+            }
+            // 有中文名就排最前（这是用户最想看到的显示名）
+            Add(MangaBakaSecondary(it, "zh", "zh-hans", "zh-hant"));
+            Add(S(it, "title"));
+            Add(S(it, "native_title"));
+            Add(S(it, "romanized_title"));
+            return names;
+        }
+
+        /// <summary>secondary_titles 是 { 语言: [ { title } ] }，语言键不固定，只能模糊匹配。</summary>
+        static string MangaBakaSecondary(Dictionary<string, object> it, params string[] langs)
+        {
+            var sec = Get(it, "secondary_titles") as Dictionary<string, object>;
+            if (sec == null) return "";
+            foreach (var want in langs)
+            {
+                foreach (var kv in sec)
+                {
+                    var key = (kv.Key ?? "").ToLowerInvariant();
+                    if (!key.StartsWith(want)) continue;
+                    foreach (var e in Objs(kv.Value))
+                    {
+                        var t = S(e, "title");
+                        if (t.Length > 0) return t;
+                    }
+                }
+            }
+            return "";
+        }
+
+        static string MangaBakaCover(Dictionary<string, object> it)
+        {
+            var cover = Get(it, "cover");
+            var raw = Get(cover, "raw");
+            var u = S(raw, "url");
+            if (u.Length > 0) return u;
+            return S(cover, "url");
+        }
+
+        static string MangaBakaStatus(string s)
+        {
+            switch ((s ?? "").ToLowerInvariant())
+            {
+                case "ongoing": return "连载中";
+                case "completed": return "已完结";
+                case "hiatus": return "休载中";
+                case "cancelled": return "已取消";
+                case "upcoming": return "未出版";
+            }
+            return "";
+        }
+
+        // ------------------------------------------------------------ AniList
+        const string AniListSearchQuery =
+            "query($s:String,$p:Int){Page(page:$p,perPage:12){media(search:$s,type:MANGA,sort:SEARCH_MATCH){" +
+            "id title{romaji english native} description(asHtml:false) startDate{year} status genres " +
+            "coverImage{large} staff(perPage:3){edges{role node{name{full}}}}}}}";
+
+        static List<Candidate> SearchAniList(string term, Action<string> log)
+        {
+            var body = "{\"query\":" + MiniJson.Serialize(AniListSearchQuery)
+                     + ",\"variables\":{\"s\":" + MiniJson.Serialize(term) + ",\"p\":1}}";
+            var txt = Net.PostJson(AniListBase, body, 15000);
+            if (string.IsNullOrEmpty(txt)) { if (log != null) log("AniList 没有响应：" + Net.LastError); return null; }
+
+            var root = MiniJson.Parse(txt) as Dictionary<string, object>;
+            var list = new List<Candidate>();
+            foreach (var it in Objs(Get(Get(Get(root, "data"), "Page"), "media")))
+            {
+                var title = Get(it, "title");
+                list.Add(new Candidate
+                {
+                    Source = AniList,
+                    Id = S(it, "id"),
+                    Title = FirstStr(title, "english", "romaji", "native"),
+                    TitleAlt = FirstStr(title, "native", "romaji"),
+                    Aliases = AliasesOf(title),
+                    Year = S(Get(it, "startDate"), "year"),
+                    Type = S(it, "status"),
+                    CoverUrl = S(Get(it, "coverImage"), "large"),
+                    Summary = Clean(S(it, "description"))
+                });
+            }
+            return list;
+        }
+
+        static Metadata FetchAniList(string id)
+        {
+            const string q =
+                "query($id:Int){Media(id:$id,type:MANGA){id title{romaji english native} description(asHtml:false) " +
+                "startDate{year} status genres coverImage{extraLarge large medium} staff(perPage:4){edges{role node{name{full}}}} " +
+                "volumes chapters}}";
+            var body = "{\"query\":" + MiniJson.Serialize(q)
+                     + ",\"variables\":{\"id\":" + (Regex.IsMatch(id ?? "", @"^\d+$") ? id : "0") + "}}";
+            var txt = Net.PostJson(AniListBase, body, 15000);
+            if (string.IsNullOrEmpty(txt)) return null;
+
+            var root = MiniJson.Parse(txt) as Dictionary<string, object>;
+            var it = Get(root, "data") as Dictionary<string, object>;
+            it = Get(it, "Media") as Dictionary<string, object>;
+            if (it == null) return null;
+
+            var m = new Metadata { SourceName = LabelOf(AniList), SourceId = id, AniListId = id };
+            var title = Get(it, "title");
+            SetNames(m, "", S(title, "native"), S(title, "english"), S(title, "romaji"));
+            if (string.IsNullOrEmpty(m.SeriesRomaji)) SetLatinName(m, S(title, "romaji"));
+
+            m.Summary = Clean(S(it, "description"));
+            m.Year = S(Get(it, "startDate"), "year");
+            m.Status = AniListStatus(S(it, "status"));
+            m.Count = S(it, "volumes");
+            var cover = Get(it, "coverImage");
+            m.CoverUrl = S(cover, "extraLarge");
+            if (m.CoverUrl.Length == 0) m.CoverUrl = S(cover, "large");
+            if (m.CoverUrl.Length == 0) m.CoverUrl = S(cover, "medium");
+            m.CoverUrlOriginal = m.CoverUrl;
+            m.Web = "https://anilist.co/manga/" + id;
+            m.SourceUrl = m.Web;
+
+            var genres = new List<string>();
+            foreach (var o in Get(it, "genres") as object[] ?? new object[0])
+            {
+                var g = (o as string ?? "").Trim();
+                if (g.Length > 0 && !genres.Contains(g)) genres.Add(g);
+            }
+            if (genres.Count > 0) m.Genre = string.Join(", ", genres.ToArray());
+
+            var staff = new List<string>();
+            foreach (var e in Objs(Get(Get(it, "staff"), "edges")))
+            {
+                var name = S(Get(Get(e, "node"), "name"), "full");
+                if (name.Length > 0 && !staff.Contains(name)) staff.Add(name);
+            }
+            m.Writer = string.Join(", ", staff.ToArray());
+
+            Finalize(m);
+            return m;
+        }
+
+        static string AniListStatus(string s)
+        {
+            switch ((s ?? "").ToUpperInvariant())
+            {
+                case "RELEASING": return "连载中";
+                case "FINISHED": return "已完结";
+                case "HIATUS": return "休载中";
+                case "CANCELLED": return "已取消";
+                case "NOT_YET_RELEASED": return "未出版";
+            }
+            return "";
+        }
+
+        static string AliasesOf(object titleDict)
+        {
+            var d = titleDict as Dictionary<string, object>;
+            if (d == null) return "";
+            var parts = new List<string>();
+            foreach (var k in new[] { "romaji", "english", "native" })
+            {
+                var v = S(d, k);
+                if (v.Length > 0 && !parts.Contains(v)) parts.Add(v);
+            }
+            return string.Join("|", parts.ToArray());
+        }
+
+        // ------------------------------------------------------------ MAL（官方 API，需要 Client ID）
+        static List<Candidate> SearchMal(string term, Action<string> log)
+        {
+            if (string.IsNullOrEmpty(MalClientId))
+            {
+                if (log != null) log("MAL 需要在设置里填 Client ID（myanimelist.net/apiconfig 创建应用后可见）");
+                return null;
+            }
+            var url = MalBase + "/manga?limit=12&nsfw=true&q=" + Uri.EscapeDataString(term)
+                    + "&fields=id,title,main_picture,alternative_titles,start_date,synopsis,status,num_volumes";
+            var txt = Net.GetJson(url, 15000, MalHeaders());
+            if (string.IsNullOrEmpty(txt)) { if (log != null) log("MAL 没有响应：" + Net.LastError); return null; }
+
+            var root = MiniJson.Parse(txt) as Dictionary<string, object>;
+            var list = new List<Candidate>();
+            foreach (var it in Objs(Get(root, "data")))
+            {
+                var node = Get(it, "node") as Dictionary<string, object> ?? it;
+                var alt = Get(node, "alternative_titles");
+                list.Add(new Candidate
+                {
+                    Source = Mal,
+                    Id = S(node, "id"),
+                    Title = S(node, "title"),
+                    TitleAlt = FirstStr(alt, "ja", "en"),
+                    Aliases = AliasesOf(alt),
+                    Year = YearOf(S(node, "start_date")),
+                    Type = S(node, "status"),
+                    CoverUrl = S(Get(node, "main_picture"), "large"),
+                    Summary = Clean(S(node, "synopsis"))
+                });
+            }
+            return list;
+        }
+
+        static Metadata FetchMal(string id)
+        {
+            if (string.IsNullOrEmpty(MalClientId)) return null;
+            var url = MalBase + "/manga/" + Uri.EscapeDataString(id)
+                    + "?fields=id,title,main_picture,alternative_titles,start_date,synopsis,status,"
+                    + "num_volumes,genres,authors{first_name,last_name},media_type";
+            var txt = Net.GetJson(url, 15000, MalHeaders());
+            if (string.IsNullOrEmpty(txt)) return null;
+            var it = MiniJson.Parse(txt) as Dictionary<string, object>;
+            if (it == null) return null;
+
+            var m = new Metadata { SourceName = LabelOf(Mal), SourceId = id, MalId = id };
+            var alt = Get(it, "alternative_titles");
+            SetNames(m, "", FirstStr(alt, "ja"), FirstStr(alt, "en"), S(it, "title"));
+
+            m.Summary = Clean(S(it, "synopsis"));
+            m.Year = YearOf(S(it, "start_date"));
+            m.Status = MalStatus(S(it, "status"));
+            m.Count = S(it, "num_volumes");
+            m.CoverUrl = S(Get(it, "main_picture"), "large");
+            m.CoverUrlOriginal = m.CoverUrl;
+            m.Web = "https://myanimelist.net/manga/" + id;
+            m.SourceUrl = m.Web;
+
+            var genres = new List<string>();
+            foreach (var g in Objs(Get(it, "genres")))
+            {
+                var name = S(g, "name");
+                if (name.Length > 0 && !genres.Contains(name)) genres.Add(name);
+            }
+            if (genres.Count > 0) m.Genre = string.Join(", ", genres.ToArray());
+
+            var people = new List<string>();
+            foreach (var a in Objs(Get(it, "authors")))
+            {
+                var node = Get(a, "node") as Dictionary<string, object> ?? a;
+                var name = (S(node, "first_name") + " " + S(node, "last_name")).Trim();
+                if (name.Length > 0 && !people.Contains(name)) people.Add(name);
+            }
+            m.Writer = string.Join(", ", people.ToArray());
+
+            Finalize(m);
+            return m;
+        }
+
+        static Dictionary<string, string> MalHeaders()
+        {
+            return new Dictionary<string, string> { { "X-MAL-CLIENT-ID", MalClientId } };
+        }
+
+        static string MalStatus(string s)
+        {
+            switch ((s ?? "").ToLowerInvariant())
+            {
+                case "currently_publishing": return "连载中";
+                case "finished": return "已完结";
+                case "on_hiatus": return "休载中";
+                case "discontinued": return "已腰斩";
+                case "not_yet_published": return "未出版";
+            }
+            return "";
+        }
+
+        // ------------------------------------------------------------ Kxx.Moe（兜底源，需 Cookie）
+        // 站点未登录时搜索 / 列表 / 详情全部 302 到 login.php，所以必须带 Cookie。
+        // 解析走「标签文字 + 后面的值」的通用规则，而不是绑死某个 class 名 ——
+        // 这类站点换模板是常事，绑 class 一定隔三差五失效。
+        static List<Candidate> SearchKxx(string term, Action<string> log)
+        {
+            if (string.IsNullOrEmpty(KxxCookie))
+            {
+                if (log != null) log("KMOE 需要在设置里粘贴浏览器 Cookie 才能搜索（站内搜索必须登录）");
+                return null;
+            }
+            var url = KxxBase + "/list.php?s=" + Uri.EscapeDataString(term);
+            var html = Net.GetHtml(url, 20000, KxxCookie, KxxBase + "/");
+            if (string.IsNullOrEmpty(html))
+            {
+                if (log != null) log("KMOE 搜索失败：" + Net.LastError);
+                return null;
+            }
+
+            var list = new List<Candidate>();
+            var seen = new HashSet<string>();
+
+            /* 列表页没有一条结果是用 <a href> 拼的 —— 每条都是动态写进表格的 JS 调用：
+                 disp_divinfo("div_info_"+"1", "https://kzo.moe/c/10165.htm", "封面图", "#C8C8CD",
+                              "none","none","","none", "9.6", "新世紀<b>福音</b>戰士", "貞本義行", "", "" );
+
+               之前按 href="/comic/N.htm" 抓，唯一命中的是 HTML 注释里那句
+               「<a href="/comic/50001.htm">Volmoe期刊</a>」—— 于是搜索结果永远只有一条假条目，
+               详情页 404，整条兜底链路静默失效（测试连接显示「解析：取不到」就是这个）。
+               按实参位置取：第 2 个是条目链接，倒数第 4 个是书名、倒数第 3 个是作者。 */
+            foreach (Match m in Regex.Matches(html, "disp_divinfo\\s*\\(([^;]*?)\\)\\s*;",
+                                              RegexOptions.Singleline))
+            {
+                var args = SplitJsArgs(m.Groups[1].Value);
+                if (args.Count < 11) continue;                 // 函数定义本身，不是调用
+                var link = args[1].Trim().Trim('\'', '"');
+                var mm = Regex.Match(link, "/c/(\\d+)\\.htm", RegexOptions.IgnoreCase);
+                if (!mm.Success) continue;
+                var id = mm.Groups[1].Value;
+                if (!seen.Add(id)) continue;
+
+                var title = CleanName(args[args.Count - 4]);
+                if (title.Length == 0) continue;
+                var author = CleanName(args[args.Count - 3]);
+
+                list.Add(new Candidate
+                {
+                    Source = Kxx,
+                    Id = id,
+                    Title = title,
+                    Aliases = title,
+                    Type = "",
+                    CoverUrl = args[2].Trim().Trim('\'', '"'),
+                    Summary = author
+                });
+                if (list.Count >= 20) break;
+            }
+            if (list.Count == 0 && log != null) log("KMOE 没有匹配的条目（或 Cookie 已失效）");
+            return list;
+        }
+
+        /// <summary>
+        /// 解析出来的书名 / 人名的收尾：解实体 → 去引号 → 转简。
+        ///
+        /// 顺序不能反。站点把书名写成 `&quot;EVANGELION四格新世纪&quot;` 时，
+        /// 先 Trim('"') 什么都剥不掉（那时还是实体），解完实体才冒出引号 ——
+        /// 结果书名一直带着引号和空格参与比对，「完全同名」永远不成立，
+        /// Kxx 靠「书名一致」才放行的版本年例外也跟着失效，地区就补不进来了。
+        /// </summary>
+        static string CleanName(string raw)
+        {
+            var s = WebText((raw ?? "").Trim().Trim('\'', '"'));
+            s = s.Trim().Trim('"', '\'', '「', '」', '《', '》', '\u201c', '\u201d', '\u3000', ' ');
+            return Chinese.ToSimplified(s, true);
+        }
+
+        /// <summary>
+        /// 把 JS 实参表按逗号切开，引号里的逗号不算分隔符。
+        /// 第一项是 `"div_info_"+"1"` 这种拼接表达式，切开后照样是一整段，正好不占位错乱。
+        /// </summary>
+        static List<string> SplitJsArgs(string s)
+        {
+            var list = new List<string>();
+            var sb = new StringBuilder();
+            char quote = '\0';
+            for (int i = 0; i < (s ?? "").Length; i++)
+            {
+                var c = s[i];
+                if (quote != '\0')
+                {
+                    sb.Append(c);
+                    if (c == quote && (i == 0 || s[i - 1] != '\\')) quote = '\0';
+                    continue;
+                }
+                if (c == '"' || c == '\'') { quote = c; sb.Append(c); continue; }
+                if (c == ',') { list.Add(sb.ToString().Trim()); sb.Length = 0; continue; }
+                sb.Append(c);
+            }
+            if (sb.ToString().Trim().Length > 0) list.Add(sb.ToString().Trim());
+            return list;
+        }
+
+        static Metadata FetchKxx(string id)
+        {
+            if (string.IsNullOrEmpty(KxxCookie)) return null;
+            // 详情页是 /c/<id>.htm；/comic/<id>.htm 只在页面注释里出现过，请求它是 404
+            var url = KxxBase + "/c/" + Uri.EscapeDataString(id) + ".htm";
+            var html = Net.GetHtml(url, 20000, KxxCookie, KxxBase + "/");
+            if (string.IsNullOrEmpty(html))
+            {
+                App.Dump("Kxx 详情页取不到：" + Net.LastError + " " + url);
+                return null;
+            }
+
+            var m = new Metadata { SourceName = LabelOf(Kxx), SourceId = id, KxxId = id };
+            m.Web = url;
+            m.SourceUrl = url;
+
+            // 书名：书封旁的 <font class="text_bglight_big">书名</font>
+            // 没有 h1；<title> 是「书名 : 作者 [Kindle漫畫|epub漫畫] [kzo.moe]」，只能兜底
+            var big = Regex.Match(html,
+                "<font[^>]*class=\"text_bglight_big\"[^>]*>(.*?)</font>",
+                RegexOptions.Singleline | RegexOptions.IgnoreCase);
+            var name = big.Success ? WebText(big.Groups[1].Value) : "";
+            if (name.Length == 0)
+            {
+                var img = Regex.Match(html, "<img[^>]*class=\"img_book\"[^>]*alt=\"([^\"]*)\"",
+                                      RegexOptions.IgnoreCase);
+                if (img.Success) name = WebText(img.Groups[1].Value);
+            }
+            if (name.Length == 0)
+            {
+                var t = Regex.Match(html, "<title>(.*?)</title>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+                if (t.Success)
+                    name = Regex.Split(WebText(t.Groups[1].Value), @"\s+[:：]\s+|\s*[|｜]\s*")[0].Trim();
+            }
+
+            // 站点全繁体，元数据统一写简体（需求就是这么定的）
+            name = Chinese.ToSimplified(name, true);
+
+            m.Region = KxxRegion(KxxField(html, "地區", "地区"));
+            m.Status = KxxStatus(KxxField(html, "狀態", "状态"));
+            m.Genre = KxxTags(html);
+            m.Summary = Chinese.ToSimplified(KxxSummary(html), true);
+
+            // 作者、年份、版本：之前完全没读，于是「只有 Kxx 有的字段」永远补不进来
+            var author = KxxField(html, "作者");
+            if (author.Length > 0) m.Writer = Chinese.ToSimplified(author, true);
+            var year = KxxField(html, "最後出版", "最后出版");
+            if (year.Length > 0) m.Year = year;
+            /* 站点的「版本」是版次 / 版本说明，不是品牌书系 —— 实测值只有三种写法：
+               「網絡」（网络版）、「臺灣角川」（这一版的版权方）、「未知」。
+               以前直接写进 Imprint，于是「品牌/书系」栏出现「网络」「台湾角川」这种明显错的抓取。
+               KMOE 压根没有书系字段，书系只认 Bangumi 的レーベル；这里顶多把「台湾角川」
+               这类版权方当出版社兜底，出版社已经有值时不动。 */
+            var edition = KxxField(html, "版本");
+            if (edition.Length > 0 && !Metadata.IsPlaceholderValue(edition))
+            {
+                var ed = Chinese.ToSimplified(edition, true);
+                if (string.IsNullOrEmpty(m.Publisher) && !IsEditionWord(ed)) m.Publisher = ed;
+            }
+            var lang = KxxField(html, "語言", "语言");
+            if (lang.Length > 0) m.LanguageISO = KxxLang(lang);
+
+            m.Series = name;
+            /* KMOE 站名单独留一份：站上是繁体、带 `:` 这类字符，转换后的目录名里已经没有它了。
+               搜索时优先拿它去搜（见 SearchNames）——只用目录名搜，`_` 会掺进关键词里。 */
+            m.KmoeName = name;
+            if (Chinese.IsJapanese(name)) m.SeriesOriginal = name;
+            else m.SeriesChinese = name;
+            m.SeriesSort = name;
+            m.LocalizedSeries = "";
+
+            // 一个字段都没解析出来，多半是站点换了模板：把片段落到日志，方便照着调规则
+            if (m.Region.Length == 0 && m.Status.Length == 0
+                && m.Genre.Length == 0 && m.Summary.Length == 0)
+            {
+                App.WriteLog("kxx", "详情页没解析出字段（" + html.Length + " 字节）："
+                    + html.Substring(0, Math.Min(1500, html.Length)).Replace("\r", " ").Replace("\n", " "));
+            }
+
+            Finalize(m);
+            return m;
+        }
+
+        /// <summary>更新状态统一成「连载中 / 已完结 / 休载中 / 已腰斩」，站点写的是繁体「連載」。</summary>
+        static string KxxStatus(string raw)
+        {
+            var s = Chinese.ToSimplified((raw ?? "").Trim(), true);
+            if (s.Length == 0) return "";
+            if (s.IndexOf("完结", StringComparison.Ordinal) >= 0) return "已完结";
+            if (s.IndexOf("连载", StringComparison.Ordinal) >= 0) return "连载中";
+            if (s.IndexOf("休载", StringComparison.Ordinal) >= 0) return "休载中";
+            if (s.IndexOf("腰斩", StringComparison.Ordinal) >= 0) return "已腰斩";
+            return s;
+        }
+
+        /// <summary>
+        /// 地区统一成国家／地区的中文名：站点用繁体，偶尔混英文，直接写进 ComicInfo 不好看。
+        /// 港澳台一律按「中国香港／中国澳门／中国台湾」的规范写法。
+        /// </summary>
+        static string KxxRegion(string raw)
+        {
+            var s = Chinese.ToSimplified((raw ?? "").Trim(), true);
+            if (s.Length == 0) return "";
+            if (s.IndexOf("日本", StringComparison.Ordinal) >= 0) return "日本";
+            if (s.IndexOf("韩国", StringComparison.Ordinal) >= 0) return "韩国";
+            if (s.IndexOf("朝鲜", StringComparison.Ordinal) >= 0) return "朝鲜";
+            if (s.IndexOf("台湾", StringComparison.Ordinal) >= 0) return "中国台湾";
+            if (s.IndexOf("香港", StringComparison.Ordinal) >= 0) return "中国香港";
+            if (s.IndexOf("澳门", StringComparison.Ordinal) >= 0) return "中国澳门";
+            if (s.IndexOf("美国", StringComparison.Ordinal) >= 0) return "美国";
+            if (s.IndexOf("英国", StringComparison.Ordinal) >= 0) return "英国";
+            if (s.IndexOf("法国", StringComparison.Ordinal) >= 0) return "法国";
+            if (s.IndexOf("中国", StringComparison.Ordinal) >= 0) return "中国";
+            return s;
+        }
+
+        /// <summary>
+        /// 分类。详情页里它不是「标签：值」，而是一串
+        /// `<font …>科幻<font class="filesize"> (16)</font></font>`（名字后面跟着投票数）。
+        /// KxxField("分類") 会连投票数和后面的下拉菜单一起抓进来，所以只取第一个「分類：」
+        /// 到下一个 &lt;br&gt; 之间的「名字 + filesize」这一对。
+        /// </summary>
+        static string KxxTags(string html)
+        {
+            if (string.IsNullOrEmpty(html)) return "";
+
+            /* 页面里「分類：」出现两次以上：更新日期那行后面跟着一句注释
+               `<!-- 預設分類：{BOOK_CATEGORY} -->`，它也在 `分類：` 里 —— 从它往后找
+               只能找到占位符，分类就永远是空的（实测就是这）。所以逐个候选位置往后看：
+               前面 6 个字里有「預設 / 预设 / 默认」的直接跳过。 */
+            var i = -1;
+            var at = 0;
+            while (true)
+            {
+                var a = html.IndexOf("分類：", at, StringComparison.Ordinal);
+                var b = html.IndexOf("分类：", at, StringComparison.Ordinal);
+                if (a < 0) i = b; else if (b < 0) i = a; else i = Math.Min(a, b);
+                if (i < 0) break;
+                var from = Math.Max(0, i - 6);
+                var before = html.Substring(from, i - from);
+                if (before.IndexOf("预设", StringComparison.Ordinal) < 0
+                    && before.IndexOf("預設", StringComparison.Ordinal) < 0) break;
+                at = i + 3;
+            }
+            if (i < 0) return "";
+
+            var tail = html.Substring(i, Math.Min(1600, html.Length - i));
+            var br = Regex.Match(tail, "<br\\s*/?>", RegexOptions.IgnoreCase);
+            if (br.Success) tail = tail.Substring(0, br.Index);
+
+            var names = new List<string>();
+            foreach (Match m in Regex.Matches(tail,
+                "<font[^>]*>\\s*([^<]{1,20}?)\\s*<font[^>]*class=\"filesize\"",
+                RegexOptions.IgnoreCase))
+            {
+                var v = Chinese.ToSimplified(WebText(m.Groups[1].Value).Trim(), true);
+                if (v.Length > 0 && !names.Contains(v)) names.Add(v);
+            }
+            // 站点的分类是「科幻 / 機戰 / 少年」这种，写进 ComicInfo 的 Genre 用逗号分隔
+            return string.Join(", ", names.ToArray());
+        }
+
+        /// <summary>「語言：繁體」→ ComicInfo 的 LanguageISO（BCP-47 粗粒度）。</summary>
+        static string KxxLang(string raw)
+        {
+            var s = Chinese.ToSimplified((raw ?? "").Trim(), true);
+            if (s.Length == 0) return "";
+            if (s.IndexOf("繁体", StringComparison.Ordinal) >= 0) return "zh-Hant";
+            if (s.IndexOf("简体", StringComparison.Ordinal) >= 0) return "zh-Hans";
+            if (s.IndexOf("日", StringComparison.Ordinal) >= 0) return "ja";
+            if (s.IndexOf("英", StringComparison.Ordinal) >= 0) return "en";
+            if (s.IndexOf("韩", StringComparison.Ordinal) >= 0) return "ko";
+            return "";
+        }
+
+        /// <summary>
+        /// KMOE 的「版本」写的是「版次 / 载体」，不是出版社也不是书系：
+        /// 「網絡」（网络版）、「台版」、「電子版」、「單行本」、「完全版」都出现过。
+        /// 这些词塞进 Publisher 一样是错的，所以兜底前先挡一道。
+        /// </summary>
+        static readonly HashSet<string> EditionWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "網絡", "网络", "網路", "網絡版", "网络版", "網路版",
+            "web", "web版", "電子版", "电子版", "紙版", "纸版", "實體版", "实体版",
+            "台版", "臺版", "台灣版", "台湾版", "港版", "日版", "陸版", "陆版",
+            "簡體", "简体", "繁體", "繁体", "簡體版", "简体版", "繁體版", "繁体版",
+            "漢化", "汉化", "掃圖", "扫图", "自掃", "自扫", "掃描版", "扫描版", "raw",
+            "單行本", "单行本", "完全版", "新裝版", "新装版", "愛藏版", "爱藏版",
+            "文庫版", "文库版", "雜誌", "杂志", "連載", "连载"
+        };
+
+        public static bool IsEditionWord(string v)
+        {
+            var t = (v ?? "").Trim();
+            if (t.Length == 0) return true;
+            if (EditionWords.Contains(t)) return true;
+            // 「網絡 / 台版 + 其它说明」这种组合也按版次处理
+            foreach (var w in EditionWords)
+                if (w.Length >= 3 && IndexOfIgnore(t, w) == 0) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// 在 HTML 里找「标签：值」。
+        /// 不能直接在 HTML 上写正则：详情页把多个字段塞在同一行（「狀態：連載　地區：日本　語言：繁體」），
+        /// 用「标签后紧跟的文本」去捕获，`[^<]{0,8}` 会一路贪到后面的字段上，
+        /// 「地區」能抓成「體」（实测）。所以先把标签剥成空格、空白压平，再在纯文本里找。
+        /// </summary>
+        static string KxxField(string html, params string[] labels)
+        {
+            if (string.IsNullOrEmpty(html)) return "";
+            var text = WebText(html);
+            foreach (var label in labels)
+            {
+                var m = Regex.Match(text, Regex.Escape(label) + @"\s*[:：]?\s*([^\s:：][^\r\n]{0,39})");
+                if (!m.Success) continue;
+                var v = KxxValue(m.Groups[1].Value);
+                if (v.Length > 0 && !v.StartsWith("：") && v != "全部") return v;
+            }
+            return "";
+        }
+
+        /// <summary>
+        /// 取值收尾。详情页把好几个字段塞在同一行文本里（「連載　地區：日本　語言：繁體」），
+        /// 正则按「标签后面那段文本」抓的时候会把后面几个字段一起吃进来 ——
+        /// 于是 Status 变成「連載　地區：日本　語言…」、Region 也带着尾巴。
+        /// 遇到下一个「xxx：」就截断，只留这一段。
+        /// </summary>
+        static string KxxValue(string raw)
+        {
+            var v = WebText(raw).Trim().Trim(':', '：', ' ', '\u00a0');
+            if (v.Length == 0) return "";
+            var m = Regex.Match(v, @"[\s\u00a0]+[^\s\u00a0：:]{1,8}\s*[：:]");
+            if (m.Success && m.Index > 0) v = v.Substring(0, m.Index).Trim();
+            return v;
+        }
+
+        /// <summary>
+        /// 简介。详情页把它放在两处之一：
+        /// 1) 页面里的 <div id="div_desc_content">…</div>（旧模板）；
+        /// 2) 页尾脚本 `document.getElementById("div_desc_content").innerHTML = "…"`（现在的模板，
+        ///    那个 div 本身只是个空壳）。以前只找「簡介」这个标签，于是简介永远是空的 ——
+        ///    KMOE 的中文简介一次都没补进来过。
+        /// </summary>
+        static string KxxSummary(string html)
+        {
+            var fromJs = KxxDescJs(html);
+            if (fromJs.Length > 20) return fromJs;
+
+            foreach (var label in new[] { "內容簡介", "内容简介", "簡介", "简介", "故事簡介" })
+            {
+                var i = html.IndexOf(label, StringComparison.OrdinalIgnoreCase);
+                if (i < 0) continue;
+                var tail = html.Substring(Math.Min(html.Length, i + label.Length), Math.Min(4000, html.Length - i - label.Length));
+                var m = Regex.Match(tail, "<div[^>]*>(.*?)</div>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+                var text = Clean(WebText(m.Success ? m.Groups[1].Value : tail));
+                if (text.Length > 20) return text;
+            }
+            return "";
+        }
+
+
+        /// <summary>
+        /// 从 `…div_desc_content").innerHTML = "…";` 里读简介。字符串里有 \" \n 和 &lt;br /&gt;，
+        /// 按转义规则逐字符走一遍，比正则贪到下一行安全。
+        /// </summary>
+        static string KxxDescJs(string html)
+        {
+            if (string.IsNullOrEmpty(html)) return "";
+            var at = html.IndexOf("div_desc_content", StringComparison.Ordinal);
+            if (at < 0) return "";
+            var eq = html.IndexOf("innerHTML", at, StringComparison.Ordinal);
+            if (eq < 0) return "";
+            var q = html.IndexOf('"', eq);
+            if (q < 0) return "";
+
+            var sb = new StringBuilder();
+            for (var i = q + 1; i < html.Length; i++)
+            {
+                var c = html[i];
+                if (c == '\\' && i + 1 < html.Length)
+                {
+                    var n = html[i + 1];
+                    if (n == 'n') sb.Append('\n');
+                    else if (n == 'r') { }
+                    else if (n == 't') sb.Append(' ');
+                    else sb.Append(n);
+                    i++;
+                    continue;
+                }
+                if (c == '"' || c == '\n') break;
+                sb.Append(c);
+                if (sb.Length > 6000) break;
+            }
+
+            var raw = sb.ToString()
+                .Replace("<br />", "\n").Replace("<br/>", "\n").Replace("<br>", "\n");
+            return Clean(WebText(raw));
+        }
+
         static string BestTitle(object titleDict)
         {
             var d = titleDict as Dictionary<string, object>;
@@ -2166,6 +3987,10 @@ namespace ComicManager
         {
             var id = S(manga, "id");
             string first = "", zh = "", ja = "";
+            // 每种语言的封面都记一份（zh-Hans / zh-Hant / ja / en …），
+            // 设置里的「封面图片语言」才能真的按语言挑，而不是只有中文/原版两档。
+            var perLang = new List<KeyValuePair<string, string>>();
+
             foreach (var rel in Objs(Get(manga, "relationships")))
             {
                 if (S(rel, "type") != "cover_art") continue;
@@ -2178,7 +4003,12 @@ namespace ComicManager
                 var loc = S(attrs, "locale");
                 if ((loc == "zh" || loc == "zh-hk") && zh.Length == 0) zh = url;
                 if (loc == "ja" && ja.Length == 0) ja = url;
+
+                var lang = NormalizeLang(loc);
+                if (lang.Length > 0 && !perLang.Any(x => x.Key == lang))
+                    perLang.Add(new KeyValuePair<string, string>(lang, url));
             }
+            m.CoverUrls = string.Join("|", perLang.Select(x => x.Key + "=" + x.Value).ToArray());
             m.CoverUrlZh = zh;
             m.CoverUrlOriginal = ja.Length > 0 ? ja : first;
             m.CoverUrl = zh.Length > 0 ? zh : m.CoverUrlOriginal;

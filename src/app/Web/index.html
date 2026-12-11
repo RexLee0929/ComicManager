@@ -47,8 +47,43 @@ stroke-linecap:round;stroke-linejoin:round}
 /* 三栏铺满，页面本身永不滚动 */
 main{flex:1;display:grid;gap:11px;padding:0 11px 11px;
 grid-template-columns:minmax(310px,340px) minmax(310px,340px) minmax(0,1fr);overflow:hidden;min-height:0}
-/* 刮削页只有两栏：设置搬进弹窗后，系列/候选拿回左栏，元数据与进度占右栏 */
-main.scrape{grid-template-columns:minmax(310px,370px) minmax(0,1fr)}
+/* 刮削页三栏：系列 / （搜索 + 外部 id） / 元数据。
+   左两栏只放得下列表和几行凭证，宽度够读标题就行 —— 元数据那侧有 30 多个字段，才是要空间的一侧 */
+/* 刮削页是「两行三列」：上排 = 系列 / 搜索结果 / 元数据，下排 = 外部 id（跨中+右） / 进度。
+   外部 id 必须从**中栏的左边**起 —— 它是搜索结果的补充，左边界跟搜索结果对齐才对得上；
+   宽度向右伸到进度左边，进度因此变窄。两者同一行，高度天然一致。 */
+/* 刮削页是「两行三列」：上排 = 系列 / 搜索结果 / 元数据，下排 = 外部 id（跨中+右） / 进度。
+   外部 id 必须从**中栏的左边**起 —— 它是搜索结果的补充，左边界跟搜索结果对齐才对得上；
+   宽度向右伸到进度左边，进度因此变窄。两者同一行，高度天然一致。
+
+   五块都能拖：列与列、上下两排、以及下排「外部 id / 进度」之间各有一条 11px 的分割轨道
+   （.spx）。轨道本身就是原来的 11px 间隙，所以看起来和以前一样，只是可以拖。
+   列宽 / 行高 / 下排宽度都写成 CSS 变量，由 Layout 记进 localStorage，双击轨道恢复默认。 */
+main.scrape{--c1:262px;--c2:336px;--r2:36%;--b2:520px;
+  grid-template-columns:var(--c1) 11px var(--c2) 11px minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr) 11px var(--r2);
+  column-gap:0;row-gap:0}
+main.scrape>section:nth-of-type(1){grid-column:1;grid-row:1 / 4}
+main.scrape>section:nth-of-type(2){grid-column:3;grid-row:1}
+main.scrape>section:nth-of-type(3){grid-column:5;grid-row:1}
+main.scrape>.bottomrow{grid-column:3 / 6;grid-row:3}
+main.scrape>.spx[data-sp="c1"]{grid-column:2;grid-row:1 / 4}
+main.scrape>.spx[data-sp="c2"]{grid-column:4;grid-row:1}
+main.scrape>.spx[data-sp="r"]{grid-column:3 / 6;grid-row:2}
+/* 分割轨道：本身透明，只在正中画一条 3px 的线，悬停 / 拖动时点亮 */
+.spx{position:relative;background:transparent;touch-action:none;min-width:0;min-height:0}
+.spx::after{content:'';position:absolute;background:transparent;border-radius:2px;
+  transition:background .12s}
+.spx[data-sp="c1"],.spx[data-sp="c2"],.spx[data-sp="b2"]{cursor:col-resize}
+.spx[data-sp="r"]{cursor:row-resize}
+.spx[data-sp="c1"]::after,.spx[data-sp="c2"]::after,.spx[data-sp="b2"]::after{
+  left:50%;top:6px;bottom:6px;width:3px;transform:translateX(-50%)}
+.spx[data-sp="r"]::after{top:50%;left:6px;right:6px;height:3px;transform:translateY(-50%)}
+.spx:hover::after,.spx.drag::after{background:var(--accent)}
+.spx.drag::after{box-shadow:0 0 0 2px rgba(16,110,90,.16)}
+body.col-resize,body.col-resize *{cursor:col-resize !important;user-select:none}
+body.row-resize,body.row-resize *{cursor:row-resize !important;user-select:none}
+/* grid 里不能用 gap 之外的东西隔开，左右留白由 main 的 padding 负责 */
 .col{display:flex;flex-direction:column;gap:11px;min-height:0;min-width:0}
 /* 左栏面板多，窗口矮时在栏内滚动，不撑破整页（规范：滚动条只允许出现在面板内部） */
 .col.scroll{overflow-y:auto;overflow-x:hidden;padding-right:2px}
@@ -56,6 +91,14 @@ main.scrape{grid-template-columns:minmax(310px,370px) minmax(0,1fr)}
 overflow:hidden;box-shadow:0 1px 2px rgba(16,24,40,.035)}
             /* 窗口矮的时候在面板边界裁掉，别让内容溢到页面外 */
 .col3 .panel{flex:1 1 0;min-height:0;display:flex;flex-direction:column}
+/* 右栏底部一行：外部 id（宽） + 进度（窄）。同一 flex 行 → 默认 stretch，两者天然等高 */
+/* 下排两块的宽度也可拖（--b2 = 外部 id 那一块的宽度），中间同样是一条 11px 轨道 */
+.bottomrow{display:grid;grid-template-columns:var(--b2) 11px minmax(0,1fr);
+  column-gap:0;min-height:0;align-items:stretch}
+.bottomrow>#extIdPanel{grid-column:1}
+.bottomrow>.spx{grid-column:2}
+.bottomrow>#scProgPanel{grid-column:3}
+.bottomrow>.panel{min-height:0}
 /* 需要「头部固定 + 列表自己滚」的面板：系列列表、搜索结果都用它 */
 .panel.stack{display:flex;flex-direction:column}
 .panel.stack>*:last-child{min-height:0}
@@ -81,6 +124,9 @@ button:hover{background:#F4F4F4;border-color:#C9C9C9}
 button:active{background:#EDEDED}
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 button.primary:hover{background:#0B5A46;border-color:#0B5A46}
+/* 「应用全部」的第一下：按钮变灰等第二下，颜色与普通禁用态区分开（仍可点） */
+button.primary.armed{background:#E6E7EA;border-color:#D5D6D9;color:#6F747C;font-weight:600}
+button.primary.armed:hover{background:#DCDDE1;border-color:#C9CACE;color:#5C6169}
 button:disabled{opacity:.4;cursor:default}
 button.wide{width:100%;margin-top:5px}
 button.mini{min-height:24px;padding:2px 9px;font-size:11.5px}
@@ -101,6 +147,29 @@ box-shadow:0 1px 1.5px rgba(0,0,0,.1)}
 .srcrow{display:flex;gap:5px;margin-bottom:5px}
 .srcrow input{font-size:12px;padding:4px 8px}
 .srcrow button{min-height:26px;padding:3px 10px;font-size:12px}
+
+
+/* 外部 id 一格一行：名字 + id + 抓取。填了 id 就能绕过标题搜索直取那一条 */
+.idgrid{display:flex;flex-direction:column;gap:3px;min-height:0;flex:1 1 auto;overflow-y:auto}
+.idrow{display:flex;gap:6px;align-items:center;min-width:0;overflow:hidden;flex:0 0 auto}
+/* 名字可以 Ctrl+点击：直接打开这个库的条目页（有 id 就跳那一条） */
+.idrow .idname{flex:none;width:86px;font-size:11.5px;color:var(--muted);cursor:pointer;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.idrow .idname:hover{color:var(--accent);text-decoration:underline}
+.idrow input{flex:0 0 90px;width:90px;min-width:0;font-size:12px;padding:4px 8px}
+.idrow button{flex:none;min-height:23px;padding:1px 8px;font-size:11.5px}
+/* 搜索词那一行：从库名的左边界起（与下面每行的库名左对齐），
+   右边界跟「抓取」按钮的右边对齐 —— 它跨的是「库名 + 输入框 + 抓取」三截，
+   纯 CSS 算不出来，宽度由 syncTermWidth() 量一次再固定。 */
+.idterm{flex:none;display:flex;align-items:center;gap:6px;margin:6px 0 5px;min-width:0}
+#idTerm{flex:none;width:227px;min-width:72px;font-size:12px;padding:4px 8px}
+#previewAll{flex:none;min-height:23px;padding:1px 8px;font-size:11.5px}
+/* 预览出来的站点标题：宽度先占好，长标题省略，鼠标悬停看全文 ——
+   不占位的话，每点一次预览整行都会跳一下，七个库挨着点很难受 */
+.idrow .idtitle{font-size:11px;line-height:1.3;color:var(--dim);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.idrow .idtitle.ok{color:var(--accent)}
+.idrow .idtitle.bad{color:#B42318}
 
 /* 开关：两列，省一半高度 */
 .switches{display:grid;grid-template-columns:1fr 1fr;gap:1px 16px;margin-top:2px}
@@ -202,8 +271,26 @@ scrollbar-width:thin;scrollbar-color:#BFBFBF transparent}
 .grp:last-child{margin-bottom:0}
 .grp .gt{font-size:11px;color:var(--dim);font-weight:600;letter-spacing:.2px;margin:0 0 5px;
 padding-bottom:3px;border-bottom:1px solid var(--line2)}
-.fgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 9px}
+/* 列数跟着宽度走：窗口拉大就多放一格，拉小就少放。写死 3 列在宽窗口下每格都被拉得很长，
+   看着空、填起来也别扭。最小 200px 是「标签 + 一行输入」还能读的宽度。 */
+.fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px 9px}
 .fgrid .full{grid-column:1 / -1}
+/* 封面占第 1 列、从第 2 行开始跨 5 行：这几行于是只剩两格字段，其余行仍是三格。
+   宽度写死 150px（书的比例），别让它把整列撑宽 —— 用户要求「不要影响其他框」 */
+/* hidden 必须能压过作者样式里的 display：
+   .fgrid-cover 写了 display:flex，UA 的 [hidden]{display:none} 优先级更低 ——
+   box.hidden=true 之后元素照样显示，于是破图 + alt 一直挂着。 */
+[hidden]{display:none !important}
+.fgrid-cover{grid-column:1;grid-row:2 / span 5;align-self:stretch;justify-self:stretch;
+  display:flex;align-items:center;justify-content:center}
+/* 单册页：封面独立一列，右边表单自己是一个网格（.full 字段照旧跨整行） */
+.filebody{display:flex;gap:14px;align-items:flex-start;margin-top:6px}
+.filebody>.fgrid{flex:1 1 auto;min-width:0}
+.filecover{flex:none;width:150px}
+.filecover img{display:block;width:150px;height:225px;object-fit:cover;
+  border:1px solid var(--line);border-radius:6px;background:var(--soft)}
+.fgrid-cover img{display:block;width:150px;height:225px;object-fit:cover;
+  border:1px solid var(--line);border-radius:6px;background:var(--soft)}
 .fld.muted{opacity:.42}
 .fld.muted select,.fld.muted input{background:#F7F7F7}
 .fld label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px;
@@ -262,6 +349,12 @@ table.diff td.old{color:var(--dim)}
 table.diff tr.chg td.nw{color:var(--accent);font-weight:600}
 table.diff tr.add td.nw{color:var(--accent);font-weight:600}
 table.diff tr.del td.old{text-decoration:line-through}
+/* 分组行：系列一段、每本一段。粘在表头上不好用（表头已经 sticky），就做成静态条 */
+table.diff tr.grp td{background:#F4F4F4;font-weight:600;font-size:11px;color:#4A4A4A;
+padding:5px 8px;border-top:1px solid var(--line);border-bottom:1px solid var(--line2)}
+table.diff tr.grp:first-child td{border-top:none}
+table.diff tr.grp .gsub{font-weight:400;color:var(--muted);margin-left:8px;font-size:11px}
+table.diff tr.none td{color:var(--dim);font-size:11px}
 
 #toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,10px);z-index:99;
 background:#1B1B1B;color:#fff;font-size:12.5px;padding:6px 15px;border-radius:16px;
@@ -299,12 +392,33 @@ border-radius:99px;background:#FAFAFA;flex:none}
 white-space:nowrap;max-width:52%}
 .sdhead button{width:auto;flex:none}
 .sdbody{flex:1 1 auto;display:flex;min-height:0;max-height:calc(100vh - 140px)}
-.sdnav{width:126px;flex:none;padding:9px 8px;display:flex;flex-direction:column;gap:3px;
-background:var(--card);border-right:1px solid var(--line)}
-.sdnav button{width:100%;min-height:30px;padding:5px 10px;text-align:left;font-size:12.5px;
-border-color:transparent;background:transparent;color:var(--muted);border-radius:6px}
+.sdnav{width:150px;flex:none;padding:8px 8px 12px;display:flex;flex-direction:column;gap:2px;
+background:var(--card);border-right:1px solid var(--line);overflow-y:auto}
+/* 大类标题：像 tinymediamanager 那样把设置分成几块，标题只做分隔不做点击 */
+.sdnGrp{font-size:10.5px;color:var(--dim);letter-spacing:.4px;padding:9px 10px 3px;
+text-transform:uppercase;user-select:none}
+.sdnGrp:first-child{padding-top:2px}
+.sdnav button{width:100%;min-height:28px;padding:4px 10px;text-align:left;font-size:12.5px;
+border-color:transparent;background:transparent;color:var(--muted);border-radius:6px;
+display:flex;align-items:center;gap:7px}
 .sdnav button:hover{background:#F2F2F2;color:var(--ink);border-color:transparent}
 .sdnav button.on{background:var(--soft);color:var(--accent);border-color:transparent;font-weight:600}
+/* 数据库那一列前面带个小圆点：开着的填色，关着的空心 —— 不用点进去也知道哪些在用 */
+.sddot{width:6px;height:6px;border-radius:50%;border:1px solid #C9C9C9;background:transparent;flex:none}
+.sddot.on{background:var(--accent);border-color:var(--accent)}
+/* 语言优先级列表：限宽，否则 ↑↓ 会被推到卡片最右边，和名字离得老远 */
+.langlist{display:flex;flex-direction:column;gap:6px;max-width:560px}
+.langrow{display:flex;align-items:center;gap:8px;min-height:32px;padding:0 9px;
+border:1px solid var(--line);border-radius:7px;background:#FCFCFC}
+.langrow .rank{width:18px;flex:none;font-size:11px;color:var(--dim);text-align:center}
+.langrow .nm{flex:1;min-width:0;font-size:12.5px;color:var(--ink)}
+.langrow .mv{width:24px;height:24px;padding:0;font-size:12px;line-height:1;
+display:flex;align-items:center;justify-content:center}
+.langrow .mv[disabled]{opacity:.35;cursor:default}
+.ssec textarea{width:100%;min-height:60px;padding:7px 9px;font-size:12px;line-height:1.5;
+border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink);
+font-family:Consolas,"Courier New",monospace;resize:vertical}
+.ssec textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(0,0,0,.03)}
 .sdmain{flex:1;min-width:0;overflow-y:auto;overflow-x:hidden;padding:12px 14px}
 /* 五个分组共用一套版式：卡片一张接一张，组内顺序统一为
    标题 → 说明 → 字段 → 开关 → 提示 → 按钮行，间距全由这里定，标记里不写 inline margin */
@@ -317,9 +431,13 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
 .ssec .panel>h2+.hint,.ssec .panel>h2+.fld,.ssec .panel>h2+.row,
 .ssec .panel>h2+.fgrid,.ssec .panel>h2+.switches,.ssec .panel>h2+.list{margin-top:8px}
 .ssec .hint{margin-top:6px;line-height:1.55}
+/* 测试连接的返回可能很长（命中条数 + 详情页解析出的地区/状态/类别），单独占一行换行显示 */
+.ssec .kxxmsg{margin-top:8px;line-height:1.7;word-break:break-word}
+.ssec .kxxmsg:empty{display:none}
 .ssec .hint+.hint{margin-top:3px}
 .ssec .row>.hint{margin:0;flex:1;min-width:0}
 .ssec .fgrid.two{grid-template-columns:1fr 1fr}
+.ssec .fgrid.three{grid-template-columns:1fr 1fr 128px}
 .ssec .fgrid{grid-template-columns:1fr 1fr}
 .ssec .list{max-height:96px}
 .ssec .grp{margin:10px 0 0;padding-top:9px;border-top:1px solid var(--line2)}
@@ -328,13 +446,13 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
 .ssec .dbs{grid-template-columns:repeat(3,minmax(0,1fr));max-width:430px}
 .ssec .switches{max-width:none}
 .ssec .switch{justify-content:flex-start}
-/* 字符替换：一行 = 说明 + 下拉 + 右侧开关 */
-.ssec .rules{margin-top:9px;padding-top:8px;border-top:1px solid var(--line2)}
+/* 字符替换：一行 = 说明 + 下拉 + 右侧开关；整行限宽，开关才不会飘到卡片最右 */
+.ssec .rules{margin-top:9px;padding-top:8px;border-top:1px solid var(--line2);max-width:560px}
 .ssec .rule{gap:7px;min-height:30px}
 .ssec .rule .t{flex:none}
 .ssec .rule .to{font-size:11px;color:var(--dim);white-space:nowrap;flex:none}
 .ssec .rule select{width:78px;flex:none;height:26px;padding:2px 6px;font-size:12px}
-.ssec .rule .track{margin-left:auto}
+.ssec .rule .track{margin-left:10px}
 .ssec button{width:auto}
 .ssec .row>button{flex:none}
 .ssec button.wide{width:100%}
@@ -342,6 +460,42 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
 .sdesc{display:flex;align-items:baseline;gap:9px;padding:1px 3px}
 .sdesc b{font-size:13px;color:var(--ink);font-weight:600}
 .sdesc span{font-size:11.5px;color:var(--dim)}
+/* 重命名预览：与设置弹窗同尺寸的独立窗口。左边「旧」右边「新」，
+   未变的文件可以一键隐藏 —— 一次改几十本时，只看真正会动的那些。 */
+#renModal{position:fixed;inset:0;z-index:130;display:none;align-items:center;justify-content:center;
+background:rgba(20,20,20,.28)}
+#renModal.on{display:flex}
+.renbody{flex:1 1 auto;min-height:0;display:flex;padding:0}
+.renlist{width:214px;flex:none;border-right:1px solid var(--line);overflow:auto;padding:8px}
+.renlist .ritem{display:flex;align-items:center;gap:7px;padding:6px 8px;border-radius:6px;
+font-size:12px;color:var(--ink);cursor:pointer;line-height:1.35}
+.renlist .ritem:hover{background:#F4F4F4}
+.renlist .ritem.on{background:var(--soft);color:var(--accent);font-weight:600}
+.renlist .ritem.cur{outline:1px solid var(--accent);outline-offset:-1px}
+.renlist .ritem .cn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.renlist .ritem .ct{flex:none;color:var(--dim);font-size:11px}
+.renmain{flex:1 1 auto;min-width:0;overflow:auto;padding:12px 14px}
+.renfoot{flex:none;display:flex;align-items:center;gap:8px;padding:8px 14px;
+border-top:1px solid var(--line);background:var(--card)}
+.renfoot .renhide{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.renfoot .renhide input{width:13px;height:13px}
+.renfoot .rennote{font-size:11.5px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* 重命名模板的变量试算：系列 + 卷同一行，下面一张小小的「变量 → 值」表 */
+.renvar{margin-top:10px;border-top:1px dashed var(--line);padding-top:9px}
+.renvarpick{display:flex;align-items:center;gap:8px;margin-bottom:7px;min-width:0}
+.renvarpick select{max-width:300px;min-width:0}
+.renvarpick select:last-of-type{max-width:200px}
+.rtok{width:100%;border-collapse:collapse;font-size:11.5px}
+.rtok th{text-align:left;padding:3px 8px;color:var(--muted);font-weight:600;
+border-bottom:1px solid var(--line)}
+.rtok td{padding:3px 8px;border-bottom:1px solid var(--line2);font-variant-numeric:tabular-nums}
+.rtok td:first-child{color:var(--muted);white-space:nowrap;width:110px}
+.rtok td.empty{color:var(--dim)}
+/* 重命名窗口右上的「重命名规则」标题与两段模板 */
+.renrule{font-size:12.5px;font-weight:600;color:var(--ink);margin:0 0 4px}
+.rentpl{font-size:12px;color:var(--muted);margin-bottom:3px}
+.rentpl code{font-size:12px;color:var(--ink)}
 </style></head><body>
 
 <div id="app">
@@ -541,7 +695,7 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
           <h2>系列<span class="cnt" id="seriesCount"></span><span class="rt" id="seriesHint"></span></h2>
           <div class="row" style="margin-bottom:6px;align-items:center;flex-wrap:wrap">
             <button class="mini" onclick="doScan()" title="扫描设置里指定的目录，找出其中的 CBZ 系列">扫描目录</button>
-            <button class="mini" onclick="settings('meta')" title="设置扫描范围">扫描范围…</button>
+            <button class="mini" onclick="settings('scan')" title="设置扫描范围">扫描范围…</button>
             <span style="flex:1"></span>
             <button id="btnSelAll" class="mini" onclick="selectAllSeries()" title="全选 / 全不选">全选</button>
             <button class="primary mini" id="btnAuto" onclick="doAutoScrape()"
@@ -550,27 +704,21 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
           </div>
           <div class="hint" style="margin:-2px 0 6px">点选一个；<b>Ctrl+点击</b>加选、<b>Shift+点击</b>选一段。</div>
           <div class="slist" id="seriesList"><div class="empty">先扫描目录</div></div>
-          <div class="row" style="margin-top:7px;flex:none;align-items:center">
-            <button class="mini" onclick="doRename(true)"
-                    title="按设置里的重命名模板预览结果，不动文件">重命名预览</button>
-            <button class="mini" onclick="doRename(false)"
-                    title="按设置里的模板原地改名，动文件前会先确认">执行重命名</button>
-            <span style="flex:1"></span>
-            <button class="mini" id="btnExtra" onclick="doExternalIds()"
-                    title="对选中的、已经刮过（有原名 / 英文名）的系列，去 AniList / MAL / MangaBaka 反查 id，只补 id 不碰别的字段；其余四家数据库要 key">获取额外数据库 id<span id="extraCount"></span></button>
-          </div>
         </div>
+      </section>
 
-        <div class="panel stack" style="flex:1.3 1 0;min-height:0">
+      <!-- 第二栏：搜索结果。宽度按原样，不为了外部 id 加宽 -->
+      <section class="col">
+        <div class="panel stack" style="flex:1 1 0;min-height:0">
           <h2>搜索结果<span class="rt" id="candCount"></span></h2>
           <div class="row">
             <input type="text" class="grow" id="term" placeholder="系列名，或粘贴条目链接"
-                   title="支持 Bangumi / MangaUpdates / MangaDex 的条目地址，粘贴后直接定位对应书籍">
+                   title="按标题搜索只查 Bangumi；粘贴任意支持站点的条目链接可直接定位">
             <button onclick="doSearch()" id="btnSearch">搜索</button>
           </div>
-          <div class="hint" style="margin:3px 0 0">可粘贴 Bangumi / MangaUpdates / MangaDex 条目链接直接取书；不需要勾选数据库。</div>
           <div class="cands" id="candList" style="margin-top:6px"><div class="empty">选中系列后搜索</div></div>
         </div>
+
       </section>
 
       <!-- 第三栏：元数据（编辑 / 对比）、进度与预览 -->
@@ -580,7 +728,8 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
             <span class="rt">
               <span class="tabs sm" style="display:inline-flex">
                 <button id="tabForm" class="on" onclick="editTab('form')">编辑</button>
-                <button id="tabDiff" onclick="editTab('diff')">对比</button>
+                <button id="tabDiff" onclick="editTab('diff')"
+                        title="同时列出系列级和每一册的改动：先系列，再按序号逐本（只显示有改动的册）">对比</button>
               </span>
             </span>
           </h2>
@@ -599,24 +748,44 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
                 <div class="gt">系列</div>
                 <div class="fgrid">
                   <div class="fld full"><label>系列名（显示用，中文优先）</label><input type="text" id="f_series"></div>
+                  <!-- 封面：占第一列、跨几行，所以紧跟着的那几行只剩两格放字段。
+                       没有 cover.jpg 时整块隐藏，栅格自动回到三列，不会留空洞 -->
+                  <div class="fgrid-cover" id="seriesCover" hidden>
+                    <img id="seriesCoverImg" alt="封面">
+                  </div>
                   <div class="fld"><label>中文名</label><input type="text" id="f_seriesChinese"
                        title="中文译名。显示名不是中文时，Kavita 会用它当本地化别名"></div>
                   <div class="fld"><label>原名（日 / 韩）</label><input type="text" id="f_seriesOriginal"
                        title="原作名。拿它去 AniList / MangaBaka 反查 id 命中率最高"></div>
                   <div class="fld"><label>英文名</label><input type="text" id="f_seriesEnglish"
                        title="英文标题。AniList / MAL / ComicVine 都按英文名收条目的情况最多"></div>
+                  <!-- 罗马字名：抓到的拉丁名如果其实是日文读音转写（Yonkoma Zenshuu 那类），
+                       就落在这里而不是「英文名」。没有值时整格隐藏，不占位。 -->
+                  <div class="fld" id="wrapRomaji"><label>罗马名（音译）</label>
+                    <input type="text" id="f_seriesRomaji"
+                           title="日文读音的拉丁转写。抓取时自动分派：真英文名进「英文名」，罗马字进这里"></div>
+                  <div class="fld"><label>KMOE 站名</label><input type="text" id="f_kmoeName"
+                       title="这套书在 KMOE 上的原名。目录名为了合法会把 `:` 之类换成 `_`，原名只存在这里；刮削时优先拿它去搜"></div>
                   <div class="fld"><label>排序名</label><input type="text" id="f_seriesSort"></div>
                   <div class="fld"><label>总卷（话）数</label><input type="text" id="f_count"></div>
                   <div class="fld"><label>合集 / 书单</label><input type="text" id="f_seriesGroup"
                        title="ComicInfo 的 SeriesGroup：Kavita 用它建 Collections，逗号分隔可归多个"></div>
                   <div class="fld"><label>品牌 / 书系</label><input type="text" id="f_imprint"></div>
                   <div class="fld"><label>出版社</label><input type="text" id="f_publisher"></div>
+                  <div class="fld"><label>地区</label><input type="text" id="f_region"
+                       title="国家／地区的中文名，如「日本」「中国台湾」。来自 KMOE，写成 ComicInfo 的自定义标签 Region"></div>
+                  <div class="fld"><label>更新状态</label>
+                    <select id="f_status" title="连载中 / 已完结。来自 KMOE / MangaBaka / AniList / MAL">
+                      <option value="">不写</option>
+                      <option value="连载中">连载中</option>
+                      <option value="已完结">已完结</option>
+                      <option value="休载中">休载中</option>
+                      <option value="已取消">已取消</option>
+                      <option value="未出版">未出版</option>
+                    </select></div>
                   <div class="fld"><label>故事线 StoryArc</label><input type="text" id="f_storyArc"
                        title="ComicInfo 的 StoryArc：Kavita 会把它变成 Reading List"></div>
                   <div class="fld"><label>故事线序号</label><input type="text" id="f_storyArcNumber"></div>
-                  <div class="fld"><label>别名系列 Alternate</label><input type="text" id="f_alternateSeries"
-                       title="ComicInfo 的 AlternateSeries：另一个作品名（Kavita 的 CBL 匹配也看它）"></div>
-                  <div class="fld"><label>别名序号</label><input type="text" id="f_alternateNumber"></div>
                   <div class="fld"><label>年份</label><input type="text" id="f_year"></div>
                   <div class="fld"><label>语言（这套书）</label>
                     <select id="f_language" title="你收藏的这一版是什么语言，不是原作语言。中文版就选中文。">
@@ -629,22 +798,6 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
                       <option value="ko">ko 韩文</option>
                     </select></div>
                 </div>
-                <details class="more" style="margin-top:6px">
-                  <summary>外部数据库 id（Kavita 的「外部元数据」）</summary>
-                  <div class="fgrid" style="margin-top:5px">
-                    <div class="fld"><label>AniList</label><input type="text" id="f_aniListId"></div>
-                    <div class="fld"><label>MAL</label><input type="text" id="f_malId"></div>
-                    <div class="fld"><label>MangaBaka</label><input type="text" id="f_mangaBakaId"></div>
-                    <div class="fld"><label>Hardcover</label><input type="text" id="f_hardcoverId"></div>
-                    <div class="fld"><label>ComicVine</label><input type="text" id="f_comicVineId"></div>
-                    <div class="fld"><label>Metron</label><input type="text" id="f_metronId"></div>
-                    <div class="fld"><label>Comic Book Roundup</label><input type="text" id="f_comicBookRoundupId"></div>
-                  </div>
-                  <div class="hint" style="margin-top:3px">
-                    id 是作品级的，整组共用一份，写进每一本的 &lt;Web&gt; 里（Kavita 从这里认）。
-                    查不到的留空即可。
-                  </div>
-                </details>
               </div>
 
               <div class="grp">
@@ -693,6 +846,10 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
 
               <div class="grp">
                 <div class="gt">这一册</div>
+                <!-- 单册封面 = 包里第一张图。单独一列，不塞进 fgrid ——
+                     这一页有好几个 .full 字段，封面放在网格里会和它们抢第一列 -->
+                <div class="filebody">
+                  <div class="filecover" id="fileCover" hidden><img id="fileCoverImg" alt=""></div>
                 <div class="fgrid">
                   <div class="fld"><label>卷 Volume</label><input type="text" id="f_volume"></div>
                   <div class="fld"><label>话 / 号 Number</label><input type="text" id="f_number"></div>
@@ -712,6 +869,7 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
                     <input type="text" id="f_fweb" placeholder="留空则用「系列信息」里的系列链接"></div>
                   <div class="fld full"><label>本册简介</label>
                     <textarea id="f_fsummary" placeholder="留空则用「系列信息」里的系列简介"></textarea></div>
+                </div>
                 </div>
                 <div class="hint" style="margin-top:3px">
                   外部数据库 id 是作品级的，在「系列信息」里统一填；这一册跟着系列走。
@@ -742,8 +900,75 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
           </div>
         </div>
 
-        <div class="panel" style="flex:1 1 0;min-height:200px">
-          <h2>进度<span class="rt" id="scPhase">待命</span></h2>
+
+      </section>
+
+      <!-- 三条分割轨道：列 2（系列 | 搜索）、列 4（搜索 | 元数据）、行 2（上排 | 下排）。
+           宽度就是原来的 11px 间隙，只是现在能拖 -->
+      <div class="spx" data-sp="c1" title="拖动调整「系列」栏宽度（双击恢复默认）"></div>
+      <div class="spx" data-sp="c2" title="拖动调整「搜索结果」栏宽度（双击恢复默认）"></div>
+      <div class="spx" data-sp="r" title="拖动调整上排 / 下排的高度（双击恢复默认）"></div>
+
+        <!-- 底部一行：外部 id 补充 + 进度。两者等高，外部 id 更宽 ——
+             一行里要塞下库名、输入框、抓取、预览和标题位。中间同样是可拖的轨道 -->
+        <div class="bottomrow">
+        <div class="panel stack" id="extIdPanel" style="flex:0 1 520px;min-height:0">
+          <h2>外部数据库 id</h2>
+          <!-- 这一栏只服务下面这排「抓取」：搜索结果的搜索词是给首次刮削用的，
+               后续单库补充不该再被它牵着走（换系列后旧词还留在输入框里）。
+               搜索框的右边界与下面每行的「抓取」对齐，「预览全部」落在「预览」那一格。 -->
+          <div class="idterm">
+            <input type="text" id="idTerm" spellcheck="false"
+                   placeholder="搜索词（空着按系列名搜）">
+            <button class="mini" id="previewAll" onclick="previewAll()"
+                    title="把各库里已经填了 id 的那些，一次全部预览一遍（只补标题，不写元数据）">预览全部</button>
+          </div>
+          <div class="idgrid">
+            <div class="idrow"><span class="idname" onclick="openDb(event,'bangumi')" title="Ctrl+点击：在浏览器里打开 https://bgm.tv（填了 id 跳那一条，空着打开搜索结果页）">Bangumi</span>
+              <input type="text" id="f_bangumiId" spellcheck="false" placeholder="id 或链接">
+              <button class="mini" onclick="fetchById('bangumi','bangumiId')" title="只在这个库抓：填了 id 就按 id 直取，空着就用系列名搜一条">抓取</button>
+              <button class="mini" onclick="previewId('bangumi','bangumiId')" title="按 id / 链接取回这一条，把站上的标题显示在右边">预览</button>
+              <span class="idtitle" id="pt_bangumi"></span></div>
+            <div class="idrow"><span class="idname" onclick="openDb(event,'mangaupdates')" title="Ctrl+点击：在浏览器里打开 MangaUpdates（填了 id 跳那一条，空着打开搜索结果页）">MangaUpdates</span>
+              <input type="text" id="f_mangaUpdatesId" spellcheck="false" placeholder="id 或链接">
+              <button class="mini" onclick="fetchById('mangaupdates','mangaUpdatesId')" title="只在这个库抓：填了 id 就按 id 直取，空着就用系列名搜一条">抓取</button>
+              <button class="mini" onclick="previewId('mangaupdates','mangaUpdatesId')" title="按 id / 链接取回这一条，把站上的标题显示在右边">预览</button>
+              <span class="idtitle" id="pt_mangaupdates"></span></div>
+            <div class="idrow"><span class="idname" onclick="openDb(event,'mangadex')" title="Ctrl+点击：在浏览器里打开 MangaDex（填了 id 跳那一条，空着打开搜索结果页）">MangaDex</span>
+              <input type="text" id="f_mangaDexId" spellcheck="false" placeholder="UUID 或链接">
+              <button class="mini" onclick="fetchById('mangadex','mangaDexId')" title="只在这个库抓：填了 id 就按 id 直取，空着就用系列名搜一条">抓取</button>
+              <button class="mini" onclick="previewId('mangadex','mangaDexId')" title="按 id / 链接取回这一条，把站上的标题显示在右边">预览</button>
+              <span class="idtitle" id="pt_mangadex"></span></div>
+            <div class="idrow"><span class="idname" onclick="openDb(event,'kxx')" title="Ctrl+点击：在浏览器里打开 KMOE（填了 id 跳那一条，空着打开搜索结果页）">KMOE</span>
+              <input type="text" id="f_kxxId" spellcheck="false" placeholder="id 或链接">
+              <button class="mini" onclick="fetchById('kxx','kxxId')" title="只在这个库抓：填了 id 就按 id 直取，空着就用系列名搜一条">抓取</button>
+              <button class="mini" onclick="previewId('kxx','kxxId')" title="按 id / 链接取回这一条，把站上的标题显示在右边">预览</button>
+              <span class="idtitle" id="pt_kxx"></span></div>
+            <div class="idrow"><span class="idname" onclick="openDb(event,'mangabaka')" title="Ctrl+点击：在浏览器里打开 MangaBaka（填了 id 跳那一条，空着打开搜索结果页）">MangaBaka</span>
+              <input type="text" id="f_mangaBakaId" spellcheck="false" placeholder="条目 id">
+              <button class="mini" onclick="fetchById('mangabaka','mangaBakaId')" title="只在这个库抓：填了 id 就按 id 直取，空着就用系列名搜一条">抓取</button>
+              <button class="mini" onclick="previewId('mangabaka','mangaBakaId')" title="按 id / 链接取回这一条，把站上的标题显示在右边">预览</button>
+              <span class="idtitle" id="pt_mangabaka"></span></div>
+            <div class="idrow"><span class="idname" onclick="openDb(event,'anilist')" title="Ctrl+点击：在浏览器里打开 AniList（填了 id 跳那一条，空着打开搜索结果页）">AniList</span>
+              <input type="text" id="f_aniListId" spellcheck="false" placeholder="条目 id">
+              <button class="mini" onclick="fetchById('anilist','aniListId')" title="只在这个库抓：填了 id 就按 id 直取，空着就用系列名搜一条">抓取</button>
+              <button class="mini" onclick="previewId('anilist','aniListId')" title="按 id / 链接取回这一条，把站上的标题显示在右边">预览</button>
+              <span class="idtitle" id="pt_anilist"></span></div>
+            <div class="idrow"><span class="idname" onclick="openDb(event,'mal')" title="Ctrl+点击：在浏览器里打开 MAL（填了 id 跳那一条，空着打开搜索结果页）">MAL</span>
+              <input type="text" id="f_malId" spellcheck="false" placeholder="条目 id">
+              <button class="mini" onclick="fetchById('mal','malId')" title="只在这个库抓：填了 id 就按 id 直取，空着就用系列名搜一条">抓取</button>
+              <button class="mini" onclick="previewId('mal','malId')" title="按 id / 链接取回这一条，把站上的标题显示在右边">预览</button>
+              <span class="idtitle" id="pt_mal"></span></div>
+          </div>
+          <div class="hint">
+            补充用：点「抓取」只动这一行对应的库。填了 id 直取；<b>空着</b>则用系列名在该库搜一条；
+            <b>空着 Ctrl+点击库名</b>打开该库的搜索页，自己挑完把 id 贴回来。id 会写进包内 XML 与
+            series.json，重扫以 series.json 为准。
+          </div>
+        </div>
+          <div class="spx" data-sp="b2" title="拖动调整「外部数据库 id」与「进度」的宽度（双击恢复默认）"></div>
+          <div class="panel stack" id="scProgPanel" style="flex:1 1 0;min-width:0;min-height:180px">
+            <h2>进度<span class="rt" id="scPhase">待命</span></h2>
           <div class="barwrap"><div class="bar" id="scBar"></div></div>
           <div class="stat">
             <span>完成 <b id="scDone">0</b>/<b id="scTotal">0</b></span>
@@ -761,13 +986,36 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
           </div>
           <div class="log" id="scLog"><div class="empty">暂无日志</div></div>
           <div class="pre" id="scPre" style="display:none"><span style="color:#8C8C8C">点「生成预览」看将要写进包里的 ComicInfo.xml</span></div>
+          </div>
         </div>
-      </section>
+
     </main>
   </section>
 </div>
 
 
+<!-- 重命名预览：与设置弹窗同尺寸。左边是原文件，右边是改成什么，未变的可以隐藏 -->
+<div id="renModal">
+  <div class="sdlg">
+    <div class="sdhead">
+      <span class="sdt">重命名预览</span>
+      <span class="sdp" id="renPath"></span>
+      <span style="flex:1"></span>
+      <button class="mini" onclick="closeRename()" title="Esc 也可以关闭">关闭</button>
+    </div>
+    <div class="renbody">
+      <div class="renlist" id="renList"></div>
+      <div class="renmain" id="renBody"></div>
+    </div>
+    <div class="renfoot">
+      <label class="renhide"><input type="checkbox" id="renHideSame" checked
+             onchange="renderRenameList()"> 隐藏未更改的文件</label>
+      <span class="rennote" id="renNote"></span>
+      <span style="flex:1"></span>
+      <button class="primary mini" id="renDo" onclick="renameApply()">重命名</button>
+    </div>
+  </div>
+</div>
 <div id="settings">
   <div class="sdlg">
     <div class="sdhead">
@@ -779,11 +1027,27 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
     </div>
     <div class="sdbody">
       <div class="sdnav">
-        <button class="on" data-sec="general" onclick="settingsTab('general')">通用</button>
-        <button data-sec="meta" onclick="settingsTab('meta')">元数据</button>
-        <button data-sec="write" onclick="settingsTab('write')">写入</button>
-        <button data-sec="convert" onclick="settingsTab('convert')">格式转换</button>
-        <button data-sec="api" onclick="settingsTab('api')">接口与认证</button>
+        <div class="sdnGrp">通用</div>
+        <button class="on" data-sec="general" onclick="settingsTab('general')">常规</button>
+
+        <div class="sdnGrp">格式转换</div>
+        <button data-sec="convert" onclick="settingsTab('convert')">目录与模板</button>
+
+        <div class="sdnGrp">元数据刮削</div>
+        <button data-sec="scan" onclick="settingsTab('scan')">扫描范围</button>
+        <button data-sec="match" onclick="settingsTab('match')">搜索与匹配</button>
+        <button data-sec="lang" onclick="settingsTab('lang')">语言与补全</button>
+        <button data-sec="write" onclick="settingsTab('write')">写入与封面</button>
+        <button data-sec="rename" onclick="settingsTab('rename')">重命名</button>
+
+        <div class="sdnGrp">数据库</div>
+        <button data-sec="db-bangumi" onclick="settingsTab('db-bangumi')"><i class="sddot" data-dot="bangumi"></i>Bangumi</button>
+        <button data-sec="db-mangaupdates" onclick="settingsTab('db-mangaupdates')"><i class="sddot" data-dot="mangaupdates"></i>MangaUpdates</button>
+        <button data-sec="db-mangadex" onclick="settingsTab('db-mangadex')"><i class="sddot" data-dot="mangadex"></i>MangaDex</button>
+        <button data-sec="db-mangabaka" onclick="settingsTab('db-mangabaka')"><i class="sddot" data-dot="mangabaka"></i>MangaBaka</button>
+        <button data-sec="db-anilist" onclick="settingsTab('db-anilist')"><i class="sddot" data-dot="anilist"></i>AniList</button>
+        <button data-sec="db-mal" onclick="settingsTab('db-mal')"><i class="sddot" data-dot="mal"></i>MAL</button>
+        <button data-sec="db-kxx" onclick="settingsTab('db-kxx')"><i class="sddot" data-dot="kxx"></i>KMOE</button>
       </div>
       <div class="sdmain" id="sdMain">
 
@@ -824,10 +1088,10 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
           </div>
         </section>
 
-        <section class="ssec" id="sec-meta">
-          <div class="sdesc"><b>元数据</b><span>扫描哪些目录、用哪些数据库、要不要互相补字段</span></div>
+        <section class="ssec" id="sec-scan">
+          <div class="sdesc"><b>扫描范围</b><span>刮削时扫描哪些目录（只认 .cbz）</span></div>
           <div class="panel">
-            <h2>扫描范围<span class="cnt" id="scanCount"></span></h2>
+            <h2>目录<span class="cnt" id="scanCount"></span></h2>
             <div class="list" id="scanList"></div>
             <button class="wide" onclick="addScanSrc('')">+ 添加目录</button>
             <div class="row">
@@ -836,35 +1100,63 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
               <button onclick="useConvertSources()">用转换页的</button>
             </div>
           </div>
+        </section>
+
+        <section class="ssec" id="sec-match">
+          <div class="sdesc"><b>搜索与匹配</b><span>拿哪个名字去搜、多像才算同一本，以及要不要去别的库补</span></div>
+          <div class="panel">
+            <h2>匹配用名字</h2>
+            <div class="hint">搜索和判「同一本」时按这个顺序取名字。<b>默认 中文名 → 英文名 → 原名</b>：
+                中文名在 Bangumi 上最准；它搜不到时自动落到英文名、原名。用 ↑ ↓ 调顺序。</div>
+            <div class="langlist" id="nameList"></div>
+          </div>
 
           <div class="panel">
-            <h2>数据库与补全</h2>
-            <div class="hint">可多选；按匹配度取最佳条目，再用勾选的源互相补空。默认严格校验错源，包内旧备注会被来源结果替换；确属同一作品但年份/卷号写法不同时，可开「宽松校验」重取详情。</div>
-            <div class="gt">数据库</div>
-            <div class="dbs" id="srcPick">
-              <label class="db" title="Bangumi：中文书名、出版社、卷数最全">
-                <input type="checkbox" data-src="bangumi"><i class="dot"></i><span class="nm">Bangumi</span></label>
-              <label class="db" title="MangaUpdates：作者、年份、类型最全">
-                <input type="checkbox" data-src="mangaupdates"><i class="dot"></i><span class="nm">MangaUpdates</span></label>
-              <label class="db" title="MangaDex：封面最清晰，简介多语言">
-                <input type="checkbox" data-src="mangadex"><i class="dot"></i><span class="nm">MangaDex</span></label>
+            <h2>认定与补全</h2>
+            <div class="fgrid two">
+              <div class="fld"><label>同一本认定分（%）</label>
+                <input type="number" id="stMinScore" min="50" max="100" step="1"
+                       title="标题相似度低于这个分数就不认作同一本，直接跳过补空。100 = 名字必须完全一致；86 = 允许互为前缀（带副标题那种）；76 = 允许包含关系，最容易串到别的书">
+              </div>
             </div>
+            <div class="hint">只有标题相似度达到这个分数才去补空。<b>默认 100</b>：名字（繁简归一后）必须完全一致才补，宁可留空也不串书。跨语言译名（中文名对英文条目）要被认，得调到 86 左右。</div>
             <div class="switches">
-              <div class="switch" title="选中的条目缺作者 / 出版社 / 分级这些字段时，去其他勾选的源找同名条目补上；已有值一律不动。">
+              <div class="switch" title="选中的条目缺作者 / 出版社 / 分级这些字段时，去其他勾选的源找同名条目补上；已有值一律不动（唯一例外：已有值是外文、来源给的是中文）。">
                 <span class="t">从其他数据库补充</span>
                 <input type="checkbox" id="stFill"><label class="track" for="stFill"></label></div>
               <div class="switch" title="默认会拦住标题/作者/年份明显不符的条目。只有确认补的是同一作品、但年份或卷号写法不同时才打开；仍要求标题或作者有关联。">
                 <span class="t">宽松校验</span>
                 <input type="checkbox" id="stLoose"><label class="track" for="stLoose"></label></div>
+            </div>
+            <div class="hint">补空只填空白：Bangumi 给了值就保留。唯一的例外是「外文换中文」——
+                例如 Bangumi 把系列名给成了英文，而另一个库有中文名，这时用中文替换。</div>
+          </div>
+        </section>
+
+        <section class="ssec" id="sec-lang">
+          <div class="sdesc"><b>语言与补全</b><span>抓到多种语言时优先用哪种，以及要不要用别的语言补</span></div>
+          <div class="panel">
+            <h2>抓取语言优先级</h2>
+            <div class="hint">同一个字段有多语言版本时，按这个顺序取。上面的优先；某个字段在上面几档都为空，才落到下一档。用 ↑ ↓ 调顺序。</div>
+            <div class="langlist" id="langList"></div>
+          </div>
+
+          <div class="panel">
+            <h2>补全范围</h2>
+            <div class="switches">
+              <div class="switch" title="关掉后，只用优先级列表里的语言补，其他语言即使有值也不填（宁可留空）。">
+                <span class="t">允许其他语言补全</span>
+                <input type="checkbox" id="stLangOther"><label class="track" for="stLangOther"></label></div>
               <div class="switch" title="默认用来源结果替换包内旧元数据（只保留卷号、册号、语言、格式等本地事实）；打开后保留包内旧值，来源只补空字段。">
                 <span class="t">保留包内旧值</span>
                 <input type="checkbox" id="stKeepOld"><label class="track" for="stKeepOld"></label></div>
             </div>
+            <div class="hint">「允许其他语言补全」关掉后，英文库的简介/类型不会再补进中文条目 —— 只在优先级语言缺这一项时才用。</div>
           </div>
         </section>
 
         <section class="ssec" id="sec-write">
-          <div class="sdesc"><b>写入</b><span>目标档位、产物开关、封面与重命名模板</span></div>
+          <div class="sdesc"><b>写入与封面</b><span>写入档位、产物开关，以及封面的语言与尺寸</span></div>
           <div class="panel">
             <h2>写入目标</h2>
             <div class="seg" id="stgTarget">
@@ -898,27 +1190,36 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
                 <input type="checkbox" id="stCoverOver"><label class="track" for="stCoverOver"></label></div>
             </div>
             <div class="hint" id="presetHint"></div>
-            <div class="fgrid two">
-              <div class="fld"><label>封面版本</label>
-                <select id="stCoverPick" title="自动＝优先中文版，没有就用原版">
-                  <option value="auto">自动</option>
-                  <option value="zh">中文版</option>
-                  <option value="original">原版</option>
+            <div class="gt">封面</div>
+            <div class="fgrid three">
+              <div class="fld"><label>图片语言</label>
+                <select id="stCoverPick" title="按语言挑封面：MangaDex 这类多语言源会给不同版本的封面">
+                  <option value="auto">自动（按语言优先级）</option>
+                  <option value="zh-Hans">简体中文</option>
+                  <option value="zh-Hant">繁体中文</option>
+                  <option value="ja">日文</option>
+                  <option value="en">英文</option>
+                  <option value="original">原版（源站默认）</option>
                 </select></div>
-              <div class="fld"><label>封面尺寸</label>
-                <select id="stCoverW" title="下载后按这个宽度重编码成 JPEG">
+              <div class="fld"><label>图片尺寸</label>
+                <select id="stCoverW" title="下载后按这个宽度重编码成 JPEG；原图只重编码不缩放">
                   <option value="0">原图</option>
                   <option value="800">800 宽</option>
                   <option value="1200">1200 宽</option>
+                  <option value="1600">1600 宽</option>
+                  <option value="2000">2000 宽</option>
                 </select></div>
+              <div class="fld"><label>写入并发</label>
+                <input type="number" id="stThreads" min="1" max="8" title="同时写入的系列数"></div>
             </div>
-            <div class="fld" style="max-width:220px"><label>写入并发</label>
-              <input type="number" id="stThreads" min="1" max="8" title="同时写入的系列数"></div>
           </div>
+        </section>
 
+        <section class="ssec" id="sec-rename">
+          <div class="sdesc"><b>重命名</b><span>文件夹名与文件名各一套模板，外加字符替换规则</span></div>
           <div class="panel">
-            <h2>重命名模板</h2>
-            <div class="hint">文件夹名和文件名各设各的；模板留空 = 这一边保持原名。变量不分大小写，<code>{id}</code> 两位、<code>{id3}</code> 三位，想写 V01 就用 <code>{prefix}{id}</code>。</div>
+            <h2>模板</h2>
+            <div class="hint">文件夹名与文件名各设一套；某一边留空 = 这一边保持原名。变量不分大小写。</div>
             <div class="fgrid two">
               <div class="fld"><label>文件夹名</label>
                 <input type="text" id="renDirTpl" placeholder="{series}"
@@ -934,6 +1235,24 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
               <code>{zh}</code> 中文名、<code>{orig}</code> 原名（日 / 韩）、<code>{en}</code> 英文名，没刮到就是空；
               <b>原地改名</b>，不会把书搬到别的文件夹。
             </div>
+
+            <!-- 变量实时解析：挑一个系列 + 其中一本，下面按当前模板算出每个变量的值 -->
+            <div class="renvar">
+              <div class="renvarpick">
+                <select id="renPickSeries" onchange="renPickSeriesChanged()"
+                        title="用哪个系列的元数据来试算"></select>
+                <select id="renPickFile" onchange="renderRenTokens()"
+                        title="用哪一本的卷号 / 话号 / 单册标题来试算"></select>
+                <span class="hint" style="margin:0">按选中的这一本实时算</span>
+              </div>
+              <table class="rtok"><thead><tr><th>变量</th><th>这一项的值</th></tr></thead>
+                <tbody id="renTokBody"><tr><td colspan="2" style="color:var(--dim)">先到刮削页扫描目录</td></tr></tbody></table>
+              <div class="hint" id="renTplResult"></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h2>字符替换</h2>
             <div class="rules">
               <div class="switch rule">
                 <span class="t">文件夹名里的空格</span>
@@ -967,7 +1286,7 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
                 <input type="checkbox" id="renColonOn"><label class="track" for="renColonOn"></label>
               </div>
             </div>
-            <div class="hint">冒号那条同时管文件夹名和文件名（Windows 本来就不允许名字里带冒号，关掉也会被清成下划线）。预览与执行在刮削页「系列」列表下面。</div>
+            <div class="hint">冒号那条同时管文件夹名和文件名（Windows 本来就不允许名字里带冒号，关掉也会被清成下划线）。预览与执行在顶部「重命名」菜单里（预览会开一个对照窗口，动文件前先看一眼）。</div>
           </div>
         </section>
 
@@ -997,11 +1316,29 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
           </div>
         </section>
 
-        <section class="ssec" id="sec-api">
-          <div class="sdesc"><b>接口与认证</b><span>Bangumi 凭据、接口地址与镜像</span></div>
+        <section class="ssec" id="sec-db-bangumi">
+          <div class="sdesc"><b>Bangumi</b><span>中文书籍条目、每卷 ISBN；搜索候选只从这里出</span></div>
           <div class="panel">
-            <h2>Bangumi 认证</h2>
-            <div class="hint">Bangumi 只支持浏览器授权码流程：App ID/Secret 不能单独换 token。也可从开发者页面直接生成个人 Access Token 粘贴到下方。</div>
+            <h2>启用与地址</h2>
+            <div class="switches one">
+              <div class="switch" title="参与搜索候选与补空。Bangumi 是搜索结果唯一的来源，关掉后搜索将没有结果。">
+                <span class="t">使用这个数据库</span>
+                <input type="checkbox" id="db_bangumi_on" data-db="bangumi"><label class="track" for="db_bangumi_on"></label></div>
+            </div>
+            <div class="fgrid two">
+              <div class="fld"><label>API 地址</label>
+                <input type="text" id="bgmApiBase" spellcheck="false" placeholder="https://api.bgm.tv"></div>
+              <div class="fld"><label>站点地址</label>
+                <input type="text" id="bgmWebBase" spellcheck="false" placeholder="https://bgm.tv"></div>
+            </div>
+            <div class="row">
+              <button onclick="resetApiBase()">还原默认</button>
+              <span class="hint">留空用官方地址；直连不稳可填镜像，搜索、详情、ISBN 全走这里。</span>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h2>认证</h2>
             <div class="fgrid two">
               <div class="fld"><label>App ID</label><input type="text" id="bgmAppId" placeholder="可选"></div>
               <div class="fld"><label>App Secret</label><input type="password" id="bgmSecret" placeholder="可选"></div>
@@ -1018,23 +1355,129 @@ border-color:transparent;background:transparent;color:var(--muted);border-radius
             <div class="hint" id="bgmAuthMsg"></div>
             <div class="fld"><label>Access Token（可直接粘贴）</label>
               <input type="password" id="bgmToken" placeholder="留空则匿名访问"></div>
-            <div class="hint">凭据以明文保存在本机配置里，请勿在公用电脑上填写。</div>
-          </div>
-
-          <div class="panel">
-            <h2>接口地址</h2>
-            <div class="fgrid two">
-              <div class="fld"><label>API 地址</label>
-                <input type="text" id="bgmApiBase" spellcheck="false" placeholder="https://api.bgm.tv"></div>
-              <div class="fld"><label>站点地址</label>
-                <input type="text" id="bgmWebBase" spellcheck="false" placeholder="https://bgm.tv"></div>
-            </div>
-            <div class="row">
-              <button onclick="resetApiBase()">还原默认</button>
-              <span class="hint">留空用官方地址；直连不稳时可填镜像，搜索、详情、ISBN 全走这里。</span>
-            </div>
+            <div class="hint">Bangumi 只支持浏览器授权码流程；也可从开发者页面生成个人 Token 粘贴到上面。凭据明文存在本机配置里。</div>
           </div>
         </section>
+
+        <section class="ssec" id="sec-db-mangaupdates">
+          <div class="sdesc"><b>MangaUpdates</b><span>作者、年份、类型最全的英文库</span></div>
+          <div class="panel">
+            <h2>启用</h2>
+            <div class="switches one">
+              <div class="switch" title="只参与补空：条目缺作者 / 年份 / 类型时用它的同名条目补。不会出现在搜索结果里。">
+                <span class="t">使用这个数据库</span>
+                <input type="checkbox" id="db_mangaupdates_on" data-db="mangaupdates"><label class="track" for="db_mangaupdates_on"></label></div>
+            </div>
+            <div class="hint">内容语言：英文。中文条目补空时它排在中日文源之后。</div>
+          </div>
+        </section>
+
+        <section class="ssec" id="sec-db-mangadex">
+          <div class="sdesc"><b>MangaDex</b><span>封面最清晰、简介有多种语言</span></div>
+          <div class="panel">
+            <h2>启用</h2>
+            <div class="switches one">
+              <div class="switch" title="只参与补空：分级、标签、多语言简介与封面多从这里来。">
+                <span class="t">使用这个数据库</span>
+                <input type="checkbox" id="db_mangadex_on" data-db="mangadex"><label class="track" for="db_mangadex_on"></label></div>
+            </div>
+            <div class="hint">内容语言：多语言（中文标签/简介优先，其次日文、英文）。封面语言在「写入与封面」里选。</div>
+          </div>
+        </section>
+
+        <section class="ssec" id="sec-db-mangabaka">
+          <div class="sdesc"><b>MangaBaka</b><span>英文条目库，顺带带回 AniList / MAL 的 id</span></div>
+          <div class="panel">
+            <h2>启用</h2>
+            <div class="switches one">
+              <div class="switch" title="只参与补空：简介、类型、标签、出版社、封面都能用；还会把 AniList / MAL 的 id 一起带回来。">
+                <span class="t">使用这个数据库</span>
+                <input type="checkbox" id="db_mangabaka_on" data-db="mangabaka"><label class="track" for="db_mangabaka_on"></label></div>
+            </div>
+            <div class="hint">内容语言：英文。2026 年起官方接口已从 api.mangabaka.dev 迁到 api.mangabaka.org，旧地址会直接报错。</div>
+          </div>
+          <div class="panel">
+            <h2>地址</h2>
+            <div class="fld"><label>API 地址</label>
+              <input type="text" id="mbBase" spellcheck="false" placeholder="https://api.mangabaka.org"></div>
+            <div class="hint">留空用官方地址。</div>
+          </div>
+        </section>
+
+        <section class="ssec" id="sec-db-anilist">
+          <div class="sdesc"><b>AniList</b><span>公开 GraphQL，不用 key</span></div>
+          <div class="panel">
+            <h2>启用</h2>
+            <div class="switches one">
+              <div class="switch" title="只参与补空：简介、类型、年份、封面、作者。还会带回 MAL id。">
+                <span class="t">使用这个数据库</span>
+                <input type="checkbox" id="db_anilist_on" data-db="anilist"><label class="track" for="db_anilist_on"></label></div>
+            </div>
+            <div class="hint">内容语言：英文 / 罗马字。</div>
+          </div>
+          <div class="panel">
+            <h2>地址</h2>
+            <div class="fld"><label>GraphQL 地址</label>
+              <input type="text" id="alBase" spellcheck="false" placeholder="https://graphql.anilist.co"></div>
+            <div class="hint">留空用官方地址。</div>
+          </div>
+        </section>
+
+        <section class="ssec" id="sec-db-mal">
+          <div class="sdesc"><b>MAL</b><span>MyAnimeList 官方 API，需要 Client ID</span></div>
+          <div class="panel">
+            <h2>启用</h2>
+            <div class="switches one">
+              <div class="switch" title="只参与补空。MAL 官方 API 必须带 Client ID，没填则这个库不生效。">
+                <span class="t">使用这个数据库</span>
+                <input type="checkbox" id="db_mal_on" data-db="mal"><label class="track" for="db_mal_on"></label></div>
+            </div>
+            <div class="fld"><label>Client ID</label>
+              <input type="text" id="malClientId" spellcheck="false" placeholder="在 myanimelist.net/apiconfig 创建应用后可见"></div>
+            <div class="hint">官方 API 只认 Client ID（不需要 secret）。留空时这个库会被跳过，不影响其他源。</div>
+          </div>
+          <div class="panel">
+            <h2>地址</h2>
+            <div class="fld"><label>API 地址</label>
+              <input type="text" id="malBase" spellcheck="false" placeholder="https://api.myanimelist.net/v2"></div>
+            <div class="hint">留空用官方地址。</div>
+          </div>
+        </section>
+
+        <section class="ssec" id="sec-db-kxx">
+          <div class="sdesc"><b>KMOE</b><span>兜底库：站名、地区、更新状态、类别（繁转简）</span></div>
+          <div class="panel">
+            <h2>启用</h2>
+            <div class="switches one">
+              <div class="switch" title="只参与补空，且只补它独有的几项：简介、地区、更新状态、类别。已有值一律不动。">
+                <span class="t">使用这个数据库</span>
+                <input type="checkbox" id="db_kxx_on" data-db="kxx"><label class="track" for="db_kxx_on"></label></div>
+            </div>
+            <div class="hint">站点未登录时全站跳登录页，所以必须粘贴 Cookie。类别是繁体，写入前会转成简体；地区会转成国家的中文名。</div>
+          </div>
+          <div class="panel">
+            <h2>站点与凭据</h2>
+            <div class="fld"><label>站点地址</label>
+              <input type="text" id="kxxBase" spellcheck="false" placeholder="https://kxx.moe"></div>
+            <div class="hint">这个域名会变（kzo.moe / kxx.moe 都出现过）。换域名时改这里即可，不用重装。</div>
+            <div class="fld"><label>Cookie</label>
+              <textarea id="kxxCookie" rows="3" spellcheck="false"
+                        placeholder="VLIBSID=…; VOLSKEY=…; VOLSESS=…（三个都要，整段粘进来即可）"></textarea>
+            </div>
+            <div class="hint">
+              登录后全站靠这三个值：<b>VLIBSID</b>、<b>VOLSKEY</b>、<b>VOLSESS</b>，缺一个会话就不成立。
+              从 F12 → 网络 → 任一请求 → 请求头里复制整行粘贴即可；带 <code>Cookie:</code> 前缀、
+              分行粘贴、分号后没空格都能自动收拾成一行。保存前会顺手去掉重复键。
+            </div>
+            <div class="row">
+              <button onclick="testKxx()">测试连接</button>
+              <span class="hint">会顺手拉第一条结果的详情页，把识别到的地区 / 状态 / 类别回显出来</span>
+            </div>
+            <div class="hint kxxmsg" id="kxxTestMsg"></div>
+            <div class="hint">Cookie 会明文保存在本机配置里，和 Bangumi 凭据一样对待。</div>
+          </div>
+        </section>
+
 
       </div>
     </div>
@@ -1058,6 +1501,14 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g,
   c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
+/* 「认定是同一本」的分数：后端只认 50~100，这里先夹住，别让空值 / 1000 传下去。
+   默认 100 = 名字必须完全一致；丢给后端时它自己也会再夹一次。 */
+function clampScore(v){
+  const n = parseInt(v, 10);
+  if (!isFinite(n)) return 100;
+  return Math.min(100, Math.max(50, n));
+}
+
 /* 页面切换：三页都在 DOM 里，只切显示 —— 不重新加载，切回来时状态还在 */
 function go(page){
   if (page !== 'convert' && page !== 'scrape') page = 'home';
@@ -1067,7 +1518,11 @@ function go(page){
   });
   closeConfirm();
   if ($('settings').classList.contains('on')) $('settings').classList.remove('on');
-  if (page === 'scrape') pollScrape();
+  if (page === 'scrape'){
+    pollScrape();
+    layoutBind();
+    requestAnimationFrame(function(){ layoutInit(); syncTermWidth(); });
+  }
   report();
 }
 
@@ -1156,6 +1611,7 @@ function getCfg(){
     scrape_cover_pick: $('stCoverPick').value,
     scrape_cover_width: parseInt($('stCoverW').value) || 0,
     scrape_fill_missing: $('stFill').checked,
+    scrape_min_score: clampScore($('stMinScore').value),
     scrape_loose_check: $('stLoose').checked,
     scrape_keep_old: $('stKeepOld').checked,
     bangumi_app_id: ($('bgmAppId').value || '').trim(),
@@ -1173,7 +1629,17 @@ function getCfg(){
     rename_file_space_on: $('renFileSpaceOn').checked,
     rename_file_space: $('renFileSpace').value,
     rename_colon_on: $('renColonOn').checked,
-    rename_colon: $('renColon').value
+    rename_colon: $('renColon').value,
+    /* 语言优先级、匹配用名字顺序与各数据库的地址/凭据 */
+    lang_priority: orderedLangs(),
+    lang_fill_other: $('stLangOther').checked,
+    scrape_name_order: orderedNames(),
+    mangabaka_base: ($('mbBase').value || '').trim(),
+    anilist_base: ($('alBase').value || '').trim(),
+    mal_base: ($('malBase').value || '').trim(),
+    mal_client_id: ($('malClientId').value || '').trim(),
+    kxx_base: ($('kxxBase').value || '').trim(),
+    kxx_cookie: ($('kxxCookie').value || '').trim()
   };
 }
 
@@ -1216,6 +1682,23 @@ function settingsTab(sec){
     s.classList.toggle('on', s.id === 'sec-' + sec));
   const main = $('sdMain');
   if (main) main.scrollTop = 0;
+  syncDbDots();
+  if (sec === 'rename') fillRenPickers();   /* 进来就按当前的系列列表算一遍 */
+}
+
+/* KMOE 的连接测试：拿当前填的地址与 Cookie 去请求首页＋一次搜索，把结果直接显示在按钮旁边 */
+async function testKxx(){
+  const msg = $('kxxTestMsg');
+  msg.textContent = '正在测试…';
+  const j = await api('/api/kxx/test', {
+    base: ($('kxxBase').value || '').trim(),
+    cookie: ($('kxxCookie').value || '').trim()
+  });
+  /* 回显认出了哪几个 Cookie 键（不显示值）：缺 VLIBSID / VOLSKEY / VOLSESS 时，
+     多半是复制漏了，或者复制成了别的站点的 Cookie —— 这两种都不是「Cookie 失效」。 */
+  const ck = j.cookies ? '（Cookie 认出 ' + j.cookies + ' 项：' + (j.names || '') + '）' : '';
+  msg.textContent = (j.ok ? ('连接正常：' + (j.msg || '已登录')) : ('失败：' + (j.msg || '未知错误'))) + ck;
+  msg.style.color = j.ok ? 'var(--muted)' : '#B42318';
 }
 function syncCfgPathHint(){
   const v = ($('cfgPath').value || '').trim();
@@ -1313,10 +1796,10 @@ async function loadCfg(){
 
   /* 刮削设置 */
   const srcs = c.scrape_sources || ['bangumi','mangaupdates'];
-  document.querySelectorAll('#srcPick input').forEach(i => {
-    i.checked = srcs.indexOf(i.dataset.src) >= 0;
+  document.querySelectorAll('#settings input[data-db]').forEach(i => {
+    i.checked = srcs.indexOf(i.dataset.db) >= 0;
   });
-  syncDbChips();
+  syncDbDots();
   applyScrapeTarget(c.scrape_target || 'kavitacustom');
   $('stBackup').checked = c.scrape_backup === true;
   /* 「不写 Number」「番外卷号占 0」：applyScrapeTarget 已按档位给了默认值，存过的话以配置为准 */
@@ -1328,11 +1811,29 @@ async function loadCfg(){
   $('stCoverOver').checked = !!c.scrape_cover_overwrite;
   $('stCollections').checked = c.scrape_collections !== false;
   $('stThreads').value = c.scrape_threads || 3;
-  $('stCoverPick').value = c.scrape_cover_pick || 'auto';
+  /* 旧配置里只有 auto / zh / original 三档：zh 平滑升到新的 zh-Hans */
+  let coverPick = c.scrape_cover_pick || 'auto';
+  if (coverPick === 'zh') coverPick = 'zh-Hans';
+  $('stCoverPick').value = coverPick;
+  if (!$('stCoverPick').value) $('stCoverPick').value = 'auto';
   $('stCoverW').value = String(c.scrape_cover_width == null ? 800 : c.scrape_cover_width);
   $('stFill').checked = c.scrape_fill_missing !== false;
+  $('stLangOther').checked = c.lang_fill_other !== false;
+  $('stMinScore').value = clampScore(c.scrape_min_score);
   $('stLoose').checked = !!c.scrape_loose_check;
   $('stKeepOld').checked = !!c.scrape_keep_old;
+  LANG_ORDER = (c.lang_priority && c.lang_priority.length)
+    ? c.lang_priority.slice() : ['zh-Hans','zh-Hant','en'];
+  renderLangList();
+  NAME_ORDER = (c.scrape_name_order && c.scrape_name_order.length)
+    ? c.scrape_name_order.slice() : ['chinese','english','original'];
+  renderNameList();
+  $('mbBase').value = c.mangabaka_base || '';
+  $('alBase').value = c.anilist_base || '';
+  $('malBase').value = c.mal_base || '';
+  $('malClientId').value = c.mal_client_id || '';
+  $('kxxBase').value = c.kxx_base || '';
+  $('kxxCookie').value = c.kxx_cookie || '';
   $('bgmAppId').value = c.bangumi_app_id || '';
   $('bgmSecret').value = c.bangumi_app_secret || '';
   $('bgmRedirect').value = c.bangumi_redirect_uri || 'http://127.0.0.1:8767/callback';
@@ -1479,25 +1980,103 @@ function overlayEdits(s){
   });
 }
 
-/* 表单里「系列级」的字段；卷/话/标题单独走，因为它们可以按分册覆盖 */
-const SHARED = ['series','seriesChinese','seriesOriginal','seriesEnglish','seriesSort','count',
-  'seriesGroup','imprint','publisher',
-  'storyArc','storyArcNumber','alternateSeries','alternateNumber',
-  'aniListId','malId','mangaBakaId','hardcoverId','comicVineId','metronId','comicBookRoundupId',
+/* 表单里「系列级」的字段；卷/话/标题单独走，因为它们可以按分册覆盖。
+   外部 id 只留真能抓到、也真有人用的三个（AniList / MAL / MangaBaka）；
+   Hardcover / ComicVine / Metron / Comic Book Roundup 没有对应数据源，填了也无从校验，
+   界面上不再摆出来（Metadata 里字段还在，包里已有的值照旧读写，不会因为不显示就丢）。
+   别名系列 / 别名序号（AlternateSeries / AlternateNumber）同理由界面去掉：
+   没有任何来源会给，手工填也就是给 Kavita 的 CBL 用，实际没人用。 */
+const SHARED = ['series','seriesChinese','seriesOriginal','seriesEnglish','seriesRomaji','seriesSort','count',
+  'seriesGroup','imprint','publisher','region','status',
+  'storyArc','storyArcNumber',
+  'bangumiId','mangaUpdatesId','mangaDexId','kxxId','kmoeName',
+  'aniListId','malId','mangaBakaId',
   'year','writer','penciller','translator','genre','tags','web','summary','notes'];
 
-/* 番外关键词：文件名、标题里出现就当番外（和 Core.SplitStem 的正则保持一致） */
-const SPECIAL_RE = /番外|外傳|外传|特別篇|特别篇|短篇|特典|增刊|讀切|读切/;
+/* ============ 系列链接 = 各库 id 拼出来的条目页 + 手写的其他链接 ============
+   用户的主诉是「填了 4 个 id，链接却只有 3 条」「删了 id 链接还在」。
+   所以链接不再是一堆互相覆盖的字符串，而是**由 id 决定**：
+     · 有 id 的库，条目页一定在（顺序与后端 ComicInfo.ExternalLinks 一致，Bangumi 第一）
+     · 删掉 id，那条链接跟着消失
+     · 手写的站外链接（豆瓣、出版社页…）原样保留
+   后端 BuildWeb 用同一套规则，所以表单里看到的就是写进 <Web> 的。 */
+function kxxSiteBase(){
+  const e = $('kxxBase');
+  const v = e && e.value ? e.value.trim() : '';
+  return (v || 'https://kxx.moe').replace(/\/+$/, '');   // 与后端 MetaSources.KxxBase 的默认值一致
+}
+
+function idLinks(m){
+  const out = [];
+  const id = function(k){ return String((m && m[k]) || '').trim(); };
+  if (id('bangumiId')) out.push('https://bgm.tv/subject/' + id('bangumiId'));
+  if (id('mangaUpdatesId')){
+    let mu = 'https://www.mangaupdates.com/series/' + id('mangaUpdatesId');
+    const slug = id('mangaUpdatesSlug').replace(/^\/+/, '').replace(/\/+$/, '');
+    if (slug) mu += '/' + slug;
+    out.push(mu);
+  }
+  if (id('mangaDexId')) out.push('https://mangadex.org/title/' + id('mangaDexId'));
+  if (id('kxxId')) out.push(kxxSiteBase() + '/c/' + id('kxxId') + '.htm');
+  if (id('aniListId')) out.push('https://anilist.co/manga/' + id('aniListId'));
+  if (id('malId')) out.push('https://myanimelist.net/manga/' + id('malId'));
+  if (id('mangaBakaId')) out.push('https://mangabaka.org/manga/' + id('mangaBakaId'));
+  if (id('hardcoverId')) out.push('https://hardcover.app/books/' + id('hardcoverId'));
+  if (id('comicVineId')) out.push('https://comicvine.gamespot.com/volume/4050-' + id('comicVineId').replace(/^4050-/, ''));
+  if (id('metronId')) out.push('https://metron.cloud/series/' + id('metronId'));
+  if (id('comicBookRoundupId')) out.push('https://comicbookroundup.com/' + id('comicBookRoundupId'));
+  return out;
+}
+
+/* 这条链接属于「某个外部库的条目页」吗 —— 是就由 id 决定去留，不能手写保留 */
+const DB_LINK_RE = /(?:^|\/\/)(?:www\.)?(?:bgm\.tv|bangumi\.tv)\/subject\/|mangaupdates\.com\/series\/|mangadex\.org\/title\/|(?:kzo|kxx)\.moe\/c\/|anilist\.co\/manga\/|myanimelist\.net\/manga\/|mangabaka\.(?:org|dev)\/manga\/|hardcover\.app\/books\/|comicvine\.gamespot\.com\/(?:volume|series)\/4050-|metron\.cloud\/series\/|comicbookroundup\.com\//i;
+
+function isDbLink(u){ return DB_LINK_RE.test(String(u || '')); }
+
+function syncWebFromIds(m){
+  if (!m) return m;
+  /* MU 的完整地址要「短码 + slug」两段；slug 有时只存在链接里（老文件、手填的 id），
+     补齐它，免得只改一个别的 id 就把 MU 链接截成半截。 */
+  if (!String(m.mangaUpdatesSlug || '').trim()){
+    const hit = String(m.web || '').match(/mangaupdates\.com\/series\/[^\/\s,]+\/([^\/\s,?#]+)/i);
+    if (hit) m.mangaUpdatesSlug = hit[1];
+  }
+  const out = [], seen = {};
+  const add = function(u){
+    u = String(u || '').trim();
+    if (!u) return;
+    const k = u.toLowerCase();
+    if (seen[k]) return;
+    seen[k] = 1; out.push(u);
+  };
+  idLinks(m).forEach(add);
+  String(m.web || '').split(/[\s,，]+/).filter(Boolean).forEach(function(u){
+    if (isDbLink(u)) return;    // 库链接只由 id 决定，没 id 的（旧的）一律不留
+    add(u);
+  });
+  m.web = out.join(', ');
+  return m;
+}
+
+/* 改了 id 之后把「系列链接」输入框跟着刷新（正在编辑链接框时不打断用户） */
+function syncWebField(){
+  const box = $('f_web');
+  if (!box || document.activeElement === box) return;
+  const m = readForm();
+  box.value = m.web || '';
+}
+
+/* 番外关键词：文件名、标题里出现就当番外（和 Core.SplitStem 的正则保持一致） */const SPECIAL_RE = /番外|外傳|外传|特別篇|特别篇|短篇|特典|增刊|讀切|读切/;
 const isSpecialFile = f => /special/i.test((f && f.format) || '');
 const FIELD_LABELS = [
   ['series','系列名'], ['seriesChinese','中文名'], ['seriesOriginal','原名'],
-  ['seriesEnglish','英文名'], ['seriesSort','排序名'], ['count','总卷数'],
+  ['seriesEnglish','英文名'], ['seriesRomaji','罗马名'], ['seriesSort','排序名'], ['count','总卷数'],
   ['seriesGroup','合集/书单'], ['imprint','品牌/书系'], ['publisher','出版社'],
+  ['region','地区'], ['status','更新状态'],
   ['storyArc','故事线'], ['storyArcNumber','故事线序号'],
-  ['alternateSeries','别名系列'], ['alternateNumber','别名序号'],
+  ['kmoeName','KMOE 站名'], ['bangumiId','Bangumi id'], ['mangaUpdatesId','MangaUpdates id'],
+  ['mangaDexId','MangaDex id'], ['kxxId','KMOE id'],
   ['aniListId','AniList'], ['malId','MAL'], ['mangaBakaId','MangaBaka'],
-  ['hardcoverId','Hardcover'], ['comicVineId','ComicVine'], ['metronId','Metron'],
-  ['comicBookRoundupId','Comic Book Roundup'],
   ['volume','卷'], ['number','话'], ['title','单册标题'], ['format','特殊类型'], ['year','年份'],
   ['language','语言'], ['writer','作者'], ['penciller','画师'], ['translator','译者'],
   ['genre','类型'], ['tags','标签'], ['manga','阅读方向'], ['ageRating','分级'],
@@ -1546,7 +2125,98 @@ function useConvertSources(){
 
 /* ---------- 来源 / 写入设置 ---------- */
 function curSources(){
-  return [...document.querySelectorAll('#srcPick input')].filter(i => i.checked).map(i => i.dataset.src);
+  /* 数据库的勾选统一在设置的「数据库」分组里：每个库一个开关，
+     标签上的小圆点跟着它亮灭。刮削页不再放第二套勾选框。 */
+  return [...document.querySelectorAll('#settings input[data-db]')]
+    .filter(i => i.checked).map(i => i.dataset.db);
+}
+
+/* ---------- 语言优先级 ---------- */
+const LANGS = [['zh-Hans','简体中文'],['zh-Hant','繁体中文'],['ja','日文'],['en','英文']];
+let LANG_ORDER = ['zh-Hans','zh-Hant','en'];
+
+function orderedLangs(){
+  const all = LANGS.map(l => l[0]);
+  const out = LANG_ORDER.filter(k => all.indexOf(k) >= 0);
+  all.forEach(k => { if (out.indexOf(k) < 0) out.push(k); });
+  return out;
+}
+function renderLangList(){
+  const box = $('langList');
+  if (!box) return;
+  const order = orderedLangs();
+  box.innerHTML = order.map((k, i) => {
+    const name = (LANGS.find(l => l[0] === k) || [k, k])[1];
+    return '<div class="langrow">' +
+      '<span class="rank">' + (i + 1) + '</span>' +
+      '<span class="nm">' + name + '</span>' +
+      '<button class="mv" onclick="moveLang(' + i + ',-1)"' + (i === 0 ? ' disabled' : '') + ' title="上移">↑</button>' +
+      '<button class="mv" onclick="moveLang(' + i + ',1)"' + (i === order.length - 1 ? ' disabled' : '') + ' title="下移">↓</button>' +
+      '</div>';
+  }).join('');
+}
+function moveLang(i, d){
+  const order = orderedLangs();
+  const j = i + d;
+  if (j < 0 || j >= order.length) return;
+  const t = order[i]; order[i] = order[j]; order[j] = t;
+  LANG_ORDER = order;
+  renderLangList();
+  saveCfg();
+}
+
+/* ---------- 匹配用名字顺序（中文名 / 英文名 / 原名） ---------- */
+const NAME_KINDS = [['chinese','中文名'],['english','英文名'],['original','原名']];
+let NAME_ORDER = ['chinese','english','original'];
+
+function orderedNames(){
+  const all = NAME_KINDS.map(k => k[0]);
+  const out = NAME_ORDER.filter(k => all.indexOf(k) >= 0);
+  all.forEach(k => { if (out.indexOf(k) < 0) out.push(k); });
+  return out;
+}
+function renderNameList(){
+  const box = $('nameList');
+  if (!box) return;
+  const order = orderedNames();
+  box.innerHTML = order.map((k, i) => {
+    const name = (NAME_KINDS.find(l => l[0] === k) || [k, k])[1];
+    return '<div class="langrow">' +
+      '<span class="rank">' + (i + 1) + '</span>' +
+      '<span class="nm">' + name + '</span>' +
+      '<button class="mv" onclick="moveName(' + i + ',-1)"' + (i === 0 ? ' disabled' : '') + ' title="上移">↑</button>' +
+      '<button class="mv" onclick="moveName(' + i + ',1)"' + (i === order.length - 1 ? ' disabled' : '') + ' title="下移">↓</button>' +
+      '</div>';
+  }).join('');
+}
+function moveName(i, d){
+  const order = orderedNames();
+  const j = i + d;
+  if (j < 0 || j >= order.length) return;
+  const t = order[i]; order[i] = order[j]; order[j] = t;
+  NAME_ORDER = order;
+  renderNameList();
+  saveCfg();
+}
+
+/* 按设置里的顺序挑一个「现在该拿它去搜」的名字。和后台 PickName 同一套规则：
+   中文名 → 英文名 → 原名，字段空着就往下落。 */
+function preferredName(){
+  const m = META || {};
+  for (const k of orderedNames()){
+    if (k === 'chinese'){
+      if (m.seriesChinese) return m.seriesChinese;
+      if (hasCjk(m.localizedSeries)) return m.localizedSeries;
+      if (hasCjk(m.series)) return m.series;
+    } else if (k === 'english'){
+      if (m.seriesEnglish) return m.seriesEnglish;
+      if (m.series && /^[\x00-\x7F]+$/.test(m.series) && /[A-Za-z]{2}/.test(m.series)) return m.series;
+    } else {
+      if (m.seriesOriginal) return m.seriesOriginal;
+      if (m.series && !hasCjk(m.series) && !/^[\x00-\x7F]+$/.test(m.series)) return m.series;
+    }
+  }
+  return (m.series || '');
 }
 
 function applyScrapeTarget(t){
@@ -1573,12 +2243,26 @@ function applyScrapeTarget(t){
   syncPerFileFields();   // 单册面板的「话」输入框要跟着开关状态走
 }
 
-/* 数据库卡片的高亮跟着勾选走（用 class 而不是 :has，老 WebView2 也认） */
-function syncDbChips(){
-  document.querySelectorAll('#srcPick .db').forEach(function(l){
-    const i = l.querySelector('input');
-    l.classList.toggle('on', !!(i && i.checked));
+/* 左侧数据库标签上的小圆点：开着的填色，关着的空心 */
+function syncDbDots(){
+  document.querySelectorAll('.sddot').forEach(function(d){
+    const box = document.querySelector('#settings input[data-db="' + d.dataset.dot + '"]');
+    d.classList.toggle('on', !!(box && box.checked));
   });
+  syncIdRows();
+}
+
+/* 「外部数据库 id」那排只留设置里启用的库：没启用的库既不参与搜索也不参与补空，
+   留在那里只是噪音（还占着高度）。启用状态以设置里的开关为准。 */
+function syncIdRows(){
+  const on = curSources();
+  document.querySelectorAll('#extIdPanel .idrow').forEach(function(row){
+    const btn = row.querySelector('button[onclick*="fetchById("]');
+    if (!btn) return;
+    const m = /fetchById\('([^']+)'/.exec(btn.getAttribute('onclick') || '');
+    row.hidden = !!m && on.indexOf(m[1]) < 0;
+  });
+  syncTermWidth();
 }
 
 function setScrapeHint(){
@@ -1662,8 +2346,22 @@ function seriesClick(ev, i){
     for (let k = a; k <= b; k++) MULTI.add(SERIES[k].dir);
     selectSeries(i, true);
   } else if (ev.ctrlKey || ev.metaKey){
-    if (MULTI.has(s.dir)) MULTI.delete(s.dir);
-    if (!MULTI.size) MULTI.add(s.dir);      // 至少留一个，免得一个都没选
+    /* Ctrl+点击 = 加选 / 取消选择。取消后不能再被 selectSeries 加回来（以前就是这样
+       永远取消不掉）；至少留一个，当前编辑的那一组被取消时自动切到剩下第一个。 */
+    if (MULTI.has(s.dir) && MULTI.size > 1){
+      MULTI.delete(s.dir);
+      if (SERIES[SEL] && !MULTI.has(SERIES[SEL].dir)){
+        const next = SERIES.findIndex(x => MULTI.has(x.dir));
+        if (next >= 0){ ANCHOR = next; selectSeries(next, true); }
+        else renderSeries();
+      } else {
+        ANCHOR = i;
+        renderSeries();
+      }
+      updateAutoCount();
+      return;
+    }
+    MULTI.add(s.dir);
     ANCHOR = i;
     selectSeries(i, true);
   } else {
@@ -1690,7 +2388,7 @@ function selectAllSeries(){
    keepApplied=true 时保留「已匹配」标记（写入完只是元数据变了，匹配结果还在） */
 async function doScan(quiet, keepApplied){
   const src = scanSources();
-  if (!src.length){ toast('请先在「设置 → 元数据」里添加扫描目录'); settings('meta'); return; }
+  if (!src.length){ toast('请先在「设置 → 元数据刮削 → 扫描范围」里添加扫描目录'); settings('scan'); return; }
 
   /* 重扫要保持「我正看着哪个系列」：以前一律跳到第 0 个，
      加了新的一本再扫描，界面先跳到别的系列上，看起来就像「没扫出来」。
@@ -1747,19 +2445,26 @@ async function doScan(quiet, keepApplied){
   }
 
   if (added || gone) toast('扫描完成：' + SERIES.length + ' 个系列' + delta, 2600);
+
+  /* 设置里正开着「重命名」那一页时，系列换了就得跟着刷新变量试算 */
+  if ($('settings').classList.contains('on') && $('sec-rename').classList.contains('on'))
+    fillRenPickers();
 }
 
 function renderSeries(){
   if (!SERIES.length){
     $('seriesList').innerHTML = '<div class="empty">没有找到 CBZ</div>';
     $('seriesCount').textContent = '';
+    refreshSeriesCover();
     return;
   }
   $('seriesCount').textContent = '　' + SERIES.length + ' 个';
   let h = '';
   SERIES.forEach((s, i) => {
-    const done = APPLIED[s.dir] ? '<span class="pill ok">已匹配</span>'
-               : (s.hasMeta ? '<span class="pill">有元数据</span>' : '');
+    /* 只留一个判定：已刮削。判据是包内 <ScrapedAt>（本程序写入时打的戳），
+       老文件退一步看外部 id / 来源留痕 —— 后端 Scan 算好放在 s.scraped 里。
+       不再显示「有元数据」：转换出来的包也有 Series / Publisher，那跟刮没刮过无关。 */
+    const done = s.scraped ? '<span class="pill ok" title="这个系列已经被刮削写入过（包内有 ScrapedAt 标记或外部库 id）">已刮削</span>' : '';
     const sub = s.existing ? (s.existing.seriesOriginal || s.existing.localizedSeries) : '';
     const alt = sub && sub !== s.name ? '<div class="n2">' + esc(sub) + '</div>' : '';
     h += '<div class="srow' + (i === SEL ? ' on' : '') + (MULTI.has(s.dir) ? ' sel' : '')
@@ -1768,18 +2473,47 @@ function renderSeries(){
        + done + '<span class="ct">' + s.files.length + ' 本</span></div>';
   });
   $('seriesList').innerHTML = h;
+  refreshSeriesCover();
   updateAutoCount();
+}
+
+/* ---------- 封面预览 ----------
+   系列目录里的 cover.jpg（刮削时下载的那张）。页面由本地 http 服务提供，
+   img 直接写 file:/// 会被同源策略挡掉，所以走后端 /api/cover 吐字节。
+   没有封面就整块隐藏 —— 那块占着第一列，藏着的时候栅格自动回到三列，不留空洞。 */
+let COVER_KEY = '';
+/* 加载失败过的那张图：目录里有 cover.jpg 的记录、但文件读不出来（被删/权限/坏图）时，
+   onerror 把块藏起来 —— 可下一次 refresh 命中同一个 key 又会 box.hidden=false，
+   于是破图 + alt 文字又冒出来。失败状态要单独记。 */
+let COVER_FAIL = '';
+/* 书名校验拦下的「源|id」：同一行同一个 id 再点一次「抓取」＝确认 */
+let CONFIRM_KEY = '';
+function refreshSeriesCover(){
+  const box = $('seriesCover'), img = $('seriesCoverImg');
+  if (!box || !img) return;
+  const s = SERIES[SEL];
+  if (!s || !s.cover){ box.hidden = true; COVER_KEY = ''; COVER_FAIL = ''; return; }
+  const key = s.dir + '|' + s.cover;
+  if (key === COVER_KEY){ box.hidden = (COVER_FAIL === key); return; }   // 同一张图别反复请求
+  COVER_KEY = key;
+  img.onload  = function(){ COVER_FAIL = ''; box.hidden = false; };
+  img.onerror = function(){ COVER_FAIL = key; box.hidden = true; };      // 文件被删 / 读不出来就当没有
+  box.hidden = false;
+  img.src = '/api/cover?dir=' + encodeURIComponent(s.dir)
+          + '&v=' + encodeURIComponent(String(s.cover).split('@')[1] || '');
 }
 
 function selectSeries(i, keepMulti){
   if (i < 0 || i >= SERIES.length) return;
   SEL = i;
+  disarmWriteAll();      /* 换了系列，「应用全部」的待确认状态作废 */
   const dir = SERIES[i].dir;
   if (!keepMulti){ MULTI = new Set([dir]); ANCHOR = i; }
   else if (!MULTI.has(dir)) MULTI.add(dir);
-  FILE = -1;
+  FILE = 0;   /* 默认停在第一本：单册页不再有「整册」这一档 */
   if (typeof scopeTab === 'function') scopeTab('series');   // 换系列回到系列页
   const s = SERIES[i];
+  if (!s.files.length) FILE = -1;
 
   FILES0 = {};
   s.files.forEach(f => {
@@ -1791,7 +2525,12 @@ function selectSeries(i, keepMulti){
   overlayEdits(s);
 
   CUR = blankMeta();
-  if (s.hasMeta && s.existing) mergeMeta(CUR, s.existing);
+  /* 有元数据就铺；只有 series.json 的 id 也铺 —— 那一份 id 正是「按 id 直接抓」的入口 */
+  if (s.existing) mergeMeta(CUR, s.existing);
+  /* 对比的「现有（文件内）」也要按 id 现算链接：
+     读文件时 MangaBaka / AniList 这类链接会被拆成 id（不进 m.Web），
+     而「新值」是由 id 现拼的 —— 不补这一步，写完再看对比永远显示「链接要改」。 */
+  syncWebFromIds(CUR);
 
   /* 批量取首条 / 上一次写入留下的结果存在 APPLIED 里。
      以前选系列只按包内旧值铺表单，于是「批量匹配完 → 点进来看看 → 写入整组」
@@ -1820,6 +2559,7 @@ function selectSeries(i, keepMulti){
   if (CANDS.length) renderCands();
   else { $('candCount').textContent = ''; $('candList').innerHTML = '<div class="empty">点「搜索」查这个系列</div>'; }
 
+  clearIdPreview();
   fillForm(META);
   renderChips();
   updateEditSrc();
@@ -1833,12 +2573,30 @@ function cleanTerm(name){
     .trim() || String(name || '');
 }
 
+/* 一个系列该拿哪个名字去搜：先看系列里存的名字（按设置里的名字顺序），
+   一个都没有才退回目录名。目录名常常带「v01」这类后缀，搜起来更容易撞偏。 */
+function seriesTerm(s){
+  const m = (s && s.existing) || null;
+  if (m){
+    for (const k of orderedNames()){
+      let v = '';
+      if (k === 'chinese') v = m.seriesChinese || (hasCjk(m.series) ? m.series : '');
+      else if (k === 'english') v = m.seriesEnglish || '';
+      else v = m.seriesOriginal || '';
+      v = cleanTerm(v || '');
+      if (v) return v;
+    }
+  }
+  return cleanTerm((s && s.name) || '');
+}
+
 function blankMeta(){
   const m = {};
   ['series','seriesSort','localizedSeries','seriesChinese','seriesOriginal','seriesEnglish',
    'volume','number','count','title','summary','year',
-   'month','day','publisher','imprint','writer','penciller','inker','colorist','letterer',
+   'month','day','publisher','imprint','region','status','writer','penciller','inker','colorist','letterer',
    'coverArtist','editor','translator','genre','tags','characters','teams','locations','web',
+   'seriesRomaji','volumeUrl','kmoeName','bangumiId','mangaUpdatesId','mangaDexId','kxxId',
    'language','ageRating','format','manga','gtin','scanInformation','notes','seriesGroup',
    'storyArc','storyArcNumber','alternateSeries','alternateNumber','coverUrl','coverUrlZh',
    'aniListId','malId','mangaBakaId','hardcoverId','comicVineId','metronId','comicBookRoundupId',
@@ -1869,7 +2627,76 @@ function inferMeta(m){
 function mergeMeta(dst, src){
   Object.keys(src || {}).forEach(k => {
     const v = src[k];
-    if (v !== null && v !== undefined && String(v).trim() !== '') dst[k] = v;
+    if (v === null || v === undefined || String(v).trim() === '') return;
+    /* 链接取并集，不要互相覆盖：盘上是「四条链接」，而上一次刮削留在内存里的
+       表单只有 Bangumi 一条 —— 谁覆盖谁都会冒出一个假改动。 */
+    if (k === 'web' && String(dst.web || '').trim()){
+      const parts = String(dst.web).split(/[\s,，]+/).filter(Boolean);
+      String(v).split(/[\s,，]+/).forEach(function(x){
+        if (x && !parts.some(function(y){ return y.toLowerCase() === x.toLowerCase(); })) parts.push(x);
+      });
+      dst.web = parts.join(', ');
+      return;
+    }
+    dst[k] = v;
+  });
+}
+
+/* 外部库 id 与系列链接是「攒」出来的，不是一次刮削的结果：
+   今天这个库超时 / 分数不够 / 条目被合并，明天又好使了。以前换数据是整体清空再铺
+   （`META = blankMeta()` 那种），于是「这一轮没匹配到的库」的 id 和链接就被抹掉，
+   写出去只剩 Bangumi 一条 —— 表现为「有时只写一个、有时都写、有时少一个」。
+   现在统一：换数据之前先把盘上那份、以及这一轮之前记下的身份项铺进目标，
+   新结果再盖上去（新结果有的以新结果为准），所以链接只会累加，不会因为一次失手消失。 */
+function seedIdentity(dst, s){
+  if (!dst || !s) return;
+  const keep = {};
+  [s.existing, APPLIED[s.dir]].forEach(function(src){
+    Object.keys(src || {}).forEach(function(k){
+      if (!/Id$/.test(k) && k !== 'mangaUpdatesSlug' && k !== 'web') return;
+      const v = src[k];
+      if (v === null || v === undefined || String(v).trim() === '') return;
+      keep[k] = v;
+    });
+  });
+  mergeMeta(dst, keep);   // mergeMeta 里 web 取并集，id 后写的覆盖前面的
+}
+
+/* 「补充」用的合并：空着就填，已有值一律不动 —— 唯一的例外是「中文换非中文」。
+   为什么要有这个例外：Bangumi 有时给的是拉丁字母的系列名、或者干脆没有简介，
+   而另一个中文库有。这时候「有值就不动」等于把唯一能用的中文挡在门外。
+   原名（seriesOriginal）与英文名（seriesEnglish）不参与替换：那两项的定义就是外文。 */
+const ZH_FIELDS = ['series','localizedSeries','seriesChinese','title','summary','publisher',
+                   'imprint','region','status','genre','tags','characters','locations',
+                   'seriesGroup','storyArc'];
+function hasCjk(s){ return /[\u4e00-\u9fa5]/.test(String(s || '')); }
+/* 有汉字但其实不是中文：日文（假名占一定比例）/ 韩文。
+   只看「有没有汉字」会把日文简介当成中文 —— 于是 Bangumi 的日文简介永远换不掉，
+   还会反过来把别家给的中文覆盖回去。判定口镜与后端 Metadata.IsCjkNonChinese 一致。 */
+function isCjkNonChinese(s){
+  const t = String(s || '');
+  let han = 0, hira = 0, kata = 0, hangul = 0;
+  for (const ch of t){
+    const c = ch.codePointAt(0);
+    if (c >= 0x4E00 && c <= 0x9FFF) han++;
+    else if (c >= 0x3040 && c <= 0x309F) hira++;
+    else if (c >= 0x30A0 && c <= 0x30FF) kata++;
+    else if (c >= 0xAC00 && c <= 0xD7A3) hangul++;
+  }
+  if (hangul > 0 && hangul * 3 >= han + hangul) return true;
+  if (hira >= 2 && hira * 3 >= han) return true;   // 中文里几乎不会有平假名
+  return kata >= 6 && kata * 2 >= han;
+}
+function mergeMetaFill(dst, src){
+  Object.keys(src || {}).forEach(k => {
+    const v = src[k];
+    if (v === null || v === undefined || String(v).trim() === '') return;
+    const cur = dst[k];
+    if (cur === null || cur === undefined || String(cur).trim() === '') { dst[k] = v; return; }
+    if (ZH_FIELDS.indexOf(k) >= 0 && hasCjk(v) && !isCjkNonChinese(v)
+        && (!hasCjk(cur) || isCjkNonChinese(cur))
+        && String(cur).trim() !== String(v).trim())
+      dst[k] = v;
   });
 }
 
@@ -1897,6 +2724,7 @@ function scopeTab(which){
   SCOPE = which === 'file' ? 'file' : 'series';
   $('paneSeries').style.display = SCOPE === 'series' ? '' : 'none';
   $('paneFile').style.display = SCOPE === 'file' ? '' : 'none';
+  if (SCOPE === 'file') refreshFileCover();
   editTab('form');
 }
 
@@ -1904,16 +2732,14 @@ function renderChips(){
   const s = SERIES[SEL];
   if (!s){ $('fileChips').innerHTML = ''; $('fileHint').textContent = ''; return; }
 
-  let h = '<span class="chip' + (FILE < 0 ? ' on' : '') + '" tabindex="0" onclick="selectFile(-1)">整册</span>';
+  /* 单册页只列具体的册：不再有「整册」这个停在系列级的选项，
+     默认就停在第一本上 —— 想看系列级信息切左边的「系列信息」。 */
+  let h = '';
   s.files.forEach((f, i) => {
     // 册号由后端统一发（正传 V01、番外 SP01），chips 和重命名用的是同一个号，
     // 不然界面显示 v1、文件却叫 V01，对不上。
     // 号和卷都空着（用户特意删掉的）时不摆一个假的 V01 —— 改成 #序号，一眼能看出「这本没号」。
-    const hasNum = !!(f.volume || f.number);
-    const tag = !hasNum ? '#' + (i + 1)
-      : (f.label || (isSpecialFile(f)
-        ? 'SP' + (f.volume || '')
-        : (f.volume ? 'V' + f.volume : 'V' + f.number)));
+    const tag = fileTag(f, i);
     h += '<span class="chip' + (FILE === i ? ' on' : '') + '" tabindex="0" title="' + esc(f.name) + '"'
        + ' onclick="selectFile(' + i + ')">' + esc(tag) + '</span>';
   });
@@ -1940,6 +2766,23 @@ function renderChips(){
   } else {
     $('fileHint').textContent = '这个系列只有一本，直接改。' + isbnTip;
   }
+  refreshFileCover();
+}
+
+/* 单册封面：走 /api/cover?file=<cbz>，后端取包里按名字排序的第一张图。 */
+let FILE_COVER_KEY = '', FILE_COVER_FAIL = '';
+function refreshFileCover(){
+  const box = $('fileCover'), img = $('fileCoverImg');
+  if (!box || !img) return;
+  const f = activeFile();
+  if (!f || !f.path){ box.hidden = true; FILE_COVER_KEY = ''; return; }
+  const key = f.path;
+  if (key === FILE_COVER_KEY){ box.hidden = (FILE_COVER_FAIL === key); return; }
+  FILE_COVER_KEY = key;
+  img.onload  = function(){ FILE_COVER_FAIL = ''; box.hidden = false; };
+  img.onerror = function(){ FILE_COVER_FAIL = key; box.hidden = true; };
+  box.hidden = false;
+  img.src = '/api/cover?file=' + encodeURIComponent(f.path);
 }
 
 function selectFile(i){
@@ -1965,11 +2808,16 @@ function setSelect(id, v){
 }
 
 function fillForm(m){
+  syncWebFromIds(m);      /* 链接按 id 重算一遍再铺：表单里看到的 = 会写进 <Web> 的 */
   /* 系列页：整组共用，系列级字段全在这儿 */
   SHARED.forEach(k => { const e = $('f_' + k); if (e) e.value = m[k] || ''; });
+  /* 罗马名是可选字段：没有值就整格隐藏，别在栅格里留一个空格子 */
+  const wr = $('wrapRomaji');
+  if (wr) wr.hidden = !String(m.seriesRomaji || '').trim();
   setSelect('f_language', m.language);
   setSelect('f_manga', m.manga);
   setSelect('f_ageRating', m.ageRating);
+  setSelect('f_status', m.status);
 
   /* 单册页：只有「这一本」的值。多本系列停在整组时全部清空 ——
      显示第一本的号会让人以为改一下就能套给全组。 */
@@ -2050,6 +2898,7 @@ function readForm(){
   m.language = $('f_language').value;
   m.manga = $('f_manga').value;
   m.ageRating = $('f_ageRating').value;
+  m.status = $('f_status').value;
 
   /* 单册页只往「这一本」上写：多本系列停在整组时这些输入是禁用的，
      就算读到也全是空串，绝不能落进系列级 —— 否则「写入整组」会把
@@ -2067,6 +2916,7 @@ function readForm(){
     f.summary = $('f_fsummary').value.trim();
     rememberEdit(f);      /* 重扫会按盘上重建 s.files，这里先记一份，别让改动作废 */
   }
+  syncWebFromIds(m);      /* 系列链接跟着 id 走：删 id → 链接消失，加 id → 链接出现 */
   return m;
 }
 
@@ -2075,7 +2925,12 @@ function updateEditSrc(){
   const parts = [];
   parts.push(m.sourceName ? '来源 ' + m.sourceName + (m.sourceId ? ' #' + m.sourceId : '') : '手动填写');
   const s = SERIES[SEL];
-  if (s && s.hasMeta) parts.push('文件内已有元数据');
+  if (s && s.scraped){
+    const at = (s.existing && s.existing.scrapedAt) || '';
+    parts.push('已刮削' + (at ? '　' + at : ''));
+  } else if (s && s.hasMeta){
+    parts.push('文件内已有元数据（未刮削）');
+  }
   $('editSrc').textContent = parts.join('　·　');
 }
 
@@ -2091,13 +2946,13 @@ function editTab(which){
   if (ETAB === 'diff'){ DIFF_EMPTY = false; readForm(); renderDiff(); }
 }
 
-/* 单册页要比的字段：全在「这一本」身上。web / summary 在这页上是单册链接与本册简介，
-   和系列页的「系列链接 / 系列简介」是两个东西。 */
+/* 单册要比的字段：全在「这一本」身上。web / summary 在单册上是单册链接与本册简介，
+   和系列级的「系列链接 / 系列简介」是两个东西。 */
 const FILE_DIFF = [
   ['volume', '卷'], ['number', '话'], ['title', '单册标题'], ['format', '特殊类型'],
   ['gtin', 'ISBN'], ['web', '单册链接'], ['summary', '本册简介']
 ];
-/* 真正每本不同的号：系列页不列它们，列了就是「实际不会写入的差异」 */
+/* 真正每本不同的号：系列级对比不列它们，列了就是「实际不会写入的差异」 */
 const FILE_ONLY = ['volume', 'number', 'title', 'format', 'gtin'];
 
 /* 只差行尾（\r\n / \n）或行尾空格的不算改动：XML 读回来本来就会把 CRLF 折成 LF，
@@ -2109,68 +2964,203 @@ function sameVal(a, b){
   return norm(a) === norm(b);
 }
 
+/* 册号标签：和后端 AssignLabels 同一套（正传 V01、番外 SP01，没号就用 #序号）。
+   分册 chips、对比分组、说法都得是同一个号，不然界面上会出现两套编号。 */
+function fileTag(f, i){
+  if (!f) return '';
+  if (!(f.volume || f.number)) return '#' + (i + 1);
+  return f.label || (isSpecialFile(f) ? 'SP' + (f.volume || '')
+    : (f.volume ? 'V' + f.volume : 'V' + f.number));
+}
+
+/* 单册按「序号」排：正传按卷号（没卷号退回话号），番外一律排到最后。
+   s.files 是按文件路径排的 —— Vol 10 会排在 Vol 2 前面，对比得按序号看。 */
+function diffOrder(s){
+  const num = function(f){
+    const v = parseInt(String(f.volume || '').replace(/[^\d]/g, ''), 10);
+    if (!isNaN(v) && v > 0) return v;
+    const n = parseFloat(String(f.number || ''));
+    if (!isNaN(n) && n > 0) return n;
+    return 1e6;
+  };
+  return s.files.map(function(f, i){ return {f: f, i: i, sp: isSpecialFile(f) ? 1 : 0, k: num(f)}; })
+    .sort(function(a, b){ return a.sp - b.sp || a.k - b.k || a.i - b.i; })
+    .map(function(x){ return x.f; });
+}
+
+/* 一组差异行。list 是 [[key, label], …]，old / nw 是两个元数据对象。 */
+function diffRows(list, old, nw){
+  const out = [];
+  list.forEach(function(pair){
+    const k = pair[0];
+    const a = old[k] || '', b = nw[k] || '';
+    if (sameVal(a, b)) return;
+    out.push({label: pair[1], old: a, nw: b, cls: !a ? 'add' : (!b ? 'del' : 'chg')});
+  });
+  return out;
+}
+
+function diffTr(r){
+  return '<tr class="' + r.cls + '">'
+    + '<td style="white-space:nowrap;color:#5C5C5C">' + esc(r.label) + '</td>'
+    + '<td class="old">' + (r.old ? esc(r.old) : '<span style="color:#C0C0C0">（空）</span>') + '</td>'
+    + '<td class="nw">' + (r.nw ? esc(r.nw) : '<span style="color:#C0C0C0">（清空）</span>') + '</td></tr>';
+}
+
+/* 分组行：系列一段、每本一段，一眼看出哪几项属于哪一层 */
+function diffGrp(text, sub){
+  return '<tr class="grp"><td colspan="3">' + esc(text)
+    + (sub ? '<span class="gsub">' + esc(sub) + '</span>' : '') + '</td></tr>';
+}
+
+/* 一次对比到底：先系列（整组共用），再按序号逐本。
+   以前按「当前停在哪一页」二选一，改完系列想核单册得来回切页，
+   而且切到单册页就看不见系列改了什么了。 */
 function renderDiff(){
   if (DIFF_EMPTY) return;
   const s = SERIES[SEL];
-  const f = currentScope();
-  const multi = !!(s && s.files.length > 1);
-  const perFile = SCOPE === 'file' && !!f;
+  const sum = $('diffSum'), body = $('diffBody');
+  if (!s){ sum.textContent = '先选一个系列。'; body.innerHTML = ''; return; }
 
-  /* 单册页还没选具体哪一本：单册字段每本都不一样，拿系列级的号去比，
-     只会凭空冒出一行「话 4 → 清空」。不猜，直接让人先选一册。 */
-  if (SCOPE === 'file' && multi && !f){
-    $('diffSum').textContent = '单册页还没选具体哪一本 —— 点上面的册号（V01 / SP01）再对比。';
-    $('diffBody').innerHTML = '<tr><td colspan="3" style="color:#8C8C8C">单册字段每本不同，整册没有可对比的值</td></tr>';
-    return;
-  }
+  /* 系列级：整组共用的字段。每本各自的号 / 标题 / 书号不摆在这一组 —— 它们不会写进系列 */
+  const seriesRows = diffRows(FIELD_LABELS.filter(function(p){ return FILE_ONLY.indexOf(p[0]) < 0; }),
+                              CUR || blankMeta(), META || blankMeta());
 
-  const base = CUR || blankMeta();
-  const saved = perFile ? (FILES0[f.path] || {}) : null;
-  const rows = [];
-  let changed = 0, added = 0, removed = 0;
-
-  FIELD_LABELS.forEach(pair => {
-    const k = pair[0];
-    let label = pair[1], old, nw;
-    if (perFile){
-      /* 这一页只看这一本：系列级字段改没改，不在这页凑数 */
-      const hit = FILE_DIFF.filter(function(x){ return x[0] === k; })[0];
-      if (!hit) return;
-      label = hit[1];
-      nw = f[k] || '';
-      old = saved[k] || '';
-    } else {
-      if (FILE_ONLY.indexOf(k) >= 0) return;   // 系列页不列每本各不相同的号
-      nw = META[k] || '';
-      old = base[k] || '';
-    }
-    if (sameVal(old, nw)) return;
-    if (!old) added++;
-    else if (!nw) removed++;
-    else changed++;
-    rows.push({label: label, old: old, nw: nw});
+  /* 单册：逐本比，只摆有改动的那几本。
+     18 卷里改了 2 卷，铺 18 个空组只会把真正的改动淹掉。 */
+  const books = [];
+  diffOrder(s).forEach(function(f){
+    const rows = diffRows(FILE_DIFF, FILES0[f.path] || {}, f);
+    if (rows.length) books.push({file: f, rows: rows});
   });
 
-  if (!rows.length){
-    $('diffSum').textContent = '与文件里现有的元数据一致，没有要改的地方。';
-    $('diffBody').innerHTML = '<tr><td colspan="3" style="color:#8C8C8C">没有差异</td></tr>';
+  let ch = 0, ad = 0, rm = 0;
+  const tally = function(rows){
+    rows.forEach(function(r){ if (!r.old) ad++; else if (!r.nw) rm++; else ch++; });
+  };
+  tally(seriesRows);
+  books.forEach(function(b){ tally(b.rows); });
+  const fileTotal = books.reduce(function(n, b){ return n + b.rows.length; }, 0);
+
+  if (!seriesRows.length && !books.length){
+    sum.textContent = '系列和单册都跟文件里现有的元数据一致，没有要改的地方。';
+    body.innerHTML = '<tr><td colspan="3" style="color:#8C8C8C">没有差异</td></tr>';
     return;
   }
 
-  $('diffSum').textContent = '将改变 ' + changed + ' 项、新增 ' + added + ' 项、清空 ' + removed
-    + ' 项（右侧是写入后的值，点「编辑」可继续改）';
+  sum.textContent = '将改变 ' + ch + ' 项、新增 ' + ad + ' 项、清空 ' + rm + ' 项'
+    + '（系列 ' + seriesRows.length + ' 项　·　单册 '
+    + (books.length ? books.length + '/' + s.files.length + ' 本共 ' + fileTotal + ' 项' : '无改动')
+    + '）　右侧是写入后的值，点「编辑」可继续改';
 
-  $('diffBody').innerHTML = rows.map(r => {
-    const cls = !r.old ? 'add' : (!r.nw ? 'del' : 'chg');
-    return '<tr class="' + cls + '"><td style="white-space:nowrap;color:#5C5C5C">' + esc(r.label) + '</td>'
-      + '<td class="old">' + (r.old ? esc(r.old) : '<span style="color:#C0C0C0">（空）</span>') + '</td>'
-      + '<td class="nw">' + (r.nw ? esc(r.nw) : '<span style="color:#C0C0C0">（清空）</span>') + '</td></tr>';
-  }).join('');
+  const h = [];
+  h.push(diffGrp('系列信息（整组共用）', seriesRows.length ? seriesRows.length + ' 项' : '没有改动'));
+  if (seriesRows.length) h.push(seriesRows.map(diffTr).join(''));
+  else h.push('<tr class="none"><td colspan="3">和文件里的一致</td></tr>');
+
+  books.forEach(function(b){
+    const tag = fileTag(b.file, s.files.indexOf(b.file));
+    const editing = b.file.path === SHOWN_FILE ? '　正在编辑' : '';
+    h.push(diffGrp(tag + '　' + b.file.name, b.rows.length + ' 项' + editing));
+    h.push(b.rows.map(diffTr).join(''));
+  });
+  body.innerHTML = h.join('');
+}
+
+/* ---------- 外部数据库 ---------- */
+const SRC_LABEL = {bangumi:'Bangumi', mangaupdates:'MangaUpdates', mangadex:'MangaDex',
+                   mangabaka:'MangaBaka', anilist:'AniList', mal:'MAL', kxx:'KMOE'};
+
+/* 库名 → 站点地址。地址跟着设置里的「接口地址」走（自建镜像 / 换域名时才不用改代码），
+   路径各站不同：Kxx 是 /c/<id>.htm，其余基本是 /条目/<id>。 */
+function dbBase(source){
+  const v = id => ($(id) && $(id).value || '').trim().replace(/\/+$/, '');
+  switch (source){
+    case 'bangumi':      return v('bgmWebBase') || 'https://bgm.tv';
+    case 'mangaupdates': return 'https://www.mangaupdates.com';
+    case 'mangadex':     return 'https://mangadex.org';
+    case 'kxx':          return v('kxxBase') || 'https://kxx.moe';
+    case 'mangabaka':    return (v('mbBase') || 'https://mangabaka.org').replace(/\/api$/, '');
+    case 'anilist':      return 'https://anilist.co';
+    case 'mal':          return (v('malBase') || 'https://myanimelist.net').replace(/\/v2$/, '').replace(/\/api$/, '');
+  }
+  return '';
+}
+function dbPath(source, id){
+  const q = encodeURIComponent(id);
+  switch (source){
+    case 'bangumi':      return '/subject/' + q;
+    case 'mangaupdates': return '/series/' + q;
+    case 'mangadex':     return '/title/' + q;
+    case 'kxx':          return '/c/' + q + '.htm';
+    case 'mangabaka':    return '/manga/' + q;
+    case 'anilist':      return '/manga/' + q;
+    case 'mal':          return '/manga/' + q;
+  }
+  return '';
+}
+const IDF = {bangumi:'bangumiId', mangaupdates:'mangaUpdatesId', mangadex:'mangaDexId',
+             kxx:'kxxId', mangabaka:'mangaBakaId', anilist:'aniListId', mal:'malId'};
+
+/* Ctrl+点击库名：有 id 就跳到那一条，没填 id 就打开这个站的主页。
+   为什么要按 Ctrl：这一行本来就窄，普通点击很容易误触，跑出去一个浏览器很打断思路。 */
+async function openDb(ev, source){
+  if (!ev || !ev.ctrlKey){
+    toast('按住 Ctrl 再点库名，会在浏览器里打开 ' + (SRC_LABEL[source] || source), 2600);
+    return;
+  }
+  ev.preventDefault();
+  const el = $('f_' + IDF[source]);
+  let id = ((el && el.value) || '').trim();
+  /* 填的是整条链接时，直接用它 —— 比按 id 拼路径更准（有些站的路径带 slug） */
+  if (/^https?:\/\//i.test(id)){ openUrl(id); return; }
+  const base = dbBase(source);
+  if (!base){ toast('这个库没有可用的站点地址'); return; }
+  if (id){ openUrl(base + dbPath(source, id)); return; }
+
+  /* 没填 id：直接开这个库的搜索结果页，用当前系列名（KMOE 用它的站名）。
+     比开首页有用得多 —— 用户点这一下的目的本来就是「去站里找这本书」。 */
+  const term = searchTermFor(source);
+  openUrl(term ? dbSearchUrl(source, term) : base);
+}
+
+/* 各站「按关键词搜」的地址。和 dbPath 一样，前端自己拼，后端不掺和。 */
+function dbSearchUrl(source, term){
+  const base = dbBase(source) || '';
+  const q = encodeURIComponent(term);
+  switch (source){
+    case 'bangumi':      return base + '/subject_search/' + q;
+    case 'mangaupdates': return 'https://www.mangaupdates.com/site/search/result?search=' + q;
+    case 'mangadex':     return 'https://mangadex.org/search?q=' + q;
+    case 'kxx':          return base + '/list.php?s=' + q;
+    case 'mangabaka':    return 'https://mangabaka.org/search?q=' + q;
+    case 'anilist':      return 'https://anilist.co/search/manga?search=' + q;
+    case 'mal':          return 'https://myanimelist.net/manga.php?q=' + q;
+  }
+  return base;
+}
+async function openUrl(url){
+  const j = await api('/api/open-url', {url: url});
+  if (!j || !j.ok) toast('没能打开浏览器：' + url, 3600);
 }
 
 /* ---------- 搜索 ---------- */
 async function doSearch(){
-  const term = $('term').value.trim();
+  let term = $('term').value.trim();
+  /* 系列里已经记了 Bangumi 条目 id：直接按 id 取，别再拿标题去搜 ——
+     搜出来还要人再挑一次，而 id 是上次自己选定的，比搜索结果可靠。
+     「主力依然是 Bangumi」：只有 Bangumi 的 id 有这待遇。 */
+  const known = knownIds();
+  if (!term && known.bangumi){
+    await fetchEntry({source:'bangumi', id: known.bangumi, title:'', sourceLabel: SRC_LABEL.bangumi}, true);
+    return;
+  }
+  if (!term){
+    /* 没敲词就以系列里存的名字起步，按「搜索与匹配」里的名字顺序：
+       默认中文名 —— 它才是这本书在中文库里的叫法，比原名更容易撞对条目。 */
+    term = preferredName();
+    if (term) $('term').value = term;
+  }
   if (!term){ toast('先填搜索词'); return; }
   /* 粘贴条目链接时直取详情，不需要先勾数据库；链接识别由后端统一负责 */
   const isUrl = /^https?:\/\//i.test(term);
@@ -2228,39 +3218,270 @@ async function pickCand(i){
   if (!c) return;
   document.querySelectorAll('#candList .cand').forEach((e, k) => e.classList.toggle('on', k === i));
   toast('正在拉 ' + c.sourceLabel + ' 的详情…');
+  await fetchEntry(c, true);
+}
 
+/* 系列已经记下的外部 id：{ mangadex: uuid, … }。
+   后端拿它当「锁定条目」的先手 —— 有 id 就直接取那一条，不再拿标题去撞。 */
+function knownIds(){
+  readForm();
+  return idsOf(META || {});
+}
+
+/* 一份元数据里记着的外部 id → { mangadex: uuid, … }。自动刮削没有表单，用系列自己那份。 */
+function idsOf(m){
+  const map = {};
+  if (!m) return map;
+  [['bangumi','bangumiId'], ['mangaupdates','mangaUpdatesId'], ['mangadex','mangaDexId'],
+   ['kxx','kxxId'], ['mangabaka','mangaBakaId'], ['anilist','aniListId'], ['mal','malId']]
+    .forEach(function(p){ const v = (m[p[1]] || '').trim(); if (v) map[p[0]] = v; });
+  return map;
+}
+
+/* 外部 id 那一组的「抓取」：**只动这一行对应的库**。
+   以前这里把整串勾选的源都带给后端，点哪一行的「抓取」都等于「从所有库补一遍」，
+   七个按钮干同一件事，既慢又分不清是谁的数据。
+
+   填了 id → 按 id 直取那一条；
+   空着   → 用系列名（KMOE 优先用它的站名）在这个库里搜一条，取回 id 再抓。 */
+async function fetchById(source, field){
+  if (!SERIES[SEL]){ toast('先选一个系列'); return; }
+  const el = $('f_' + field);
+  const label = SRC_LABEL[source] || source;
+  let id = ((el && el.value) || '').trim();
+
+  if (!id){
+    /* 空 id 点「抓取」= **只在这个库里搜一条，把 id 填进去**，不写任何元数据。
+       想真抓，再点一次 —— 中间这一下是给人核对用的（先「预览」看标题对不对）。
+       以前是一步到底：搜到就抓、抓完就写，id 撞到同系列另一卷也照样落盘。 */
+    const term = searchTermFor(source);
+    if (!term){ toast('搜索词和系列名都是空的，先填一个再来搜', 4000); return; }
+    toast('在 ' + label + ' 里搜「' + term + '」…', 2600);
+    const r = await api('/api/scrape/search', {term: term, source: source});
+    const c = (r.candidates || [])[0];
+    if (!c || !c.id){ toast(label + ' 没搜到，换个搜索词或手动填 id', 4200); return; }
+    id = String(c.id);
+    if (el){ el.value = id; el.focus(); el.select(); }
+    toast(label + ' 命中《' + (c.title || id) + '》，id 已填入（未写入）。'
+        + '先点「预览」核对，确认后再点一次「抓取」', 6000);
+    return;
+  }
+  toast('正在按 id 从 ' + label + ' 抓 …');
+
+  /* 第三个参数 = 只抓这一个库（不带其他源去补空）。
+     第四个 = 强制：上一次同一个 id 被书名校验拦下、用户又点了一次「抓取」，
+     说明他知道自己在干什么，这次不再拦。 */
+  const key = source + '|' + id;
+  const st = await fetchEntry({source: source, id: id, title: '', sourceLabel: label},
+                              false, true, CONFIRM_KEY === key);
+  CONFIRM_KEY = (st === 'needConfirm') ? key : '';
+}
+
+/* 预览：把这个 id / 链接对应的**站点标题**取回来，贴在按钮右边。
+   目的是核对「这个 id 是不是要的那本书」——错一个数字，标题一眼就不对。 */
+async function previewId(source, field){
+  if (!SERIES[SEL]){ toast('先选一个系列'); return; }
+  const el = $('f_' + field);
+  const out = $('pt_' + source);
+  const term = ((el && el.value) || '').trim();
+  if (!term){ toast('先填 id 或链接再预览'); if (el) el.focus(); return; }
+
+  if (out){ out.textContent = '读取中…'; out.className = 'idtitle'; out.title = ''; }
+  const j = await api('/api/scrape/title', {source: source, term: term});
+  if (!out) return;
+  if (!j || j.ok === false){
+    out.textContent = (j && j.msg) || '取不到';
+    out.title = out.textContent;
+    out.className = 'idtitle bad';
+    return;
+  }
+  /* 服务端会把 id 规范化（贴整条网址也能用），回填成裸 id 更省事 */
+  if (j.id && el && !/^https?:\/\//i.test(term)) el.value = j.id;
+  const extra = [j.year, j.writer].filter(Boolean).join(' · ');
+  out.textContent = j.title || j.id;
+  out.title = (j.title || '') + (extra ? '\n' + extra : '') + (j.url ? '\n' + j.url : '');
+  out.className = 'idtitle ok';
+}
+
+/* 搜索框的右边界要落在「抓取」按钮的右边：它跨的是「库名 + 输入框 + 抓取」三截，
+   flex 自己算不出来，所以量一次写死宽度；窗口大小变了、库的启用状态变了再量一次。 */
+function syncTermWidth(){
+  const term = $('idTerm');
+  if (!term) return;
+  const rows = document.querySelectorAll('#extIdPanel .idrow');
+  let grab = null;
+  for (const r of rows){
+    if (r.hidden) continue;
+    grab = r.querySelector('button');
+    if (grab) break;
+  }
+  if (!grab) return;
+  const w = grab.getBoundingClientRect().right - term.getBoundingClientRect().left;
+  if (w > 40) term.style.width = Math.round(w) + 'px';   /* 页面没显示时量出来是 0，别写进去 */
+}
+
+/* 预览全部：只跑已经填了 id 的那些库，一个接一个取（并发打七个库容易被限流），
+   结果照旧贴在各自那一行右边。不改任何元数据，纯核对用。 */
+async function previewAll(){
+  if (!SERIES[SEL]){ toast('先选一个系列'); return; }
+  let n = 0;
+  for (const r of [['bangumi','bangumiId'], ['mangaupdates','mangaUpdatesId'],
+                   ['mangadex','mangaDexId'], ['kxx','kxxId'],
+                   ['mangabaka','mangaBakaId'], ['anilist','aniListId'], ['mal','malId']]){
+    const el = $('f_' + r[1]);
+    const v = ((el && el.value) || '').trim();
+    if (!v) continue;                 /* 没填 id 的库跳过，不动它那一格 */
+    n++;
+    await previewId(r[0], r[1]);
+  }
+  toast(n ? '已预览 ' + n + ' 个库的标题' : '这些库都还没填 id');
+}
+
+/* 切系列时清掉「预览」留在按钮右边的标题：那串字属于上一个系列的 id，
+   留着会让人以为当前这一条已经核对过了。id 输入框由 fillForm 重铺，这里只管预览位；
+   「再点一次才写入」的确认记忆也要一起清 —— 那是上一个系列的 id。 */
+function clearIdPreview(){
+  ['bangumi', 'mangaupdates', 'mangadex', 'kxx', 'mangabaka', 'anilist', 'mal']
+    .forEach(function(s){
+      const out = $('pt_' + s);
+      if (!out) return;
+      out.textContent = '';
+      out.title = '';
+      out.className = 'idtitle';
+    });
+  CONFIRM_KEY = '';
+}
+
+/* 每个库该用什么词去搜：KMOE 优先用它自己的站名（原名，带 `:` 那种），
+   其他库优先中文名 —— 中文名在 Bangumi / MangaBaka 上命中率最高。 */
+function searchTermFor(source){
+  const m = META || {};
+  /* 只认「外部数据库 id」上面那个框 —— 搜索结果的搜索框是首次刮削用的，
+     换系列后它会留着旧词，单库补充再拿它去搜就会搜到别的书。 */
+  const typed = (($('idTerm') && $('idTerm').value) || '').trim();
+  const pick = source === 'kxx'
+    ? [typed, m.kmoeName, m.seriesChinese, m.series]
+    : [typed, m.seriesChinese, m.series, m.kmoeName];
+  for (const v of pick){ const t = (v || '').trim(); if (t) return t; }
+  return '';
+}
+
+/* 字段 key → 中文名（日志里给人看，不能直接写拼音 key） */
+function fieldLabel(key){
+  for (let i = 0; i < FIELD_LABELS.length; i++)
+    if (FIELD_LABELS[i][0] === key) return FIELD_LABELS[i][1];
+  return key;
+}
+/* 把前端算出来的结论写进后端日志（日志框只读 Scrape.Logs） */
+async function logLine(msg){
+  try { await api('/api/log', {msg: msg}); } catch(e){}
+}
+
+/* 校验用「系列名」：优先中文名，其次系列名 / 目录名。跨语言的 id 靠它比对不出来，
+   但「同语言但填错条目」的情况（把 EVA 本体的 id 填进四格新世纪）一抓一个准。 */
+function currentSeriesName(){
+  const v = ($('f_seriesChinese') && $('f_seriesChinese').value)
+         || ($('f_series') && $('f_series').value)
+         || (META && META.series)
+         || (SERIES[SEL] && SERIES[SEL].name) || '';
+  return String(v).trim();
+}
+
+async function fetchEntry(c, replace, onlyThis, force){
   const s0 = SERIES[SEL];
   /* 多本系列才去查每卷 ISBN：那是按「单行本」子条目逐本请求的，单本就别浪费这一次 */
   const wantVols = !!(s0 && s0.files.length > 1 && c.source === 'bangumi');
 
-  const j = await (await fetch('/api/scrape/fetch', {method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({source: c.source, id: c.id, term: $('term').value.trim(),
-      sources: curSources(), fillMissing: $('stFill').checked,
-      looseCheck: $('stLoose').checked, volumes: wantVols})})).json();
-  if (j.err){ toast(j.err, 3000); return; }
+  /* 外部 id 那一栏的「抓取」只动它自己那个库；从搜索结果里点一条（首次刮削）才走整串勾选的源。
+     checkName 只在单库直取时带：让后端比一下「这个 id 取回来的书名」和系列名，
+     对不上就先问一句 —— 实测把 EVA 本体的 MangaDex id 填进四格新世纪，照样被抓了进去。 */
+  const body = {source: c.source, id: c.id, term: $('term').value.trim(),
+    sources: onlyThis ? [c.source] : curSources(), fillMissing: onlyThis ? false : $('stFill').checked,
+    minScore: clampScore($('stMinScore').value), ids: knownIds(),
+    looseCheck: $('stLoose').checked, volumes: wantVols,
+    checkName: onlyThis ? currentSeriesName() : ''};
 
+  async function post(force){
+    const b = Object.assign({}, body);
+    if (force) b.force = true;
+    const r = await fetch('/api/scrape/fetch', {method:'POST',
+      headers:{'Content-Type':'application/json'}, body: JSON.stringify(b)});
+    return await r.json();
+  }
+
+  let j = await post(!!force);
+  if (j && j.needConfirm){
+    /* 不弹系统框（规范禁止）：把判断权交回给人 —— 同一行、同一个 id 再点一次「抓取」就是确认。
+       这一步防的是「id 填错一位」，实测把 EVA 本体的 MangaDex id 填进四格新世纪也能抓进去。 */
+    toast((j.msg || '这个 id 取回的书名与系列名对不上')
+      + '。确认无误的话，再点一次「抓取」。', 6500);
+    return 'needConfirm';
+  }
+  if (j.err){ toast(j.err, 3200); return 'err'; }
   const got = j.meta || {};
   const s = SERIES[SEL];
 
   /* 默认让来源结果做主，避免包内旧备注 / 旧系列名在来源没给同名段时残留。
-     只保留本地事实（卷号 / 册号 / 语言 / 格式 / 扫描信息）；想保留全部旧值可开上面的开关。 */
+     只保留本地事实（卷号 / 册号 / 语言 / 格式 / 扫描信息）；想保留全部旧值可开上面的开关。
+     replace=false（按 id 抓）时反过来：现有内容全部留着，只用新数据补空。 */
   readForm();
+  /* 单库补充要往日志里写「补了哪几项」，先留一份合并前的快照 */
+  const before = {};
+  if (onlyThis) Object.keys(META || {}).forEach(k => { before[k] = String(META[k] ?? '').trim(); });
   const local = {};
   ['volume','number','language','format','scanInformation'].forEach(k => {
     if ((META || {})[k]) local[k] = META[k];
   });
-  META = blankMeta();
-  if ($('stKeepOld').checked) {
-    const base = {};
-    Object.keys(local).forEach(k => delete local[k]);
-    readForm();
-    Object.keys(META || {}).forEach(k => base[k] = META[k]);
-    mergeMeta(META, base);
+  if (replace){
+    META = blankMeta();
+    seedIdentity(META, s);      /* 各库 id 与链接先铺回去，别被这一轮没匹配到的库带走 */
+    if ($('stKeepOld').checked) {
+      const base = {};
+      Object.keys(local).forEach(k => delete local[k]);
+      readForm();
+      Object.keys(META || {}).forEach(k => base[k] = META[k]);
+      mergeMeta(META, base);
+    }
+  } else {
+    META = META || blankMeta();
   }
-  mergeMeta(META, got);
+  if (replace) mergeMeta(META, got);
+  else mergeMetaFill(META, got);   /* 按 id 抓 = 补充：已有值不动，只填空白（非中文可被中文换掉） */
   mergeMeta(META, local);
-  if (!META.series) META.series = c.title;
+  if (!META.series) META.series = c.title || got.series || '';
+
+  /* 单库补充：把「这一趟到底补进了什么」写成日志。
+     后端只负责把条目取回来，哪些字段是空着的、哪些被换成了中文，只有这里知道。 */
+  if (onlyThis){
+    const added = [], swapped = [];
+    Object.keys(META || {}).forEach(k => {
+      if (/Id$/.test(k) || k === 'notes' || k === 'web') return;   // id / 链接不算内容
+      const now = String(META[k] ?? '').trim();
+      if (!now) return;
+      const was = before[k] || '';
+      if (!was) added.push(fieldLabel(k));
+      else if (was !== now) swapped.push(fieldLabel(k));
+    });
+    const label = SRC_LABEL[c.source] || c.source;
+    if (!added.length && !swapped.length)
+      logLine('补充 ' + label + '：没有可补的字段（已有的值不覆盖）');
+    else {
+      let msg = '补充 ' + label + '：';
+      if (added.length) msg += '填了 ' + added.join('、');
+      if (added.length && swapped.length) msg += '；';
+      if (swapped.length) msg += '换成了 ' + swapped.join('、');
+      logLine(msg);
+    }
+  }
+
+  /* 按 id 抓过的那一条，把 id 记回字段：写进 XML 与 series.json 之后，
+     下次重扫就能直接按 id 取，不用再靠标题撞（这也是「抓取」的主要目的）。 */
+  const IDF = {bangumi:'bangumiId', mangaupdates:'mangaUpdatesId', mangadex:'mangaDexId',
+               kxx:'kxxId', mangabaka:'mangaBakaId', anilist:'aniListId', mal:'malId'};
+  if (!replace && IDF[c.source]){
+    /* 后端会把粘进来的整条网址收成纯 id（got 里就是那个干净值），别把原样再写回去 */
+    META[IDF[c.source]] = got[IDF[c.source]] || c.id;
+  }
 
   /* 卷/话是本地事实：整组模式下用第一本的，分册各自有号 */
   if (s && s.files.length === 1){
@@ -2288,12 +3509,14 @@ async function pickCand(i){
   updateEditSrc();
   if (ETAB === 'diff') renderDiff();
   toast('已填入：' + (META.series || c.title) + (isbnHit ? '（附 ' + isbnHit + ' 条 ISBN）' : ''));
+  return 'ok';
 }
 
 function loadExisting(){
   const s = SERIES[SEL];
   if (!s){ toast('先选一个系列'); return; }
-  if (!s.hasMeta){ toast('这个系列的文件里没有 ComicInfo.xml'); return; }
+  /* series.json 里可能只有外部 id（这套书还没写过 ComicInfo），那也算「现有元数据」 */
+  if (!s.existing){ toast('这个系列既没有 ComicInfo.xml，也没有 series.json'); return; }
   CUR = blankMeta();
   mergeMeta(CUR, s.existing);
   META = blankMeta();
@@ -2341,8 +3564,12 @@ async function restoreOriginal(){
 
       // 每本的号与标题也退回留档里的值，否则写入时还是刮削后的号
       let n = 0;
-      (j.files || []).forEach(function(x){
-        const f = s.files.find(function(y){ return y.path === x.path; });
+      /* 路径比较要归一：盘上扫出来的与留档里记的，只差一个盘符大小写或斜杠方向
+         就会匹配不上，于是「回退」看起来只回退了系列级、单册一点没动。 */
+      const norm = p => String(p || '').replace(/\//g, '\\').toLowerCase();
+      (j.files || []).forEach(function(x, xi){
+        const f = s.files.find(function(y){ return norm(y.path) === norm(x.path); })
+               || s.files[xi];
         if (!f) return;
         f.volume = x.volume || '';
         f.number = x.number || '';
@@ -2364,14 +3591,33 @@ async function restoreOriginal(){
 }
 
 /* ---------- 按模板重命名 ---------- */
+/* 预览 = 打开对照窗口（里面还能多选系列、改完一个接着下一个）；
+   直接重命名 = 马上改当前系列。 */
 async function doRename(preview){
   const s = SERIES[SEL];
   if (!s){ toast('先选一个系列'); return; }
-  const m = APPLIED[s.dir] || readForm();
+  if (preview){ openRenameDlg(); return; }
 
-  /* 三条字符替换规则由开关决定，关掉就传空串（C# 那边空 = 不替换） */
-  const pick = (on, sel) => on ? ($(sel).value || '') : '' ;
-  const body = {
+  const j = await (await fetch('/api/scrape/rename',
+    {method:'POST', headers:{'Content-Type':'application/json'},
+     body: JSON.stringify(renameJobFor(s))})).json();
+  if (j.err){ toast(j.err, 4000); return; }
+  toast('改名完成：改了 ' + j.moved + ' 个，未变 ' + j.skipped + '，失败 ' + j.failed, 3200);
+  await doScan(true);   // 路径变了，重新扫一遍（保留当前选中）
+}
+
+/* ---------- 重命名预览窗口 ---------- */
+/* 左边是系列清单（可多选），右边是当前这一组的对照表。
+   点「重命名」只改当前这一组，改完自动跳到下一组；全部改完再关窗、重扫。 */
+let REN = { sel: [], focus: '', cache: {} };
+
+/* 一组改名任务：模板与字符规则取设置里的现值；元数据取「已应用」的那份，
+   没有就用盘上读回来的那份（当前正在编辑的系列才读表单，免得丢掉刚改的字段）。 */
+function renameJobFor(s){
+  const cur = SERIES[SEL];
+  const m = (cur && cur.dir === s.dir) ? readForm() : (APPLIED[s.dir] || s.existing || {});
+  const pick = (on, sel) => on ? ($(sel).value || '') : '';
+  return {
     dir_tpl: ($('renDirTpl').value || '').trim(),
     file_tpl: ($('renFileTpl').value || '').trim(),
     dir_space: pick($('renDirSpaceOn').checked, 'renDirSpace'),
@@ -2388,65 +3634,327 @@ async function doRename(preview){
                                 number: f.number || '', title: f.title || ''}))
     }]
   };
+}
 
-  const j = await (await fetch('/api/scrape/rename' + (preview ? '/preview' : ''),
+function openRenameDlg(){
+  const s = SERIES[SEL];
+  if (!SERIES.length){ toast('先扫描目录'); return; }
+  const picked = [...MULTI].filter(d => SERIES.some(x => x.dir === d));
+  REN.sel = picked.length ? picked : (s ? [s.dir] : [SERIES[0].dir]);
+  REN.focus = REN.sel[0];
+  REN.cache = {};
+  $('renModal').classList.add('on');
+  renderRenList();
+  loadRenPreview(REN.focus);
+}
+
+/* 左栏只是「这一批里看哪一组」的导航：点一行就预览它。
+   没有复选框 —— 这一批就是打开窗口之前在外面 Ctrl 多选的那几个系列，
+   窗口内既不增也不删；只有一个系列时连左栏都不显示。 */
+function renderRenList(){
+  const box = $('renList');
+  if (!box) return;
+
+  /* 只列这一批：以前把整库的系列都铺出来，明明只选了一个，弹窗里却还是一长串，
+     看着就像「勾了两个」。顺序按系列列表里的先后，跟外面看起来一致。 */
+  const batch = SERIES.map(function(s, i){ return { s: s, i: i }; })
+                      .filter(function(x){ return REN.sel.indexOf(x.s.dir) >= 0; });
+
+  box.hidden = batch.length === 0;
+  if (box.hidden){ box.innerHTML = ''; return; }
+
+  box.innerHTML = batch.map(function(x){
+    const s = x.s;
+    return '<div class="ritem' + (REN.focus === s.dir ? ' on cur' : '') + '"'
+         + ' onclick="renFocus(' + x.i + ')" title="' + esc(s.dir) + '">'
+         + '<span class="cn">' + esc(s.name) + '</span>'
+         + '<span class="ct">' + s.files.length + '</span></div>';
+  }).join('');
+
+  const note = $('renNote');
+  if (note){
+    note.textContent = batch.length > 1
+      ? '这一批共 ' + batch.length + ' 组，改完自动跳到下一组'
+      : '';
+  }
+}
+
+function renFocus(i){
+  const s = SERIES[i];
+  if (!s) return;
+  REN.focus = s.dir;          // 只换预览目标，不动这一批的成员
+  renderRenList();
+  loadRenPreview(s.dir);
+}
+
+async function loadRenPreview(dir){
+  if (!dir) return;
+  const s = SERIES.find(function(x){ return x.dir === dir; });
+  if (!s) return;
+  if (REN.cache[dir]){ renderRenameList(); return; }
+  $('renBody').innerHTML = '<div class="empty">读取中…</div>';
+  const body = renameJobFor(s);
+  const j = await (await fetch('/api/scrape/rename/preview',
     {method:'POST', headers:{'Content-Type':'application/json'},
      body: JSON.stringify(body)})).json();
-  if (j.err){ toast(j.err, 4000); if (!preview) await doScan(true); return; }
+  if (j.err){ $('renBody').innerHTML = '<div class="empty">' + esc(j.err) + '</div>'; return; }
+  REN.cache[dir] = { body: body, rows: j.rows || [] };
+  renderRenameList();
+}
 
-  if (preview){
-    subTab('pre');
-    const root = s.dir.replace(/[\\\/][^\\\/]+$/, '');
-    const rows = j.rows || [];
-    const dirs = rows.filter(r => r.kind === 'dir');
-    const files = rows.filter(r => r.kind !== 'dir');
-    const changed = files.filter(r => !r.same).length;
-    const clash = files.filter(r => r.exists && !r.same).length;
+/* 「隐藏未更改的文件」只影响显示，不改变提交内容 */
+function renderRenameList(){
+  const box = $('renBody');
+  if (!box) return;
+  const cur = REN.cache[REN.focus];
+  if (!cur){ box.innerHTML = '<div class="empty">左边选一个系列</div>'; return; }
 
-    const rel = p => String(p || '').replace(root + '\\', '').replace(root + '/', '');
-    const base = p => String(p || '').split(/[\\\/]/).pop();
+  const body = cur.body, rows = cur.rows;
+  const hide = $('renHideSame').checked;
+  const dirs = rows.filter(function(r){ return r.kind === 'dir'; });
+  const files = rows.filter(function(r){ return r.kind !== 'dir'; });
+  const changed = files.filter(function(r){ return !r.same; }).length;
+  const clash = files.filter(function(r){ return r.exists && !r.same; }).length;
+  const base = p => String(p || '').split(/[\\\/]/).pop();
 
-    const note = [];
-    if (body.dir_space) note.push('文件夹空格→' + body.dir_space);
-    if (body.file_space) note.push('文件名空格→' + body.file_space);
-    if (body.colon) note.push('冒号→' + (body.colon === ' ' ? '空格' : body.colon));
+  const note = [];
+  if (body.dir_space) note.push('文件夹空格→' + body.dir_space);
+  if (body.file_space) note.push('文件名空格→' + body.file_space);
+  if (body.colon) note.push('冒号→' + (body.colon === ' ' ? '空格' : body.colon));
 
-    let h = '<div class="phead">文件夹 <b>' + esc((body.dir_tpl || '').trim() || '（不改）') + '</b>'
-          + '　文件名 <b>' + esc((body.file_tpl || '').trim() || '（不改）') + '</b>'
-          + '　共 <b>' + files.length + '</b> 本'
-          + (changed ? '，要改 <b>' + changed + '</b> 本' : '，全部不用改')
-          + (clash ? '　<span class="pill" style="color:#B45309;border-color:#F0C48A;background:#FFF7ED">同名冲突 ' + clash + ' 本</span>' : '')
-          + '<br>' + (note.length ? esc(note.join('　')) + '　·　' : '')
-          + '原地改名，不搬目录。</div>';
+  let h = '<div class="renrule">重命名规则</div>'
+        + '<div class="rentpl">文件夹 <code>' + esc((body.dir_tpl || '').trim() || '（不改）') + '</code>'
+        + '　文件名 <code>' + esc((body.file_tpl || '').trim() || '（不改）') + '</code></div>'
+        + '<div class="hint">共 <b>' + files.length + '</b> 本'
+        + (changed ? '，要改 <b>' + changed + '</b> 本' : '，全部不用改')
+        + (clash ? '　<span class="pill" style="color:#B45309;border-color:#F0C48A;background:#FFF7ED">同名冲突 ' + clash + ' 本</span>' : '')
+        + (note.length ? '　·　' + esc(note.join('　')) : '')
+        + '　·　原地改名，不搬目录</div>';
 
-    dirs.forEach(r => {
-      h += '<div class="pdir">文件夹　<span class="mono">' + esc(base(r.src)) + '</span>'
-         + (r.same
-              ? '　<span class="pill">不改</span>'
-              : '<span class="arrow">→</span><span class="mono">' + esc(base(r.dst)) + '</span>'
-                + (r.exists ? '　<span class="pill" style="color:#B45309">已存在，会跳过</span>' : ''))
-         + (r.note ? '　<span style="color:#8C8C8C">' + esc(r.note) + '</span>' : '')
-         + '</div>';
-    });
-
-    h += '<table class="prev"><thead><tr><th>原文件</th><th>新文件名</th><th style="width:70px">状态</th></tr></thead><tbody>';
-    files.forEach(r => {
-      const st = r.same
-        ? '<span class="pill">不变</span>'
-        : (r.exists ? '<span class="pill" style="color:#B45309">冲突</span>'
-                    : '<span class="pill ok">改名</span>');
-      h += '<tr>'
-         + '<td class="mono" style="color:#6B6B6B">' + esc(rel(r.src)) + '</td>'
-         + '<td class="mono">' + esc(rel(r.dst)) + '</td>'
-         + '<td>' + st + '</td></tr>';
+  /* 文件夹：旧名 → 新名 → 状态 */
+  if (dirs.length){
+    h += '<table class="prev"><thead><tr><th>原文件夹名</th><th>新文件夹名</th>'
+       + '<th style="width:70px">状态</th></tr></thead><tbody>';
+    dirs.forEach(function(r){
+      if (hide && r.same) return;
+      h += '<tr><td class="mono" style="color:#6B6B6B">' + esc(base(r.src)) + '</td>'
+         + '<td class="mono">' + esc(base(r.dst)) + '</td>'
+         + '<td>' + (r.same ? '<span class="pill">不变</span>'
+              : (r.exists ? '<span class="pill" style="color:#B45309">冲突</span>'
+                          : '<span class="pill ok">改名</span>')) + '</td></tr>';
     });
     h += '</tbody></table>';
-    showPreHtml(h);
+  }
+
+  /* 文件：名字不再带文件夹前缀，只看文件名本身 */
+  h += '<table class="prev"><thead><tr><th>原文件名</th><th>新文件名</th>'
+     + '<th style="width:70px">状态</th></tr></thead><tbody>';
+  files.forEach(function(r){
+    if (hide && r.same) return;
+    h += '<tr><td class="mono" style="color:#6B6B6B">' + esc(base(r.src)) + '</td>'
+       + '<td class="mono">' + esc(base(r.dst)) + '</td>'
+       + '<td>' + (r.same ? '<span class="pill">不变</span>'
+            : (r.exists ? '<span class="pill" style="color:#B45309">冲突</span>'
+                        : '<span class="pill ok">改名</span>')) + '</td></tr>';
+  });
+  h += '</tbody></table>';
+  if (hide && !changed) h += '<div class="empty">这一组全部不用改</div>';
+
+  box.innerHTML = h;
+  $('renDo').disabled = !REN.focus;
+  $('renPath').textContent = REN.focus || '';
+}
+
+function closeRename(){ $('renModal').classList.remove('on'); }
+
+/* 改当前这一组，然后自动跳到这一批里还没改的下一组 */
+async function renameApply(){
+  const dir = REN.focus;
+  const s = SERIES.find(function(x){ return x.dir === dir; });
+  if (!s){ closeRename(); return; }
+
+  $('renDo').disabled = true;
+  const j = await (await fetch('/api/scrape/rename',
+    {method:'POST', headers:{'Content-Type':'application/json'},
+     body: JSON.stringify(renameJobFor(s))})).json();
+  if (j.err){ toast(j.err, 4000); $('renDo').disabled = false; return; }
+
+  toast('已改「' + s.name + '」：' + j.moved + ' 个', 2200);
+  delete REN.cache[dir];
+  const at = REN.sel.indexOf(dir);
+  if (at >= 0) REN.sel.splice(at, 1);          // 这一组改完了，从待改清单里拿掉
+  if (!REN.sel.length){ closeRename(); await doScan(true); return; }
+
+  REN.focus = REN.sel[0];
+  renderRenList();
+  await loadRenPreview(REN.focus);
+  $('renDo').disabled = false;
+}
+
+/* ---------- 重命名模板的变量试算（设置 → 重命名） ---------- */
+/* 前端这一份与 Rename.Render / Rename.Name 一一对应：变量只给数字本身
+   （{id}=01、{prefix}=V / SP），最后照样过一遍空格、冒号与非法字符规则。 */
+let REN_TOK_SIG = '';
+
+function renVarValues(s){
+  const cur = SERIES[SEL];
+  const m = (cur && s && cur.dir === s.dir)
+    ? readForm()
+    : ((s && (APPLIED[s.dir] || s.existing)) || {});
+  return {
+    series: m.series || (s ? s.name : ''),
+    zh: m.seriesChinese || '',
+    orig: m.seriesOriginal || '',
+    en: m.seriesEnglish || '',
+    year: m.year || ''
+  };
+}
+
+function renPad(v, n){
+  const t = String(v == null ? '' : v).trim();
+  if (!n || !t.length) return t;
+  return t.length >= n ? t : new Array(n - t.length + 1).join('0') + t;
+}
+
+/* 这一本的「号」：卷号优先，其次话号，再没有就从 V01 / SP01 里抠数字 */
+function renDigits(f){
+  const v = String((f && f.volume) || '').trim();
+  if (v) return v;
+  const n = String((f && f.number) || '').trim();
+  if (n) return n;
+  const m = String((f && f.label) || '').match(/\d{1,4}/);
+  return m ? m[0] : '';
+}
+
+function renRender(tpl, ctx, label, vol, num, title){
+  const t = String(tpl == null ? '' : tpl);
+  if (!t.trim()) return '';
+  const prefix = /^SP/i.test(String(label || '').trim()) ? 'SP' : 'V';
+  const digits = renDigits({ volume: vol, number: num, label: label });
+  return t.replace(/\{([A-Za-z0-9_]+)(?::(\d{1,2}))?\}/g, function(all, key, pd){
+    const k = String(key).toLowerCase();
+    const pad = pd ? (parseInt(pd, 10) || 0) : 0;
+    switch (k){
+      case 'series': return ctx.series || '未命名系列';
+      case 'zh': case 'cn': case 'chinese': return ctx.zh || '';
+      case 'orig': case 'original': case 'jp': case 'ja': return ctx.orig || '';
+      case 'en': case 'eng': case 'english': return ctx.en || '';
+      case 'year': return ctx.year || '';
+      case 'title': return title || '';
+      case 'label': return label || '';
+      case 'prefix': case 'type': return prefix;
+      case 'volume': case 'vol': return renPad(vol, pad);
+      case 'number': case 'num': case 'issue': return renPad(num, pad);
+      case 'id': return renPad(digits, pad > 0 ? pad : 2);
+      case 'id2': return renPad(digits, 2);
+      case 'id3': return renPad(digits, 3);
+    }
+    return all;      // 不认识的变量原样留着，和 C# 那边一致
+  });
+}
+
+/* 名字合法化：冒号连两侧空格一起换、空格替换、非法字符→下划线、收掉悬空分隔符 */
+function renClean(raw, spaceRepl, colonRepl){
+  let t = String(raw == null ? '' : raw);
+  const to = colonRepl || '_';
+  t = t.replace(/[ \t\u00A0]*[:：][ \t\u00A0]*/g, function(){ return to; });
+  if (spaceRepl) t = t.replace(/[ \t\u00A0]+/g, function(){ return spaceRepl; });
+  t = t.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_');
+  for (let i = 0; i < 3; i++){
+    t = t.replace(/\s+/g, ' ').trim();
+    t = t.replace(/\(\s*\)|（\s*）|\[\s*\]/g, '');
+    t = t.replace(/^[ \-_\.·—]+/, '').replace(/[ \-_\.·—]+$/, '');
+  }
+  return t;
+}
+
+function renPickSeriesChanged(){
+  REN_TOK_SIG = '';          // 换系列：分册下拉重建，默认回到第一本
+  renderRenTokens();
+}
+
+/* 进设置这一页时按最新的系列列表重建两个下拉（扫描之后系列会增减）。
+   清空选项让 renderRenTokens 走一次完整重建，再按当前选中系列取值。 */
+function fillRenPickers(){
+  const sSel = $('renPickSeries');
+  if (sSel) sSel.innerHTML = '';
+  REN_TOK_SIG = '';
+  renderRenTokens();
+}
+
+/* 只读当前输入，不改任何状态：设置里敲模板、切系列、切分册都走这里 */
+function renderRenTokens(){
+  const sSel = $('renPickSeries'), fSel = $('renPickFile'), body = $('renTokBody');
+  if (!sSel || !fSel || !body) return;
+  const out = $('renTplResult');
+
+  if (!SERIES.length){
+    sSel.innerHTML = '<option value="">先到刮削页扫描目录</option>';
+    fSel.innerHTML = '<option value="">—</option>';
+    body.innerHTML = '<tr><td>{series}</td><td class="empty">先到刮削页扫描目录</td></tr>';
+    if (out) out.textContent = '';
     return;
   }
 
-  toast('改名完成：改了 ' + j.moved + ' 个，未变 ' + j.skipped + '，失败 ' + j.failed, 3200);
-  await doScan(true);   // 路径变了，重新扫一遍（保留当前选中）
+  /* 选项只在必要时重建，否则每敲一个字模板都会把已选中的系列 / 分册冲回第一条 */
+  let si = parseInt(sSel.value, 10);
+  if (isNaN(si) || !SERIES[si]){
+    sSel.innerHTML = SERIES.map(function(s, i){
+      return '<option value="' + i + '">' + esc(s.name) + '</option>';
+    }).join('');
+    si = (SEL >= 0 && SEL < SERIES.length) ? SEL : 0;
+    sSel.value = String(si);
+  }
+  const s = SERIES[Math.max(0, Math.min(SERIES.length - 1, si))];
+  const files = s.files || [];
+
+  if (REN_TOK_SIG !== s.dir + '|' + files.length){
+    REN_TOK_SIG = s.dir + '|' + files.length;
+    fSel.innerHTML = files.length
+      ? files.map(function(f, i){
+          const base = String(f.path || '').split(/[\\\/]/).pop();
+          return '<option value="' + i + '">' + esc(f.label || f.name || base) + '</option>';
+        }).join('')
+      : '<option value="-1">（这一组没有分册）</option>';
+    fSel.value = files.length ? '0' : '-1';
+  }
+
+  const fi = files.length
+    ? Math.max(0, Math.min(files.length - 1, parseInt(fSel.value, 10) || 0))
+    : -1;
+  const f = fi >= 0 ? files[fi] : null;
+  const label = f ? (f.label || '') : '';
+  const vol = f ? (f.volume || '') : '';
+  const num = f ? (f.number || '') : '';
+  const title = f ? (f.title || '') : '';
+  const ctx = renVarValues(s);
+  const prefix = /^SP/i.test(String(label).trim()) ? 'SP' : 'V';
+  const digits = renDigits(f || {});
+
+  const rows = [
+    ['{series}', ctx.series], ['{zh}', ctx.zh], ['{orig}', ctx.orig],
+    ['{en}', ctx.en], ['{year}', ctx.year],
+    ['{prefix}', prefix], ['{id}', renPad(digits, 2)], ['{id3}', renPad(digits, 3)],
+    ['{vol}', vol], ['{num}', num], ['{title}', title]
+  ];
+  body.innerHTML = rows.map(function(r){
+    return '<tr><td>' + esc(r[0]) + '</td><td' + (r[1] ? '' : ' class="empty"') + '>'
+         + (r[1] ? esc(r[1]) : '（空）') + '</td></tr>';
+  }).join('');
+
+  if (!out) return;
+  const dirTpl = ($('renDirTpl').value || '').trim();
+  const fileTpl = ($('renFileTpl').value || '').trim();
+  const dirSpace = $('renDirSpaceOn').checked ? $('renDirSpace').value : '';
+  const fileSpace = $('renFileSpaceOn').checked ? $('renFileSpace').value : '';
+  const colon = $('renColonOn').checked ? $('renColon').value : '';
+
+  const dirName = dirTpl ? renClean(renRender(dirTpl, ctx, '', '', '', ''), dirSpace, colon) : '';
+  const fileName = fileTpl ? renClean(renRender(fileTpl, ctx, label, vol, num, title), fileSpace, colon) : '';
+  const ext = f ? (String(f.path || '').match(/\.[^.\\\/]+$/) || [''])[0] : '';
+
+  out.innerHTML = '文件夹 → <b>' + (dirTpl ? esc(dirName || '（空）') : '（不改）') + '</b>'
+    + '　文件名 → <b>' + (fileTpl ? esc((fileName || '（空）') + ext) : '（不改）') + '</b>';
 }
 
 /* ---------- 打开目录（Ctrl+E） ---------- */
@@ -2495,6 +4003,7 @@ function buildJob(s, meta, onlyFile){
 async function applySeries(andWrite){
   const s = SERIES[SEL];
   if (!s){ toast('先选一个系列'); return; }
+  disarmWriteAll();          /* 换动作了：把「应用全部」的待确认状态撤掉 */
   const m = readForm();
   if (!m.series){ toast('系列名不能空'); return; }
   META = m;
@@ -2513,7 +4022,28 @@ async function applySeries(andWrite){
 
 /* 应用全部：把这一系列每一册自己的号 / 标题 / 书号 / 链接一起写下去。
    各册单独改过的值都留在 s.files 里（切册时 readForm 已经收进去了），
-   所以停在某一册上也可以直接点这里 —— 不用先退回「整册」。 */
+   所以停在某一册上也可以直接点这里 —— 不用先退回「整册」。
+
+   二次确认改成「按钮自己变灰」：第一下只是把按钮标灰、文案换成「再点一次写入 N 册」，
+   第二下才真的写。确认条那套弹窗撤掉了 —— 它挡视线，而且每次都要再点一次「确定」。 */
+let WRITE_ARM = { dir: '', timer: 0 };
+
+function armWriteAll(n, on){
+  const b = $('btnWriteGroup');
+  if (!b) return;
+  b.classList.toggle('armed', !!on);
+  b.textContent = on ? ('再点一次写入 ' + n + ' 册') : '应用全部';
+  b.title = on ? '再点一次就真的写入；切换系列、重新扫描或 8 秒后自动取消'
+               : '把这一系列所有册（含各册单独改过的号 / 标题 / 书号 / 链接）一起写进文件';
+}
+
+function disarmWriteAll(){
+  if (!WRITE_ARM.dir && !WRITE_ARM.timer) return;
+  clearTimeout(WRITE_ARM.timer);
+  WRITE_ARM = { dir: '', timer: 0 };
+  armWriteAll(0, false);
+}
+
 async function writeGroup(){
   const s = SERIES[SEL];
   if (!s){ toast('先选一个系列'); return; }
@@ -2523,25 +4053,41 @@ async function writeGroup(){
   META = m;
   APPLIED[s.dir] = m;
 
-  /* 停在「整册」时单册字段是禁用的（显示为空），这时点应用写的是模型里已有的号，
-     不会因为「界面看着空」就把号清掉 —— 文案里把实际情况摆出来，别让人误会。 */
-  const backup = $('stBackup').checked ? '（先备份 .bak）' : '（未开备份）';
+  /* 这一系列已经按过第一下：现在才是真写，先把按钮恢复原样再开跑 */
+  if (WRITE_ARM.dir === s.dir){
+    disarmWriteAll();
+    await writeJobs([buildJob(s, m, null)]);
+    return;
+  }
+
+  /* 第一下：只「上膛」。把要写几册、有没有备份、号的情况一次说清，再让用户点第二下 */
+  disarmWriteAll();
+  const n = s.files.length;
   const withNum = s.files.filter(f => f.volume || f.number).length;
-  const numTxt = withNum === s.files.length ? '每一册都带卷/话号'
-               : (withNum === 0 ? '全部都是空号' : withNum + ' 册带号、' + (s.files.length - withNum) + ' 册是空号');
-  const idle = (s.files.length > 1 && FILE < 0) ? '（现在停在「整册」，要逐册改号请先点一个册号）' : '';
-  confirmBar({
-    text: '把「' + (m.series || s.name) + '」的 ' + s.files.length + ' 册一起写进文件' + backup
-        + '。按现在表单：' + numTxt + '。' + idle,
-    ok: '应用 ' + s.files.length + ' 册',
-    run: () => writeJobs([buildJob(s, m, null)])
-  });
+  const numTxt = withNum === n ? '每一册都带卷/话号'
+               : (withNum === 0 ? '全部都是空号' : withNum + ' 册带号、' + (n - withNum) + ' 册是空号');
+  const backup = $('stBackup').checked ? '先存 .bak' : '未开备份';
+
+  WRITE_ARM.dir = s.dir;
+  WRITE_ARM.timer = setTimeout(function(){ disarmWriteAll(); }, 8000);
+  armWriteAll(n, true);
+  toast('确认写入「' + (m.series || s.name) + '」共 ' + n + ' 册（' + numTxt + '，' + backup
+        + '）？再点一次按钮生效', 4200);
 }
 
 async function writeAll(){
+  /* 当前打开的这个系列要现读表单，不能用 APPLIED 那份快照：
+     APPLIED 是上次「应用」时的存档，之后手改的字段（最典型是删掉一个外部 id）
+     还没进过它。以前这里直接拿 APPLIED 写，表现就是「删掉的 id 写完又回来了」。 */
+  const cur = SERIES[SEL];
+  if (cur){
+    const live = readForm();
+    if (live.series){ META = live; APPLIED[cur.dir] = live; }
+  }
+
   const jobs = [];
   SERIES.forEach(s => { if (APPLIED[s.dir]) jobs.push(buildJob(s, APPLIED[s.dir], null)); });
-  if (!jobs.length){ toast('还没有已匹配的系列'); return; }
+  if (!jobs.length){ toast('还没有可写入的系列'); return; }
   confirmBar({
     text: '将向 ' + jobs.length + ' 个系列写入元数据' + ($('stBackup').checked ? '（原文件先备份为 .bak）' : '（未开备份）') + '。',
     ok: '写入 ' + jobs.length + ' 个系列',
@@ -2615,19 +4161,43 @@ async function runAutoScrape(targets, src){
     const s = targets[i];
     $('seriesHint').textContent = '自动刮削 ' + (i + 1) + '/' + targets.length;
     try{
-      const r = await api('/api/scrape/search', {term: cleanTerm(s.name), sources: src});
-      const c = (r.candidates || [])[0];
+      /* 搜索词按「搜索与匹配」里的名字顺序取：系列里存了中文名就用中文名，
+         没有才退回目录名。目录名常常是「系列名 v01」这种，搜起来更容易撞偏。 */
+      const term = seriesTerm(s);
+      const ids = idsOf(s.existing);
+      /* 系列里记过 Bangumi 条目 id → 直接取它。
+         Bangumi 是主库，这条 id 是上次自己选定的，比再搜一次让人（或程序）重挑更可靠；
+         只有它取不到时才退回按名字搜索。 */
+      let c = null;
+      if (ids.bangumi && src.indexOf('bangumi') >= 0){
+        c = {source: 'bangumi', id: ids.bangumi, score: 1};
+      } else {
+        const r = await api('/api/scrape/search', {term: term, sources: src});
+        c = (r.candidates || [])[0];
+      }
       if (!c || c.score < 0.6){ miss++; continue; }
 
-      const d = await api('/api/scrape/fetch', {
-        source: c.source, id: c.id, term: cleanTerm(s.name), sources: src,
+      const grab = (cand) => api('/api/scrape/fetch', {
+        source: cand.source, id: cand.id, term: term, sources: src,
         fillMissing: $('stFill').checked,
+        minScore: clampScore($('stMinScore').value),
         looseCheck: $('stLoose').checked,
-        volumes: !!(s.files.length > 1 && c.source === 'bangumi')
+        /* 系列里记过的外部 id：有就按 id 直取，别再拿名字去撞 */
+        ids: ids,
+        volumes: !!(s.files.length > 1 && cand.source === 'bangumi')
       });
+
+      let d = await grab(c);
+      /* 记下的 id 失效（条目被合并/删除）时退回按名字搜一遍，别让整个系列白跳过 */
+      if (!d.meta && ids.bangumi && c.id === ids.bangumi){
+        const r = await api('/api/scrape/search', {term: term, sources: src});
+        const alt = (r.candidates || [])[0];
+        if (alt && alt.score >= 0.6) d = await grab(alt);
+      }
       if (!d.meta){ miss++; continue; }
 
       const m = blankMeta();
+      seedIdentity(m, s);          // 已知的 id / 链接先铺回来（链接只增不减）
       if ($('stKeepOld').checked && s.hasMeta && s.existing) mergeMeta(m, s.existing);
       mergeMeta(m, d.meta);
       /* 本地事实不跟着来源清空 */
@@ -2650,7 +4220,7 @@ async function runAutoScrape(targets, src){
   BATCHING = false;
 
   if (!jobs.length){ toast('没有匹配到可写入的系列（' + miss + ' 个跳过）', 3200); return; }
-  toast('已匹配 ' + hit + ' 个，开始写入…', 2200);
+  toast('刮削到 ' + hit + ' 个，开始写入…', 2200);
   await writeJobs(jobs);
 }
 
@@ -2680,73 +4250,9 @@ function applyVolumeIsbns(s, vols){
   return res;
 }
 
-/* ---------- 获取额外数据库 id ---------- */
-/* 只有已经刮过、并且拿到了原名 / 英文名的系列才查得动：
-   中文名在 AniList / MangaBaka 里常常搜不到，原始语言名一搜就中。 */
-function lookupTerms(s){
-  const e = (s && s.existing) || {};
-  const raw = [e.seriesOriginal, e.seriesEnglish, e.seriesChinese, (s && s.name) || ''];
-  const out = [];
-  raw.forEach(function(x){
-    const v = String(x || '').trim();
-    if (v && out.indexOf(v) < 0) out.push(v);
-  });
-  return out;
-}
-
-function canLookup(s){
-  const e = (s && s.existing) || {};
-  return !!(s && s.hasMeta && (e.seriesOriginal || e.seriesEnglish));
-}
-
-/* 只补 id，不重写整份元数据 —— 手改过的字段、其它工具的字段都不动 */
-async function doExternalIds(){
-  if (BATCHING) return;
-  if (!SERIES.length){ toast('先扫描目录'); return; }
-
-  const dirs = [...MULTI];
-  let targets = SERIES.filter(function(s){ return dirs.indexOf(s.dir) >= 0; });
-  if (!targets.length && SERIES[SEL]) targets = [SERIES[SEL]];
-  if (!targets.length){ toast('先选系列：点一个，Ctrl 加选，Shift 选一段'); return; }
-
-  const ready = targets.filter(canLookup);
-  const skip = targets.length - ready.length;
-  if (!ready.length){
-    toast('选中的 ' + targets.length + ' 个系列还没有原名 / 英文名 —— 先刮削一次再来', 4200);
-    return;
-  }
-
-  confirmBar({
-    text: '将对 ' + ready.length + ' 个系列拿原名 / 英文名去 AniList、MAL、MangaBaka 反查 id，'
-        + '只把 id 和备注里的链接补进包内 XML，别的字段一个都不动。'
-        + (skip ? '另有 ' + skip + ' 个没有原名，跳过。' : ''),
-    ok: '开始查 ' + ready.length + ' 个',
-    run: function(){ runExternalIds(ready, skip); }
-  });
-}
-
-async function runExternalIds(targets, skip){
-  BATCHING = true;
-  subTab('log');
-  $('seriesHint').textContent = '查外部 id 0/' + targets.length;
-
-  const items = targets.map(function(s){ return {dir: s.dir, terms: lookupTerms(s)}; });
-  const j = await api('/api/scrape/extraids', {items: items, apply: true, target: SC.target});
-  BATCHING = false;
-
-  if (typeof j.err === 'string' && j.err){ toast(j.err, 4000); return; }
-
-  const ok = j.ok || 0, none = j.none || 0, bad = j.failed || 0;
-  toast('外部 id：写入 ' + ok + ' 个系列'
-      + (none ? '，没找到 ' + none + ' 个' : '')
-      + (bad ? '，失败 ' + bad + ' 个' : '')
-      + (skip ? '，跳过 ' + skip : '')
-      + '（Hardcover / ComicVine / Metron / CBR 要 key，未查）', 5600);
-
-  await doScan(true, true);     // 重新读盘：id 已经写进文件，列表里要能看到
-  if ($('seriesHint').textContent.indexOf('查外部 id') >= 0)
-    $('seriesHint').textContent = SERIES.length + ' 个系列 · 外部 id ' + ok + '/' + targets.length;
-}
+/* ---------- 外部数据库 id ----------
+   2.1.3 起改为刮削写入时自动反查（后端 WriteOne 里一次/系列），
+   页面只负责显示与手动修正，不再提供单独的「获取 id」按钮。 */
 
 /* ---------- 预览 ---------- */
 /* 关键行：每本真正不一样的字段，汇总时只留这些 */
@@ -2761,7 +4267,7 @@ async function previewOne(m, f, isMulti){
     if (f.title) meta.title = f.title; else if (isMulti) meta.title = '';
     if (f.format) meta.format = f.format; else if (isMulti) meta.format = '';
     if (f.gtin) meta.gtin = f.gtin;
-    if (f.web) meta.web = f.web;           // 这一册自己的条目页，覆盖系列链接
+    if (f.web) meta.volumeUrl = f.web;     // 这一册自己的条目页，单独一栏，不再顶掉系列链接
     if (f.summary) meta.summary = f.summary;   // 本册简介，空着才用系列简介
   }
   const pages = f ? f.pages : 0;
@@ -2887,6 +4393,164 @@ function subTab(which){
   $('scPre').style.display = onLog ? 'none' : '';
 }
 
+/* ================================================================
+   刮削页布局：五块（系列 / 搜索结果 / 元数据 / 外部 id / 进度）都能拖
+   —— 拖边高亮、邻居让位、不越出窗口、尺寸记进 localStorage，双击轨道恢复默认。
+   实现只是在网格里插了轨道，列宽/行高/下排宽度都是 CSS 变量，拖的时候改变量。
+   ================================================================ */
+const LAY = { key: 'cm.layout.scrape', v: null, used: null };
+
+function layoutMain(){ return document.querySelector('main.scrape'); }
+
+function layoutParts(){
+  const el = layoutMain();
+  if (!el) return null;
+  const secs = el.querySelectorAll('section');
+  const bottom = el.querySelector('.bottomrow');
+  const ext = el.querySelector('#extIdPanel');
+  if (secs.length < 3 || !bottom || !ext) return null;
+  return { el: el, s1: secs[0], s2: secs[1], s3: secs[2], bottom: bottom, ext: ext };
+}
+
+function clampNum(v, lo, hi){
+  if (!isFinite(v)) return lo;
+  return v < lo ? lo : (v > hi ? hi : v);
+}
+
+/* 上下限：任何一块都不许被拖到「看不见内容」，右边 / 下边也不许被挤出窗口 */
+function layoutBounds(){
+  const p = layoutParts();
+  if (!p) return null;
+  const W = p.el.clientWidth - 22;      // main 左右各 11px 内边距
+  const H = p.el.clientHeight - 11;     // 底部 11px
+  const v = LAY.v || (LAY.v = {});
+  const c1 = v.c1 || 0, c2 = v.c2 || 0;
+  return {
+    W: W, H: H,
+    c1: [190, Math.max(190, W - 22 - c2 - 320)],
+    c2: [240, Math.max(240, W - 22 - c1 - 320)],
+    r2: [150, Math.max(150, H - 11 - 220)],
+    /* 下排横跨「搜索 + 元数据」两列，宽度 = W - c1 - 11 */
+    b2: [300, Math.max(300, W - c1 - 11 - 11 - 240)]
+  };
+}
+
+function layoutApply(){
+  const p = layoutParts();
+  if (!p || !LAY.v) return;
+  const b = layoutBounds();
+  if (!b) return;
+  const used = {
+    c1: clampNum(LAY.v.c1, b.c1[0], b.c1[1]),
+    c2: clampNum(LAY.v.c2, b.c2[0], b.c2[1]),
+    r2: clampNum(LAY.v.r2, b.r2[0], b.r2[1]),
+    b2: clampNum(LAY.v.b2, b.b2[0], b.b2[1])
+  };
+  LAY.used = used;
+  p.el.style.setProperty('--c1', Math.round(used.c1) + 'px');
+  p.el.style.setProperty('--c2', Math.round(used.c2) + 'px');
+  p.el.style.setProperty('--r2', Math.round(used.r2) + 'px');
+  p.el.style.setProperty('--b2', Math.round(used.b2) + 'px');
+  if (typeof syncTermWidth === 'function') syncTermWidth();
+}
+
+/* 第一次进刮削页才量：页面没显示时量出来全是 0，会写坏变量 */
+function layoutInit(){
+  const p = layoutParts();
+  if (!p) return;
+  if (p.el.clientWidth < 200 || p.el.clientHeight < 200) return;
+  if (LAY.v && LAY.v.c1){ layoutApply(); return; }   // 这一次会话里已经量过了
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(LAY.key) || '{}') || {}; } catch (e) { saved = {}; }
+  LAY.v = {
+    c1: saved.c1 || p.s1.getBoundingClientRect().width,
+    c2: saved.c2 || p.s2.getBoundingClientRect().width,
+    r2: saved.r2 || p.bottom.getBoundingClientRect().height,
+    b2: saved.b2 || p.ext.getBoundingClientRect().width
+  };
+  layoutApply();
+}
+
+function layoutSave(){
+  if (!LAY.used) return;
+  try { localStorage.setItem(LAY.key, JSON.stringify(LAY.used)); } catch (e) {}
+}
+
+function layoutReset(){
+  try { localStorage.removeItem(LAY.key); } catch (e) {}
+  const p = layoutParts();
+  if (!p) return;
+  ['--c1', '--c2', '--r2', '--b2'].forEach(function(k){ p.el.style.removeProperty(k); });
+  LAY.v = null;
+  /* 量一遍「默认布局」再记下来：r2 的默认值是百分比，只有量出来才知道多少 */
+  LAY.v = {
+    c1: p.s1.getBoundingClientRect().width,
+    c2: p.s2.getBoundingClientRect().width,
+    r2: p.bottom.getBoundingClientRect().height,
+    b2: p.ext.getBoundingClientRect().width
+  };
+  layoutApply();
+  layoutSave();
+  toast('布局已恢复默认');
+}
+
+function layoutBind(){
+  document.querySelectorAll('main.scrape .spx').forEach(function(sp){
+    if (sp._bound) return;
+    sp._bound = true;
+    const kind = sp.dataset.sp;
+
+    sp.addEventListener('pointerdown', function(e){
+      if (e.button !== 0) return;
+      const p = layoutParts();
+      if (!p) return;
+      layoutInit();
+      if (!LAY.v) return;
+
+      /* 起点用「当前渲染出来的尺寸」而不是记忆值：窗口缩小过以后两者可能不一样 */
+      const v0 = {
+        c1: p.s1.getBoundingClientRect().width,
+        c2: p.s2.getBoundingClientRect().width,
+        r2: p.bottom.getBoundingClientRect().height,
+        b2: p.ext.getBoundingClientRect().width
+      };
+      const x0 = e.clientX, y0 = e.clientY;
+      const vertical = kind !== 'r';
+
+      sp.classList.add('drag');
+      document.body.classList.add(vertical ? 'col-resize' : 'row-resize');
+      try { sp.setPointerCapture(e.pointerId); } catch (err) {}
+
+      function move(ev){
+        if (kind === 'c1') LAY.v.c1 = v0.c1 + (ev.clientX - x0);
+        else if (kind === 'c2') LAY.v.c2 = v0.c2 + (ev.clientX - x0);
+        else if (kind === 'b2') LAY.v.b2 = v0.b2 + (ev.clientX - x0);
+        else if (kind === 'r') LAY.v.r2 = v0.r2 - (ev.clientY - y0);
+        layoutApply();
+      }
+      function up(){
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        sp.classList.remove('drag');
+        document.body.classList.remove('col-resize', 'row-resize');
+        /* 存的是「夹紧之后」的值：拖过头导致的越界数字不该被记住 */
+        if (LAY.used) LAY.v = Object.assign({}, LAY.used);
+        layoutSave();
+      }
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+      e.preventDefault();
+    });
+
+    sp.addEventListener('dblclick', function(e){ e.preventDefault(); layoutReset(); });
+  });
+}
+
+/* 窗口大小变了只重新夹一遍，不改用户记下的尺寸 —— 再放大回来能回到原来的比例 */
+window.addEventListener('resize', function(){ if (PAGE === 'scrape') layoutApply(); });
+
 /* ---------- 刮削进度 ---------- */
 let SC_WROTE = false;      /* 这一轮写入过：跑完要重扫一次，让列表与分册跟上盘上的实际情况 */
 let SC_SINGLE = false;     /* 仅应用本册：写完不重扫、不切页，只报一声 */
@@ -2987,7 +4651,7 @@ document.addEventListener('change', e => {
   if (e.target.name === 'target'){ setTargetHint(); saveCfg(); return; }
   if (e.target.name === 'starget'){ applyScrapeTarget(e.target.value); saveCfg(); return; }
   if (e.target.id === 'stSkipNum' || e.target.id === 'stSpVolZero'){ syncPerFileFields(); saveCfg(); return; }
-  if (e.target.closest && e.target.closest('#srcPick')){ syncDbChips(); saveCfg(); report(); return; }
+  if (e.target.dataset && e.target.dataset.db){ syncDbDots(); saveCfg(); report(); return; }
   if (e.target.closest && e.target.closest('.form')){ META = readForm(); saveCfg(); return; }
   saveCfg();
 });
@@ -3004,7 +4668,12 @@ document.querySelectorAll('#renDirSpaceOn,#renDirSpace,#renFileSpaceOn,#renFileS
   .forEach(el => el.addEventListener('change', saveCfg));
 $('cfgPath').addEventListener('input', syncCfgPathHint);
 $('out').addEventListener('input', updatePathSummary);
-document.querySelectorAll('.form input,.form textarea').forEach(el =>
+/* 表单里任何一个输入项改动 → 立刻回写 META。
+   .idgrid（外部数据库 id）也在这里：它不在 .form 里，以前漏了这一条 ——
+   删掉某个 id 后只要有一次重绘（切「对比」页、换系列），
+   fillForm 就把 META 里的旧值铺回去，写入时发出去的还是旧 id，
+   表现就是「手动改的 id 存不住」。 */
+document.querySelectorAll('.form input,.form textarea,.idgrid input').forEach(el =>
   el.addEventListener('input', () => { META = readForm(); }));
 
 /* ---------- 键盘导航 ----------
@@ -3094,6 +4763,9 @@ document.addEventListener('keydown', e => {
 
   /* 设置：Ctrl+, 打开；Esc 关闭（先关设置，再关确认条） */
   if (e.ctrlKey && (k === ',' || k === '，')){ e.preventDefault(); settings(); return; }
+  if (k === 'escape' && $('renModal').classList.contains('on')){
+    e.preventDefault(); closeRename(); return;
+  }
   if (k === 'escape' && $('settings').classList.contains('on')){
     e.preventDefault(); closeSettings(); return;
   }
@@ -3149,6 +4821,8 @@ window.UI = {
   scan(){ doScan(); },
   search(){ doSearch(); },
   batch(){ doAutoScrape(); },
+  rename(){ doRename(false); },
+  renamePreview(){ doRename(true); },
   writeGroup(){ writeGroup(); },
   clearPreview(){ clearPreview(); },
   openSelected(){ openSelected(); },
@@ -3173,8 +4847,29 @@ window.UI = {
   confirm(id){ confirmBar(id); }
 };
 
-loadCfg().then(() => { report(); });
+loadCfg().then(() => { report(); syncTermWidth(); renderRenTokens(); });
+layoutBind();     /* 轨道绑定与页面无关，先绑好；真正量尺寸在进入刮削页时做 */
+/* 外部 id 改动后，系列链接框跟着重算：删 id → 那条链接消失，补 id → 链接出现 */
+['bangumiId', 'mangaUpdatesId', 'mangaDexId', 'kxxId', 'aniListId', 'malId', 'mangaBakaId']
+  .forEach(function(k){
+    const e = $('f_' + k);
+    if (!e) return;
+    e.addEventListener('change', syncWebField);
+    e.addEventListener('blur', syncWebField);
+  });
+window.addEventListener('resize', syncTermWidth);
+/* 轮询要比下面这些界面绑定更早起来：曾经因为一个绑定引用了不存在的函数，
+   整段脚本在这里中断，setInterval 根本没注册 —— 进度条、状态、日志全部停摆。 */
 setInterval(poll, 900);
 setInterval(pollScrape, 900);
 poll();
+/* 重命名模板：一边改模板/字符规则，一边刷新下面的变量试算。
+   用匿名函数包一层，绑定阶段不会因为函数未定义而抛错。 */
+['renDirTpl', 'renFileTpl', 'renColon', 'renColonOn', 'renDirSpace', 'renDirSpaceOn',
+ 'renFileSpace', 'renFileSpaceOn'].forEach(function(id){
+  const e = $(id);
+  if (!e) return;
+  e.addEventListener('input', function(){ renderRenTokens(); });
+  e.addEventListener('change', function(){ renderRenTokens(); });
+});
 </script></body></html>

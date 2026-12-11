@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace ComicManager
@@ -45,6 +46,8 @@ namespace ComicManager
         public string Name = "";
         public readonly List<ScrapeFile> Files = new List<ScrapeFile>();
         public bool HasMeta;
+        /// <summary>这个系列刮过没有（看 &lt;ScrapedAt&gt; / 外部 id / 来源留痕，见 LooksScraped）。</summary>
+        public bool Scraped;
         public Metadata Existing;      // 第一个文件的既有元数据，给「读回现有」用
 
         public Dictionary<string, object> ToJson()
@@ -54,9 +57,28 @@ namespace ComicManager
             return new Dictionary<string, object>
             {
                 {"dir", Dir}, {"name", Name},
-                {"hasMeta", HasMeta}, {"files", files.ToArray()},
+                {"hasMeta", HasMeta}, {"scraped", Scraped}, {"files", files.ToArray()},
+                /* 封面在不在、什么时候的版本：页面靠它决定要不要显示预览图，
+                   顺带用时间戳破缓存（同一个目录换了封面不会立刻生效） */
+                {"cover", CoverStamp()},
                 {"existing", Scrape.MetaToJson(Existing)}
             };
+        }
+
+        /// <summary>目录里有没有 cover.jpg（及其变体）。有就返回「文件名 + 修改时间」，没有返回空串。</summary>
+        public string CoverStamp()
+        {
+            foreach (var n in new[] { "cover.jpg", "cover.jpeg", "cover.png", "cover.webp" })
+            {
+                var p = Path.Combine(Dir ?? "", n);
+                try
+                {
+                    if (!File.Exists(p)) continue;
+                    return n + "@" + File.GetLastWriteTimeUtc(p).Ticks;
+                }
+                catch { }
+            }
+            return "";
         }
     }
 
@@ -183,8 +205,10 @@ namespace ComicManager
                             sf.Title = CleanTitle(meta.Title, meta.Series);
                             sf.Format = meta.Format;
                             sf.GTIN = meta.GTIN;
-                            // ReadFromArchive 已经把外部 id 链接拆成字段，这里拿到的是干净的主链接
-                            sf.Web = meta.Web;
+                            // ReadFromArchive 已经把外部 id 链接拆成字段，这里拿到的是干净的主链接；
+                            // 单册条目页在 <VolumeUrl> 里，两样先合并到一起，等下按「几本共有」再拆开
+                            sf.Web = string.Join(" ", ComicInfo.SplitWebLinks(
+                                ((meta.VolumeUrl ?? "").Trim() + " " + (meta.Web ?? "")).Trim()).ToArray());
                             sf.Summary = meta.Summary;
                             int pc;
                             if (int.TryParse(meta.PageCount, out pc)) sf.Pages = pc;
@@ -234,20 +258,51 @@ namespace ComicManager
             // 番外被旧版写成 x.5 的，这里还原成卷号：界面先显示对，写出去才不会再错一次
             foreach (var s in map.Values) HealSpecialNumbers(s);
 
-            // 系列链接取「多数票」：existing 原本是第一本的元数据，如果只有某一册
-            // 填了自己的条目页，它会被当成系列链接，写整组时再套给每一本。
-            foreach (var s in map.Values) FixSeriesWeb(s);
-
-            // 再把「等于系列链接」的单册链接清空：那是上一轮兜底写进去的，不是单册页。
-            // 必须排在 FixSeriesWeb 之后 —— 系列链接得先定下来才知道哪些是它。
-            foreach (var s in map.Values) ClearInheritedWeb(s);
+            // 系列链接 / 单册链接按「几本共有」分开：共有的属于系列，只在一本里出现的属于那一本。
+            // 以前按「整串是否一字不差」比较，一旦每本都带了自己那一条，就没有一串是相同的 ——
+            // 于是系列级直接取了第一本的全部链接，series.json 的 webLinks 也跟着带上某一卷的条目页。
+            foreach (var s in map.Values) SplitWebs(s);
 
             // 排好序再发册号：番外按出现顺序 SP01/SP02，正传按卷号 V01/V02
             foreach (var s in map.Values) AssignLabels(s);
 
+            /* 系列级的外部 id 以 series.json 为准（它比每本的 ComicInfo 新、也不受重打包影响）：
+               读出来的 id 直接进 Existing，页面一选中就能看到、也能「按 id 直接抓」。
+               没有包内元数据的系列也建一份空元数据，只为了把 id 带出去。 */
+            foreach (var s in map.Values)
+            {
+                if (s.Existing == null) s.Existing = new Metadata();
+                var got = SeriesJson.ReadExternalIds(s.Dir, s.Existing);
+                if (got > 0 && log != null)
+                    log("系列 id（series.json）：" + Path.GetFileName(s.Dir) + " 读到 " + got + " 项");
+                s.Scraped = LooksScraped(s.Existing);
+            }
+
             var list = map.Values.OrderBy(x => x.Dir, StringComparer.OrdinalIgnoreCase).ToList();
             if (log != null) log("归成 " + list.Count + " 个系列");
             return list;
+        }
+
+        /// <summary>
+        /// 这个系列算不算「已刮削」。
+        ///
+        /// 判据依次是：
+        /// 1. `<ScrapedAt>` 时间戳 —— 只有本程序在刮削写入时才会打，最准确；
+        /// 2. 老文件没有这个标签，退一步看「有没有外部库 id」；
+        /// 3. 再退一步看备注里的 `Source: Bangumi #123` 这类来源留痕。
+        ///
+        /// **不看「有没有元数据」**：格式转换出来的包也有 Series / Publisher / Genre，
+        /// 那是转换时写的，跟刮没刮过无关 —— 以前按这个判定，转换过的书全被标成「有元数据」。
+        /// </summary>
+        static bool LooksScraped(Metadata m)
+        {
+            if (m == null) return false;
+            if (!string.IsNullOrEmpty((m.ScrapedAt ?? "").Trim())) return true;
+            foreach (var id in new[] { m.BangumiId, m.MangaUpdatesId, m.MangaDexId, m.KxxId,
+                                       m.MangaBakaId, m.AniListId, m.MalId,
+                                       m.HardcoverId, m.ComicVineId, m.MetronId, m.ComicBookRoundupId })
+                if (!string.IsNullOrEmpty((id ?? "").Trim())) return true;
+            return !string.IsNullOrEmpty((m.SourceName ?? "").Trim());
         }
 
         /// <summary>
@@ -276,41 +331,67 @@ namespace ComicManager
         }
 
         /// <summary>
-        /// 系列级 Web = 各册里出现次数最多的那个链接（通常就是全组共用的作品主页）。
-        /// 只有某一册不同（单册条目页）时，不会让它顶替系列链接。
+        /// 系列级链接与单册链接分开：
+        /// 在两本以上出现的链接算「系列共用」（实际就是作品主页），只在一本里出现的算那一本的条目页。
+        ///
+        /// 必须按**单条链接**判断，不能拿整串比。真实事故：每本都写了「系列链接 + 自己那卷的
+        /// Bangumi 条目页」，串串都不一样，「取出现次数最多的那一串」永远只有 1 票，
+        /// 结果系列链接变成第一本的整串（含 183322 那个单卷页），写进 series.json 的 webLinks，
+        /// 单册链接也跟着每本都带着全套系列链接。
+        /// 顺带修好旧包：旧包里单卷页就混在 &lt;Web&gt; 里，这一次照样能把它认出来并挪到单册那栏。
         /// </summary>
-        static void FixSeriesWeb(ScrapeSeries s)
+        static void SplitWebs(ScrapeSeries s)
         {
             if (s.Existing == null || s.Files.Count == 0) return;
 
-            var best = "";
-            var bestCount = 0;
-            foreach (var g in s.Files.Where(f => !string.IsNullOrEmpty(f.Web))
-                                     .GroupBy(f => f.Web, StringComparer.OrdinalIgnoreCase))
-            {
-                if (g.Count() > bestCount) { bestCount = g.Count(); best = g.Key; }
-            }
-            if (best.Length == 0) return;
+            var maps = new Dictionary<ScrapeFile, List<string>>();
+            foreach (var f in s.Files) maps[f] = ComicInfo.SplitWebLinks(f.Web);
 
-            // 全组只有一本时，它就是系列（不区分单册/系列链接）
-            s.Existing.Web = s.Files.Count == 1 ? s.Files[0].Web : best;
+            // 只有一本：「这一本的链接」就是系列链接，分开只会两头空
+            if (s.Files.Count == 1)
+            {
+                s.Existing.Web = string.Join(" ", maps[s.Files[0]].ToArray());
+                s.Files[0].Web = "";
+                return;
+            }
+
+            var common = new List<string>();
+            foreach (var one in maps.Values)
+                foreach (var link in one)
+                {
+                    if (common.Contains(link)) continue;
+                    int hit = 0;
+                    foreach (var other in maps.Values) if (other.Contains(link)) hit++;
+                    if (hit >= 2) common.Add(link);
+                }
+
+            /* 只在一本里出现的链接：Bangumi 的单卷页 → 这一册的 &lt;VolumeUrl&gt;；
+               其余（MangaUpdates / MangaDex / KMOE …）不管出现在几本，一律算系列级 ——
+               它们给不出单册，落进单册栏会让「系列链接」少一条、单册多一条假条目页。 */
+            var perFile = new Dictionary<ScrapeFile, List<string>>();
+            foreach (var f in s.Files)
+            {
+                var solo = maps[f].Where(l => !common.Contains(l)).ToList();
+                foreach (var l in solo)
+                    if (!IsVolumeLink(l) && !common.Contains(l)) common.Add(l);
+                perFile[f] = solo.Where(IsVolumeLink).ToList();
+            }
+
+            s.Existing.Web = string.Join(" ", common.ToArray());
+            foreach (var f in s.Files)
+                f.Web = string.Join(" ", perFile[f].ToArray());
         }
 
         /// <summary>
-        /// 单册链接只留「这一本自己的条目页」。写出去时没填单册链接的那一册本来就会
-        /// 沿用它所在系列的链接，所以包里读回来的、与系列链接一字不差的那些，属于
-        /// 上一轮的兜底结果，不是抓到的单册页 —— 不清掉的话：
-        /// 一是单册那栏永远显示着系列链接，看着像抓错了；二是「每卷链接」再想补进来时
-        /// 会被这段旧值挡住（界面只在单册链接空着时才填），永远补不进去。
+        /// 只有 Bangumi 能给出「这一卷」的条目页（bgm.tv/subject/&lt;单卷 id&gt;）；
+        /// MangaUpdates / MangaDex / KMOE 这些最多到作品页，给不出单册。
+        /// 所以单册链接只认 Bangumi 的单卷页 —— 别的库的链接即使只出现在一本里，
+        /// 也是系列级链接，写进 &lt;VolumeUrl&gt; 会让那一册看起来有个专属条目页。
         /// </summary>
-        static void ClearInheritedWeb(ScrapeSeries s)
+        static bool IsVolumeLink(string link)
         {
-            if (s.Files.Count < 2 || s.Existing == null) return;   // 单本系列：那一本本来就是系列
-            var series = (s.Existing.Web ?? "").Trim();
-            if (series.Length == 0) return;                        // 系列链接都没有，别把唯一线索也清掉
-            foreach (var f in s.Files)
-                if (string.Equals((f.Web ?? "").Trim(), series, StringComparison.OrdinalIgnoreCase))
-                    f.Web = "";
+            return Regex.IsMatch(link ?? "", @"^https?://(?:bgm|bangumi)\.tv/subject/\d+",
+                                 RegexOptions.IgnoreCase);
         }
 
         /// <summary>
@@ -344,7 +425,7 @@ namespace ComicManager
         /// 系列名在 Series 里已经有了；「卷01」这种纯号也没信息，交给服务器拼「系列名 + 号」。
         /// 但「系列名 - 增刊+番外+序章」的后半截是有用的，要留住。
         /// </summary>
-        static string CleanTitle(string title, string series)
+        public static string CleanTitle(string title, string series)
         {
             var t = (title ?? "").Trim();
             if (t.Length == 0) return "";
@@ -366,12 +447,17 @@ namespace ComicManager
             return t;
         }
 
-        /// <summary>只留字母数字，用来比「这一截是不是系列名」。</summary>
+        /// <summary>
+        /// 只留字母数字，用来比「这一截是不是系列名」。
+        /// 必须先繁转简：包里的 Series 常是繁体（EVANGELION四格新世紀），
+        /// 而 Title 前缀是简体（EVANGELION四格新世纪）—— 不归一就比不中，
+        /// 「系列名 - 卷01」整串留下来，服务器上就多出一个莫名其妙的单册标题。
+        /// </summary>
         static string Squash(string s)
         {
             if (string.IsNullOrEmpty(s)) return "";
             var sb = new StringBuilder(s.Length);
-            foreach (var c in s.ToLowerInvariant())
+            foreach (var c in Chinese.ToSimplified(s, true).ToLowerInvariant())
                 if (char.IsLetterOrDigit(c)) sb.Append(c);
             return sb.ToString();
         }
@@ -468,6 +554,11 @@ namespace ComicManager
         /// <summary>
         /// 读回「写入前留档」里的原始元数据：系列里任意一本带留档就能还原。
         /// 用于「回归原始」——刮错了想退回文件原本的样子。
+        ///
+        /// 回退就是回退：外部 id 也不再补回来。以前会把 series.json / 当前 XML 里的 id
+        /// 盖回回退结果，于是「回退 + 写入」写出来的文件仍带着 &lt;BangumiId&gt;、&lt;Web&gt;
+        /// 和备注尾巴 —— 那不是「最原始的样子」。id 是刮削攒下的索引，
+        /// 想要就重新按 id 抓一次，它自然会再写回去。
         /// </summary>
         public static Metadata ReadOriginal(string seriesDir, out string fromFile,
                                             out List<Dictionary<string, object>> perFile)
@@ -601,6 +692,34 @@ namespace ComicManager
                 // Format=Special 和它的标题一起写进这一册，看起来就是「清空号以后变 SP、还多了标题」。
                 var multi = job.MultiSeries;
                 int changed = 0, skipped = 0, failed = 0;
+                var stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");   // 这一次刮削写入的时间
+
+                // 外部 id 自动补齐（2.1.3）：写这个系列之前先反查一次 AniList / MangaBaka，
+                // 命中的 id 直接进这一批的元数据，随 ComicInfo 与 series.json 一起落盘。
+                // 只查「还缺 id」的系列，且一个系列只查一次 —— 每本查一遍会白跑几十次请求。
+                if (opt.WriteExternalIds &&
+                    (string.IsNullOrEmpty(job.Meta.AniListId) || string.IsNullOrEmpty(job.Meta.MangaBakaId)))
+                {
+                    try
+                    {
+                        var terms = new List<string>();
+                        foreach (var s in new[] { job.Meta.SeriesChinese, job.Meta.SeriesOriginal,
+                                                  job.Meta.SeriesEnglish, job.Meta.Series })
+                            if (!string.IsNullOrEmpty(s) && !terms.Contains(s)) terms.Add(s);
+
+                        if (terms.Count > 0)
+                        {
+                            var ids = MetaSources.FindExternalIds(terms,
+                                delegate(string msg) { Log(msg, "i"); });
+                            if (ids.Any)
+                            {
+                                ids.ApplyTo(job.Meta);
+                                Log("外部 id 已补：" + Path.GetFileName(job.Dir) + "　" + ids.Describe(), "i");
+                            }
+                        }
+                    }
+                    catch (Exception ex) { Log("外部 id 补齐失败：" + ex.Message, "w"); }
+                }
 
                 foreach (var f in job.Files)
                 {
@@ -629,8 +748,10 @@ namespace ComicManager
                     if (parts.Length >= 5 && (full || parts[4].Length > 0)) m.GTIN = parts[4];
                     else if (multi) m.GTIN = "";
 
-                    // 单册链接：这一本自己的商品页/条目页。空着就沿用系列级的 Web。
-                    if (parts.Length >= 6 && parts[5].Trim().Length > 0) m.Web = parts[5].Trim();
+                    // 单册链接：这一本自己的商品页/条目页，单独写 <VolumeUrl>。
+                    // 以前直接塞进 m.Web，等于把系列链接整个换成本册那一条 ——
+                    // 写出去就变成「系列链接 + 本册链接」混在一个字段里，读回来再也分不清。
+                    if (parts.Length >= 6) m.VolumeUrl = parts[5].Trim();
 
                     // 本册简介：只有显式填了才覆盖系列简介（简介里可能有 '|'，后面整段拼回去）
                     if (parts.Length >= 7)
@@ -640,16 +761,26 @@ namespace ComicManager
                     }
 
                     int pages = 0;
+                    string hadStamp = "";
                     try
                     {
                         using (var fs = File.OpenRead(f.Key))
                         using (var zip = new ZipArchive(fs, ZipArchiveMode.Read))
                         {
                             var old = ComicInfo.ReadFromArchive(zip);
-                            if (old != null) { int pc; if (int.TryParse(old.PageCount, out pc)) pages = pc; }
+                            if (old != null)
+                            {
+                                int pc; if (int.TryParse(old.PageCount, out pc)) pages = pc;
+                                hadStamp = old.ScrapedAt ?? "";
+                            }
                         }
                     }
                     catch { }
+
+                    /* 「已刮削」的凭据：第一次写这个文件时打上时间戳，之后一直沿用。
+                       不能每次写入都刷新时间 —— 那样每次「应用」都会因为时间戳不同
+                       判定为「内容有变」，把每个包重新打包一遍（几十 MB 的书很贵）。 */
+                    m.ScrapedAt = hadStamp.Trim().Length > 0 ? hadStamp.Trim() : stamp;
 
                     // 用户明确发满了 7 段 → 这一段发的就是最终值，缺号互补必须关掉。
                     // 否则「清空话、留着卷」会被互补抄回来，渲染和磁盘一模一样 → 判定未变化 → 不写盘。
@@ -716,17 +847,20 @@ namespace ComicManager
         static readonly string[] Fields =
         {
             "series", "seriesSort", "localizedSeries",
-            "seriesChinese", "seriesOriginal", "seriesEnglish",
+            "seriesChinese", "seriesOriginal", "seriesEnglish", "seriesRomaji",
             "volume", "number", "count",
             "title", "summary", "year", "month", "day", "pageCount",
-            "publisher", "imprint",
+            "publisher", "imprint", "region", "status",
             "writer", "penciller", "inker", "colorist", "letterer", "coverArtist", "editor", "translator",
-            "genre", "tags", "characters", "teams", "locations", "web",
+            "genre", "tags", "characters", "teams", "locations", "web", "volumeUrl",
             "language", "ageRating", "format", "manga", "gtin", "scanInformation", "notes",
             "aniListId", "malId", "mangaBakaId", "hardcoverId",
             "comicVineId", "metronId", "comicBookRoundupId",
+            "bangumiId", "mangaUpdatesId", "mangaUpdatesSlug", "mangaDexId", "kxxId",
+            "kmoeName",
             "seriesGroup", "storyArc", "storyArcNumber", "alternateSeries", "alternateNumber",
-            "coverUrl", "coverUrlZh", "coverUrlOriginal", "sourceName", "sourceId", "sourceUrl"
+            "coverUrl", "coverUrlZh", "coverUrlOriginal", "coverUrls", "sourceName", "sourceId", "sourceUrl",
+            "scrapedAt"
         };
 
         public static Metadata MetaFromJson(Dictionary<string, object> d)
@@ -744,27 +878,36 @@ namespace ComicManager
             m.Series = g("series"); m.SeriesSort = g("seriesSort"); m.LocalizedSeries = g("localizedSeries");
             m.SeriesChinese = g("seriesChinese"); m.SeriesOriginal = g("seriesOriginal");
             m.SeriesEnglish = g("seriesEnglish");
+            m.SeriesRomaji = g("seriesRomaji");
             m.Volume = g("volume"); m.Number = g("number"); m.Count = g("count");
             m.Title = g("title"); m.Summary = g("summary");
             m.Year = g("year"); m.Month = g("month"); m.Day = g("day"); m.PageCount = g("pageCount");
             m.Publisher = g("publisher"); m.Imprint = g("imprint");
+            m.Region = g("region"); m.Status = g("status");
             m.Writer = g("writer"); m.Penciller = g("penciller"); m.Inker = g("inker");
             m.Colorist = g("colorist"); m.Letterer = g("letterer"); m.CoverArtist = g("coverArtist");
             m.Editor = g("editor"); m.Translator = g("translator");
             m.Genre = g("genre"); m.Tags = g("tags");
             m.Characters = g("characters"); m.Teams = g("teams"); m.Locations = g("locations");
-            m.Web = g("web");
+            m.Web = g("web"); m.VolumeUrl = g("volumeUrl");
             m.LanguageISO = g("language"); m.AgeRating = g("ageRating"); m.Format = g("format");
             m.Manga = g("manga"); m.GTIN = g("gtin");
             m.AniListId = g("aniListId"); m.MalId = g("malId"); m.MangaBakaId = g("mangaBakaId");
+            /* 2.1.3 的四个主源 id：漏了这行，页面上手填/抓到的外部 id 在写入时全被丢掉 ——
+               XML 里没有标签、series.json 没有 externalIds、下次重扫又得靠标题重猜一遍。 */
+            m.BangumiId = g("bangumiId"); m.MangaUpdatesId = g("mangaUpdatesId");
+            m.MangaUpdatesSlug = g("mangaUpdatesSlug");
+            m.MangaDexId = g("mangaDexId"); m.KxxId = g("kxxId");
+            m.KmoeName = g("kmoeName");
             m.HardcoverId = g("hardcoverId"); m.ComicVineId = g("comicVineId");
             m.MetronId = g("metronId"); m.ComicBookRoundupId = g("comicBookRoundupId");
             m.ScanInformation = g("scanInformation"); m.Notes = g("notes");
             m.SeriesGroup = g("seriesGroup"); m.StoryArc = g("storyArc"); m.StoryArcNumber = g("storyArcNumber");
             m.AlternateSeries = g("alternateSeries"); m.AlternateNumber = g("alternateNumber");
             m.CoverUrl = g("coverUrl"); m.CoverUrlZh = g("coverUrlZh");
-            m.CoverUrlOriginal = g("coverUrlOriginal"); m.SourceName = g("sourceName");
-            m.SourceId = g("sourceId"); m.SourceUrl = g("sourceUrl");
+            m.CoverUrlOriginal = g("coverUrlOriginal"); m.CoverUrls = g("coverUrls");
+            m.SourceName = g("sourceName");
+            m.SourceId = g("sourceId"); m.SourceUrl = g("sourceUrl"); m.ScrapedAt = g("scrapedAt");
             return m;
         }
 
@@ -779,27 +922,33 @@ namespace ComicManager
             d["series"] = m.Series; d["seriesSort"] = m.SeriesSort; d["localizedSeries"] = m.LocalizedSeries;
             d["seriesChinese"] = m.SeriesChinese; d["seriesOriginal"] = m.SeriesOriginal;
             d["seriesEnglish"] = m.SeriesEnglish;
+            d["seriesRomaji"] = m.SeriesRomaji;
             d["volume"] = m.Volume; d["number"] = m.Number; d["count"] = m.Count;
             d["title"] = m.Title; d["summary"] = m.Summary;
             d["year"] = m.Year; d["month"] = m.Month; d["day"] = m.Day; d["pageCount"] = m.PageCount;
             d["publisher"] = m.Publisher; d["imprint"] = m.Imprint;
+            d["region"] = m.Region; d["status"] = m.Status;
             d["writer"] = m.Writer; d["penciller"] = m.Penciller; d["inker"] = m.Inker;
             d["colorist"] = m.Colorist; d["letterer"] = m.Letterer; d["coverArtist"] = m.CoverArtist;
             d["editor"] = m.Editor; d["translator"] = m.Translator;
             d["genre"] = m.Genre; d["tags"] = m.Tags;
             d["characters"] = m.Characters; d["teams"] = m.Teams; d["locations"] = m.Locations;
-            d["web"] = m.Web;
+            d["web"] = m.Web; d["volumeUrl"] = m.VolumeUrl;
             d["language"] = m.LanguageISO; d["ageRating"] = m.AgeRating; d["format"] = m.Format;
             d["manga"] = m.Manga; d["gtin"] = m.GTIN;
             d["aniListId"] = m.AniListId; d["malId"] = m.MalId; d["mangaBakaId"] = m.MangaBakaId;
+            d["bangumiId"] = m.BangumiId; d["mangaUpdatesId"] = m.MangaUpdatesId;
+            d["mangaUpdatesSlug"] = m.MangaUpdatesSlug;
+            d["mangaDexId"] = m.MangaDexId; d["kxxId"] = m.KxxId; d["kmoeName"] = m.KmoeName;
             d["hardcoverId"] = m.HardcoverId; d["comicVineId"] = m.ComicVineId;
             d["metronId"] = m.MetronId; d["comicBookRoundupId"] = m.ComicBookRoundupId;
             d["scanInformation"] = m.ScanInformation; d["notes"] = m.Notes;
             d["seriesGroup"] = m.SeriesGroup; d["storyArc"] = m.StoryArc; d["storyArcNumber"] = m.StoryArcNumber;
             d["alternateSeries"] = m.AlternateSeries; d["alternateNumber"] = m.AlternateNumber;
             d["coverUrl"] = m.CoverUrl; d["coverUrlZh"] = m.CoverUrlZh;
-            d["coverUrlOriginal"] = m.CoverUrlOriginal; d["sourceName"] = m.SourceName;
-            d["sourceId"] = m.SourceId; d["sourceUrl"] = m.SourceUrl;
+            d["coverUrlOriginal"] = m.CoverUrlOriginal; d["coverUrls"] = m.CoverUrls;
+            d["sourceName"] = m.SourceName;
+            d["sourceId"] = m.SourceId; d["sourceUrl"] = m.SourceUrl; d["scrapedAt"] = m.ScrapedAt;
             return d;
         }
 

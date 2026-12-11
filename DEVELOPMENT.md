@@ -22,7 +22,7 @@ python tools/build.py --clean    # 先清 bin/obj 再编译
 
 安装器依赖主程序产物打成的 `payload.zip`；请使用上面的构建脚本，脚本会在编译主程序后生成 payload，再编译安装器。
 
-构建产物统一复制到编辑区根的 **`artifacts/`**（每次构建整目录重建，不残留旧版本）：安装包是 `artifacts/ComicManager-<版本>-setup.exe`（文件名带版本号，构建时从 `version.props` 自动取），旁边是主程序运行文件。`src/*/bin/` 只是编译中间目录。发布区仓库不放任何构建产物，安装包直接从 `artifacts/` 传 GitHub Releases。`payload.zip` 在 `.gitignore` 里。
+构建产物统一复制到编辑区根的 **`artifacts/`**（每次构建整目录重建；`config.json` / `config.path` / `*.log` 这些运行文件先备份再放回，不会被删掉）：安装包是 `artifacts/ComicManager-<版本>-setup.exe`（文件名带版本号，构建时从 `version.props` 自动取），旁边是主程序运行文件。`src/*/bin/` 只是编译中间目录。发布区仓库不放任何构建产物，安装包直接从 `artifacts/` 传 GitHub Releases。`payload.zip` 在 `.gitignore` 里。
 
 ## 改动范围
 
@@ -55,11 +55,10 @@ src/app/           主程序
   MsgDialog.xaml   程序自己的错误框（唯一允许的弹窗），别再用系统 MessageBox
   Icons.cs         24×24 线性图标路径
   Core.cs          扫描、页序、命名、ComicInfo、打包
-  Origin.cs        阅读方向判断、联网查证、缓存
   Repack.cs        CBZ 互转
   Chinese.cs       OpenCC 词表繁转简（Data/ 下三张表）
-  Meta.cs          元数据模型（ComicInfo 超集）→ 渲染 XML / series.json；MetaWriter 写包、备份、封面
-  Sources.cs       三个元数据源（Bangumi / MangaUpdates / MangaDex）：搜索、详情、匹配打分、跨源补齐
+  Meta.cs          元数据模型（ComicInfo 超集）→ 渲染 XML / series.json；MetaWriter 写包、备份、封面；Net 网络层与链接拆分
+  Sources.cs       七个来源（Bangumi / MangaUpdates / MangaDex / MangaBaka / AniList / MAL / KMOE）：仅 Bangumi 出搜索候选，其余按语言优先级补空；匹配打分、按 id 直取
   Scrape.cs        刮削编排：扫目录成系列、册号与排序、预览渲染、批量写入、读回留档
   Rename.cs        按模板重命名（预览与执行共用同一套渲染）
   Api.cs           本地 HTTP 接口与任务调度（转换与刮削各一套状态）
@@ -96,8 +95,8 @@ tools/
 
 ```
 Scrape.Scan        目录 → 系列（父文件夹 = 系列）→ 每本的卷 / 话 / 标题 / Format
-Sources.Search     关键词 / 条目链接 → 候选（多轮变体取最高分，整串精确命中优先；同分保持来源顺序）
-Sources.Fetch      候选 id → Metadata；补空前校验是否同一作品，跨源并发拉取后按勾选顺序合并
+Sources.Search     仅 Bangumi：关键词 / 条目链接 → 候选（多轮变体取最高分，整串精确命中优先；同分保持来源顺序）
+Sources.Fetch      候选 id 或已记下的外部 id → Metadata；补空前按「同一本认定分」校验，跨源并发拉取后按语言优先级合并
 index.html         用户改字段，「对比」看将要覆盖什么
 MetaWriter.Write   按档位渲染 ComicInfo，只替换包内 XML；附带 .bak / 留档 / series.json / 封面
 ```
@@ -106,10 +105,12 @@ MetaWriter.Write   按档位渲染 ComicInfo，只替换包内 XML；附带 .bak
 
 - **`Metadata` 是中间模型，不直接拼 XML**：Kavita 按 `Volume` 排、Komga 按 `Number` 排，番外的表示法也不同（`Format=Special` vs `x.5`）。先落地一份数据，才能「同一份数据、三种档位输出」，也能在表单里自由改。
 - **写入是「读原包 → 写同目录 .tmp → 替换」**：替换前按开关留 `.bak`，中途失败不会留下半截包。图片条目原样拷贝，只重写 `ComicInfo.xml` 一个条目。
-- **留档原 XML**：覆盖前的完整 XML 以注释形式附在文件末尾，服务器解析时忽略注释；`Scrape.ReadOriginal` 能从系列里任意一本带留档的文件还原整组，供「元数据回退」。
+- **留档原 XML**：覆盖前的完整 XML 以注释形式附在文件末尾，服务器解析时忽略注释；`Scrape.ReadOriginal` 能从系列里任意一本带留档的文件还原整组，供「元数据回退」。回退刻意只还原留档里的字段，不把当前 XML / `series.json` 的外部 id 补回去。
 - **系列级产物失败不算整次失败**：`series.json` 与 `cover.jpg` 写不进去只记日志，`ComicInfo.xml` 写成功就算这一本成功。
 - **只收 `.cbz`**：CBR 是 RAR，`ZipArchive` 写不回，界面上直接说明，避免用户误点。
 - **册号**：正传按卷号编 `V01`，番外按出现顺序编 `SP01`；番外不拿卷号编号，否则和正传同号分不清。`SpecialAsNumber` 只在 Komga 档生效。
+- **链接分两级**：`<Web>` 只放系列链接（由各库 id 拼成），单册自己的条目页进 `<VolumeUrl>`；`BuildWeb` 会丢弃没有 id 支撑的库链接。手写的站外链接保留。
+- **已刮削标记**：`ScrapedAt` 首次写入打戳、以后沿用，避免每次「应用」都因时间戳不同而重打包所有 cbz；判定是否刮过依次看这个戳、外部 id、`Source:` 留痕，不看有没有元数据（转换出来的包也有元数据）。
 
 ## 看界面长什么样
 
@@ -149,8 +150,13 @@ dotnet run -c Release --project tools/ui_render -- tools/_shots/ui
 - **改程序名不是改 exe 名就完事**：卸载登记项、安装目录、缓存目录、快捷方式文件名都带着旧名字。1.x 叫 ComicConverter，2.0 改名后老用户升级会变成两份并存（旧版还在应用列表里、旧快捷方式指向旧 exe、旧 `config.json` 新版读不到）。`Program.MigrateLegacyAfterInstall` 负责收尾：先搬 `config.json` 与 `origin-cache.json`，再删旧目录 / 卸载项 / 快捷方式。**设置复制失败或旧版正在运行时保留旧目录**，原因写进 `LegacyResult`，完成页用警示色说出来；`--silent` 一律不迁移。
 - 端口 `8765` 被上一个没退干净的实例占着的话，本地服务起不来。测试前先 `taskkill`。Bangumi OAuth 的本地回调默认用 `8767`，需要在应用后台登记同一个地址。
 - **配置路径有两层**：程序目录的 `config.path` 是指针文件，真正的配置由它指向；测试时改 `config.json` 前先确认指针指向哪里，别改错文件。`MoveConfig` 失败会保留原位，不要把指针当成唯一真相。
-- **接口地址只 Bangumi 可配**：`bangumi_api_base` / `bangumi_web_base` 留空走官方；MangaUpdates 与 MangaDex 的地址仍在代码里写死，改这两家要动源码。
-- **别把工作区的 Dev 版本当正式版**：`Brand.IsDev` 为 `true` 时，标题、关于和 `/api/version` 都会带 ` Dev` 后缀；发布前要改回 `false`，用户文档里不要写 Dev 字样。
+- **接口地址都能配**：Bangumi / MangaBaka / AniList / MAL / KMOE 各有独立的 base 键，留空走官方；MAL 另需 `mal_client_id`。KMOE 的 Cookie 支持换行分隔（`VLIBSID` / `VOLSKEY` / `VOLSESS` 三项），保存前会规范化，否则拼请求头时会因非法字符报成「连接失败」。
+- **别把工作区的 Dev 版本当正式版**：`Brand.IsDev` 为 `true` 时，标题、关于和 `/api/version` 都会带 ` Dev` 后缀；当前正式版是 `false`，用户文档里不要写 Dev 字样。
+- **页面脚本的定时器要在事件绑定之前注册**。曾把不存在的 `renderRenTokens` 当函数裸传给 `addEventListener`，绑定阶段抛 `ReferenceError`，脚本在注册 `setInterval(poll/pollScrape)` 之前就中断 —— 表现是进度条和日志全停，看着像「写入没反应」。事件绑定一律用匿名函数包一层。
+- **设了 `display:flex/grid` 的元素，`hidden` 属性会失效**：浏览器默认的 `[hidden]{display:none}` 被作者样式盖掉，代码里 `el.hidden=true` 了界面还挂着破图。本项目全局加了 `[hidden]{display:none!important}`。
+- **面板搬出原容器会丢后代选择器给的布局**。进度面板挪进 `.bottomrow` 后少了 `.col3 .panel` 的 flex 列布局，日志框只剩几行。挪完要重新确认内部还能伸展。
+- **`WriteExternalIds` 会改写入内容**：默认开，写入前 AniList / MangaBaka 的 id 空着就按名字反查一次；测试比对 XML 时要先固定这个开关。
+- **工具版本只写版本props + Brand.cs**：2.1.3 是开发期代号，发布时版本号定为 2.2.0 并把 `IsDev` 改回 `false`；源码注释和页面提示里残留的「2.1.3」是当时的说明，不要当成现行版本。
 - **行尾**：仓库里的文本文件是 LF。用 Windows 上的编辑器改完记得确认没被转成 CRLF。
 
 ## 同步到发布目录

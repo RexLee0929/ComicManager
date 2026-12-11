@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -264,7 +265,12 @@ namespace ComicManager
                 {"scrape_cover_pick", "auto"},
                 {"scrape_cover_width", 800},
                 {"scrape_fill_missing", true},
+                {"scrape_min_score", 100},
                 {"scrape_loose_check", false},
+                // 搜索 / 匹配时先拿哪个名字去撞：中文名 → 英文名 → 原名（可在设置里手动排序）
+                {"scrape_name_order", new List<object> { "chinese", "english", "original" }},
+                // 按系列记录「这个源对应哪一条」的人工锁定：{ "bangumi:419814": { "mangadex": {id,title} } }
+                {"scrape_pins", new Dictionary<string, object>()},
                 {"scrape_keep_old", false},
                 {"bangumi_access_token", ""},
                 {"bangumi_refresh_token", ""},
@@ -275,6 +281,16 @@ namespace ComicManager
                 // 接口地址：留空用官方；网络环境需要镜像时在设置里改
                 {"bangumi_api_base", ""},
                 {"bangumi_web_base", ""},
+                // 语言优先级：抓到的字段按这个顺序挑；zh-Hans / zh-Hant / ja / en
+                {"lang_priority", new object[] { "zh-Hans", "zh-Hant", "en" }},
+                {"lang_fill_other", true},
+                // 其余数据源的地址与凭据
+                {"mangabaka_base", ""},
+                {"anilist_base", ""},
+                {"mal_base", ""},
+                {"mal_client_id", ""},
+                {"kxx_base", ""},
+                {"kxx_cookie", ""},
                 {"scrape_rename", false},
                 {"rename_template", "{series}/{prefix}{id}"},
                 // 重命名：文件夹名 / 文件名各一个模板，三条字符替换规则各一个开关
@@ -308,6 +324,8 @@ namespace ComicManager
             catch { }
             ApplyBangumiAuth(cfg);
             MetaSources.ApplyEndpoints(cfg);
+            MetaSources.ApplyLangConfig(cfg);
+            MetaSources.ApplyPins(cfg);
             ApplyLogging(cfg);
             cfg["config_path"] = ConfigPath ?? "";
             return cfg;
@@ -316,13 +334,76 @@ namespace ComicManager
         /// <summary>最近一次保存失败的原因，给设置页的提示用。</summary>
         public static string LastSaveError = "";
 
+        /// <summary>只把磁盘上的锁定表读出来（设置页整份写回时用它兜住这一项）。</summary>
+        static object LoadPinsFromDisk()
+        {
+            try
+            {
+                if (ConfigPath != null && File.Exists(ConfigPath))
+                {
+                    var d = MiniJson.Parse(File.ReadAllText(ConfigPath, Encoding.UTF8)) as Dictionary<string, object>;
+                    object v;
+                    if (d != null && d.TryGetValue("scrape_pins", out v)) return v;
+                }
+            }
+            catch { }
+            return new Dictionary<string, object>();
+        }
+
+        /// <summary>
+        /// 记 / 删一条「这个源对应哪一条」的锁定。entry 为 null 表示解除。
+        /// 单独走一次读改写：这个动作发生在刮削页，而那时设置页里可能还有未保存的改动，
+        /// 不能让它顺带把那些改动写成默认值。
+        /// </summary>
+        public static bool SavePin(string key, string source, MetaSources.PinEntry entry)
+        {
+            if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(source)) return false;
+            var cfg = LoadConfig();
+            object raw;
+            var all = new Dictionary<string, object>();
+            if (cfg.TryGetValue("scrape_pins", out raw) && raw is Dictionary<string, object>)
+                all = (Dictionary<string, object>)raw;
+
+            var inner = new Dictionary<string, object>();
+            object cur;
+            if (all.TryGetValue(key, out cur) && cur is Dictionary<string, object>)
+                inner = (Dictionary<string, object>)cur;
+
+            if (entry == null) inner.Remove(source);
+            else
+                inner[source] = new Dictionary<string, object>
+                {
+                    {"id", entry.Id}, {"title", entry.Title}
+                };
+
+            if (inner.Count == 0) all.Remove(key);
+            else all[key] = inner;
+            cfg["scrape_pins"] = all;
+            var ok = SaveConfig(cfg);
+            MetaSources.ApplyPins(cfg);
+            return ok;
+        }
+
         public static bool SaveConfig(Dictionary<string, object> cfg)
         {
             try
             {
                 if (ConfigPath == null) return false;
                 ApplyBangumiAuth(cfg);
+                /* Cookie 先收拢成单行再落盘：粘贴时常常带换行（VLIBSID / VOLSKEY / VOLSESS 各占一行），
+                   存进去的换行会在下次拼请求头时变成「头部值里有非法字符」，
+                   报出来却是「连接失败」，看不出是 Cookie 的问题。 */
+                if (cfg.ContainsKey("kxx_cookie"))
+                    cfg["kxx_cookie"] = MetaSources.NormalizeCookie(Core.GetStr(cfg, "kxx_cookie", ""));
+                if (cfg.ContainsKey("mal_client_id"))
+                    cfg["mal_client_id"] = (Core.GetStr(cfg, "mal_client_id", "") ?? "").Trim();
+                /* 设置页只提交它自己认识的那些字段，整份写回时会把「按源锁定」的表抹掉
+                   （那张表是刮削页按需增加的，不在设置页的表单里）。
+                   发来的配置里没有这一项就沿用磁盘上的，删不掉也冲不掉。 */
+                if (!cfg.ContainsKey("scrape_pins")) cfg["scrape_pins"] = LoadPinsFromDisk();
                 MetaSources.ApplyEndpoints(cfg);
+                MetaSources.ApplyLangConfig(cfg);
+                MetaSources.ApplyPins(cfg);
                 ApplyLogging(cfg);
                 if (cfg.ContainsKey("config_path")) cfg["config_path"] = ConfigPath;
                 File.WriteAllText(ConfigPath, MiniJson.Serialize(cfg), new UTF8Encoding(false));
@@ -597,6 +678,7 @@ namespace ComicManager
         {
             public string Method = "";
             public string Path = "";
+            public string Query = "";   // 问号后面那一段（/api/cover?dir=… 要用）
             public string Body = "";
         }
 
@@ -646,6 +728,13 @@ namespace ComicManager
                     ns.WriteTimeout = 120000;
                     var req = ReadRequest(ns);
                     if (req == null) return;
+
+                    // 封面是二进制，走不了 Route 的字符串通道，单独在这里出
+                    if (req.Method == "GET" && req.Path == "/api/cover")
+                    {
+                        WriteCover(ns, req);
+                        return;
+                    }
 
                     int code; string body, type;
                     Route(req, out code, out body, out type);
@@ -706,8 +795,116 @@ namespace ComicManager
             }
 
             var q = req.Path.IndexOf('?');
-            if (q >= 0) req.Path = req.Path.Substring(0, q);
+            if (q >= 0)
+            {
+                req.Query = req.Path.Substring(q);   // 带问号，交给 QueryValue 自己去处理
+                req.Path = req.Path.Substring(0, q);
+            }
             return req;
+        }
+
+        /// <summary>
+        /// 系列目录里的封面（刮削时下载下来的 cover.jpg）。
+        /// 页面是 http://127.0.0.1 起的，img 直接写 file:/// 会被同源策略挡掉，只能由这里吐字节。
+        /// 只认 cover.jpg / .png / .webp 三个名字，不按传入路径随便读文件。
+        /// </summary>
+        static void WriteCover(NetworkStream ns, Req req)
+        {
+            try
+            {
+                /* file=：单册封面 —— 包里第一张图。单本没有 cover.jpg，
+                   但每一册的封面本来就在包里，不用另外下载。 */
+                var file = QueryValue(req.Query, "file");
+                if (!string.IsNullOrEmpty(file)) { WriteFirstPage(ns, file); return; }
+
+                var dir = QueryValue(req.Query, "dir");
+                if (string.IsNullOrEmpty(dir)) { WriteResponse(ns, 404, "{}", "application/json; charset=utf-8"); return; }
+
+                string path = null;
+                foreach (var name in new[] { "cover.jpg", "cover.jpeg", "cover.png", "cover.webp" })
+                {
+                    var p = Path.Combine(dir, name);
+                    if (File.Exists(p)) { path = p; break; }
+                }
+                if (path == null) { WriteResponse(ns, 404, "{}", "application/json; charset=utf-8"); return; }
+
+                var bytes = File.ReadAllBytes(path);
+                var type = path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png"
+                         : path.EndsWith(".webp", StringComparison.OrdinalIgnoreCase) ? "image/webp"
+                         : "image/jpeg";
+                var head = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: " + type
+                    + "\r\nContent-Length: " + bytes.Length
+                    + "\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n");
+                ns.Write(head, 0, head.Length);
+                ns.Write(bytes, 0, bytes.Length);
+                ns.Flush();
+            }
+            catch (Exception ex) { Log("封面试读失败：" + ex.Message, "w"); }
+        }
+
+        static bool IsImageName(string name)
+        {
+            var n = (name ?? "").ToLowerInvariant();
+            return n.EndsWith(".jpg") || n.EndsWith(".jpeg") || n.EndsWith(".png")
+                || n.EndsWith(".webp") || n.EndsWith(".gif") || n.EndsWith(".bmp")
+                || n.EndsWith(".avif");
+        }
+
+        /// <summary>
+        /// 单册封面 = 包里的第一张图（cbz 的页序就是文件名序，第一张通常就是封面）。
+        /// 只读，不改包。只认 .cbz/.zip，别的路径一律不读 —— 这是本地服务，
+        /// 但也没理由让它变成任意文件读取器。
+        /// </summary>
+        static void WriteFirstPage(NetworkStream ns, string file)
+        {
+            var ext = (Path.GetExtension(file) ?? "").ToLowerInvariant();
+            if ((ext != ".cbz" && ext != ".zip") || !File.Exists(file))
+            {
+                WriteResponse(ns, 404, "{}", "application/json; charset=utf-8");
+                return;
+            }
+
+            byte[] bytes = null;
+            var type = "image/jpeg";
+            using (var fs = File.OpenRead(file))
+            using (var zip = new ZipArchive(fs, ZipArchiveMode.Read))
+            {
+                ZipArchiveEntry hit = null;
+                foreach (var e in zip.Entries)
+                {
+                    var n = e.FullName;
+                    if (n.IndexOf("__MACOSX", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                    var slash = n.LastIndexOf('/');
+                    if (slash >= 0 && n.Substring(slash + 1).StartsWith(".")) continue;   // ._xxx
+                    if (!IsImageName(n)) continue;
+                    if (hit == null || string.Compare(n, hit.FullName, StringComparison.OrdinalIgnoreCase) < 0)
+                        hit = e;
+                }
+                if (hit == null)
+                {
+                    WriteResponse(ns, 404, "{}", "application/json; charset=utf-8");
+                    return;
+                }
+                using (var s = hit.Open())
+                using (var ms = new MemoryStream())
+                {
+                    s.CopyTo(ms);
+                    bytes = ms.ToArray();
+                }
+                var hn = hit.FullName.ToLowerInvariant();
+                type = hn.EndsWith(".png") ? "image/png"
+                     : hn.EndsWith(".webp") ? "image/webp"
+                     : hn.EndsWith(".gif") ? "image/gif"
+                     : hn.EndsWith(".bmp") ? "image/bmp"
+                     : hn.EndsWith(".avif") ? "image/avif" : "image/jpeg";
+            }
+
+            var head = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: " + type
+                + "\r\nContent-Length: " + bytes.Length
+                + "\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n");
+            ns.Write(head, 0, head.Length);
+            ns.Write(bytes, 0, bytes.Length);
+            ns.Flush();
         }
 
         static void WriteResponse(NetworkStream ns, int code, string body, string type)
@@ -862,6 +1059,66 @@ namespace ComicManager
                     }));
                     return;
                 }
+                if (req.Path == "/api/kxx/test")
+                {
+                    body = MiniJson.Serialize(Guard(delegate
+                    {
+                        var b = MetaSources.NormalizeBase(Core.GetStr(data, "base", ""), "https://kxx.moe");
+                        var cookie = MetaSources.NormalizeCookie(Core.GetStr(data, "cookie", ""));
+                        if (cookie.Length == 0)
+                            return new Dictionary<string, object> { { "ok", false }, { "msg", "还没有填 Cookie" } };
+
+                        // 先请求一次搜索：未登录时会被 302 到 login.php，GetHtml 会直接返回错误原因
+                        var html = Net.GetHtml(b + "/list.php?s=" + Uri.EscapeDataString("福音"), 20000, cookie, b + "/");
+                        if (string.IsNullOrEmpty(html))
+                            return new Dictionary<string, object>
+                            {
+                                { "ok", false },
+                                { "msg", Net.LastError },
+                                { "cookies", MetaSources.CookieCount(cookie) },
+                                { "names", MetaSources.CookieNames(cookie) }
+                            };
+
+                        /* 光验证「能搜到」不够 —— 真正容易出错的是搜索列表与详情页的字段解析
+                           （列表是 JS 写进去的，详情页把多个字段塞在同一行）。
+                           顺手拉第一条详情，把识别结果回显，用户点一下就知道解析对不对。
+                           注意别再用正则从列表 HTML 里抠 /comic/N.htm —— 那只在页面注释里出现过。 */
+                        MetaSources.KxxBase = b;
+                        MetaSources.KxxCookie = cookie;
+                        var cands = MetaSources.Search("福音", new List<string> { MetaSources.Kxx }, null);
+                        if (cands == null || cands.Count == 0)
+                            return new Dictionary<string, object>
+                            {
+                                { "ok", true },
+                                { "msg", "能访问，但「福音」搜不到条目（Cookie 可能已失效，或列表模板变了）" },
+                                { "cookies", MetaSources.CookieCount(cookie) },
+                                { "names", MetaSources.CookieNames(cookie) }
+                            };
+
+                        var firstId = cands[0].Id;
+                        var one = MetaSources.Fetch(MetaSources.Kxx, firstId, null);
+                        var bits = new List<string>();
+                        if (one != null)
+                        {
+                            if (!string.IsNullOrEmpty(one.Series)) bits.Add("书名「" + one.Series + "」");
+                            if (!string.IsNullOrEmpty(one.Writer)) bits.Add("作者 " + one.Writer);
+                            bits.Add("地区 " + (string.IsNullOrEmpty(one.Region) ? "未识别" : one.Region));
+                            bits.Add("状态 " + (string.IsNullOrEmpty(one.Status) ? "未识别" : one.Status));
+                            bits.Add("年份 " + (string.IsNullOrEmpty(one.Year) ? "未识别" : one.Year));
+                            bits.Add("分类 " + (string.IsNullOrEmpty(one.Genre) ? "未识别" : one.Genre));
+                            bits.Add("简介 " + (string.IsNullOrEmpty(one.Summary) ? "站点这页不提供" : "已抓到"));
+                        }
+                        var msg = "已登录，搜索命中 " + cands.Count + " 条；第一条 #" + firstId + " 解析："
+                                + (bits.Count > 0 ? string.Join("，", bits.ToArray()) : "取不到");
+                        return new Dictionary<string, object>
+                        {
+                            { "ok", true }, { "msg", msg },
+                            { "cookies", MetaSources.CookieCount(cookie) },
+                            { "names", MetaSources.CookieNames(cookie) }
+                        };
+                    }));
+                    return;
+                }
                 if (req.Path == "/api/scrape/bangumi/auth/start")
                 {
                     body = MiniJson.Serialize(Guard(delegate
@@ -892,33 +1149,135 @@ namespace ComicManager
                             foreach (var c in direct) directRows.Add(Scrape.CandidateToJson(c));
                             return new Dictionary<string, object> { { "candidates", directRows.ToArray() } };
                         }
-                        var srcs = Core.GetList(data, "sources");
-                        if (srcs.Count == 0) srcs = MetaSources.All.ToList();
-                        var list = MetaSources.Search(term, srcs, delegate(string m) { Scrape.Log(m, "w"); });
+                        // 2.1.3：搜索结果只出 Bangumi 的条目。别的数据库照旧参与「补空」，
+                        // 但不再往候选列表里塞它们的同名条目 —— 多源混排时排序不可控，
+                        // 用户实际只想从 Bangumi 里挑一条。想直取别家条目就贴链接。
+                        /* source 指定了就只查这一个库：外部 id 那一栏的「抓取」是单库动作，
+                           把七个库的结果混在一起，用户点哪一行都得到同一批候选，分不清是谁的。 */
+                        var only = (Core.GetStr(data, "source", "") ?? "").Trim();
+                        var searchOnly = only.Length > 0 ? new List<string> { only }
+                                                         : new List<string> { MetaSources.Bangumi };
+                        var list = MetaSources.Search(term, searchOnly, delegate(string m) { Scrape.Log(m, "w"); });
                         var rows = new List<object>();
                         foreach (var c in list) rows.Add(Scrape.CandidateToJson(c));
                         return new Dictionary<string, object> { { "candidates", rows.ToArray() } };
                     }));
                     return;
                 }
+                /* 外部 id 那一栏的「预览」：按 id / 链接取回那一条，把**站上的标题**回给页面。
+                   目的只有一个 —— 让人一眼确认这个 id 是不是要的那本书。
+                   不去抓整页 HTML 的 <title>：有的源是 JSON 接口（AniList / MangaBaka），
+                   而 Fetch 解析出来的书名本来就是站点标题，还顺手把 id 规范化了。 */
+                if (req.Path == "/api/scrape/title")
+                {
+                    body = MiniJson.Serialize(Guard(delegate
+                    {
+                        var src = (Core.GetStr(data, "source", "") ?? "").Trim();
+                        var term = (Core.GetStr(data, "term", "") ?? "").Trim();
+                        if (src.Length == 0) return new Dictionary<string, object> { { "ok", false }, { "msg", "没说查哪个库" } };
+                        if (term.Length == 0) return new Dictionary<string, object> { { "ok", false }, { "msg", "先填 id 或链接" } };
+
+                        var id = term;
+                        if (MetaSources.LooksLikeUrl(term))
+                        {
+                            var one = MetaSources.SearchUrl(term, null).FirstOrDefault();
+                            if (one == null) return new Dictionary<string, object> { { "ok", false }, { "msg", "这个链接没有返回条目" } };
+                            id = one.Id; src = one.Source;   // 贴的是别家的链接就以它为准
+                        }
+                        else id = MetaSources.NormalizeId(src, term);
+
+                        var m = MetaSources.Fetch(src, id, null);
+                        if (m == null) return new Dictionary<string, object> { { "ok", false }, { "msg", "取不到条目，检查 id 或链接" } };
+                        /* 回填的 id 用「这个库真正认的写法」，不是用户粘进来的那串。
+                           MangaUpdates 的 API 数字 id 打不开站点（站点认短码 anfwmqg），
+                           以前把数字写回输入框，之后就再也点不开了。 */
+                        var canon = id;
+                        switch (src)
+                        {
+                            case MetaSources.Bangumi: if (!string.IsNullOrEmpty(m.BangumiId)) canon = m.BangumiId; break;
+                            case MetaSources.MangaUpdates: if (!string.IsNullOrEmpty(m.MangaUpdatesId)) canon = m.MangaUpdatesId; break;
+                            case MetaSources.MangaDex: if (!string.IsNullOrEmpty(m.MangaDexId)) canon = m.MangaDexId; break;
+                            case MetaSources.MangaBaka: if (!string.IsNullOrEmpty(m.MangaBakaId)) canon = m.MangaBakaId; break;
+                            case MetaSources.AniList: if (!string.IsNullOrEmpty(m.AniListId)) canon = m.AniListId; break;
+                            case MetaSources.Mal: if (!string.IsNullOrEmpty(m.MalId)) canon = m.MalId; break;
+                            case MetaSources.Kxx: if (!string.IsNullOrEmpty(m.KxxId)) canon = m.KxxId; break;
+                        }
+                        return new Dictionary<string, object>
+                        {
+                            { "ok", true }, { "title", m.Series ?? "" }, { "id", canon },
+                            { "source", src }, { "url", MetaSources.EntryUrl(src, canon) },
+                            { "year", m.Year ?? "" }, { "writer", m.Writer ?? "" }
+                        };
+                    }));
+                    return;
+                }
+
                 if (req.Path == "/api/scrape/fetch")
                 {
                     body = MiniJson.Serialize(Guard(delegate
                     {
                         var src = Core.GetStr(data, "source", "");
                         var id = Core.GetStr(data, "id", "");
+                        // 手填的可能是整条网址（或复制时带了标题）：先收成纯 id 再请求
+                        id = MetaSources.NormalizeId(src, id);
                         var term = Core.GetStr(data, "term", "");
                         var srcs = Core.GetList(data, "sources");
                         var log = new Action<string>(delegate(string m) { Scrape.Log(m, "i"); });
 
+                        // 页面把「系列里已记下的外部 id」一起送过来：有 id 的源直接按 id 取，
+                        // 不再拿标题去搜（标题搜不到 / 撞名时才需要人工锁定）
+                        var known = new Dictionary<string, string>();
+                        object rawIds;
+                        if (data.TryGetValue("ids", out rawIds))
+                        {
+                            var o = rawIds as Dictionary<string, object>;
+                            if (o != null)
+                                foreach (var kv in o)
+                                {
+                                    var v = (kv.Value as string ?? "").Trim();
+                                    if (v.Length > 0) known[kv.Key] = v;
+                                }
+                        }
+
                         Metadata meta;
                         if (Core.GetBool(data, "fillMissing", false))
                             meta = MetaSources.FetchMerged(src, id, term, srcs, log,
-                                                           !Core.GetBool(data, "looseCheck", false));
+                                                           !Core.GetBool(data, "looseCheck", false),
+                                                           Core.GetInt(data, "minScore", MetaSources.MatchScore),
+                                                           known);
                         else
                             meta = MetaSources.Fetch(src, id, log);
 
                         if (meta == null) return new Dictionary<string, object> { { "err", "这个来源没有返回详情" } };
+
+                        /* 单库抓取没人替它写这行；合并抓取的由 FetchMerged 在最前面写
+                           （排在 Api 这里会跑到所有补充日志后面，顺序就反了）。 */
+                        if (log != null && !Core.GetBool(data, "fillMissing", false))
+                            log("从 " + MetaSources.LabelOf(src) + " #" + id + " 取到《"
+                                + (meta.Series ?? "") + "》"
+                                + (MetaSources.BriefFields(meta).Length > 0
+                                   ? "：" + MetaSources.BriefFields(meta) : ""));
+
+                        /* 手填 id 的最后一道检查：这个 id 取回来的书名，和系列名是不是同一本。
+                           实测把 EVA 本体的 MangaDex id 填进「四格新世紀」，数据照样被抓了进来 ——
+                           错一个数字，后面所有字段都跟着错，而日志只写「补了 N 项」。
+                           只在单库直取时查（合并模式下 Series 来自主库，比的是主库名，没有意义）。 */
+                        var checkName = (Core.GetStr(data, "checkName", "") ?? "").Trim();
+                        if (checkName.Length > 0 && !Core.GetBool(data, "fillMissing", false)
+                            && !Core.GetBool(data, "force", false))
+                        {
+                            var sc = MetaSources.BestTitleScore(checkName, meta);
+                            var need = Core.GetInt(data, "minScore", MetaSources.MatchScore) / 100.0;
+                            if (sc + 0.001 < need)
+                                return new Dictionary<string, object>
+                                {
+                                    { "needConfirm", true },
+                                    { "title", meta.Series ?? "" },
+                                    { "score", Math.Round(sc * 100) },
+                                    { "msg", "这个 id 取回的是《" + (meta.Series ?? "") + "》，与《"
+                                             + checkName + "》只有 " + Math.Round(sc * 100) + "% 相似" }
+                                };
+                        }
 
                         var res = new Dictionary<string, object> { { "meta", Scrape.MetaToJson(meta) } };
 
@@ -940,6 +1299,10 @@ namespace ComicManager
                     }));
                     return;
                 }
+
+                // 「按源锁定」接口已撤：页面上换成「外部数据库 id」框，同一个用途，
+                // 而且 id 会写进 XML / series.json，跨次、跨重扫都还在。
+                // 旧的 scrape_pins 表不再读取，留着只是不让老配置里那段 JSON 报错。
 
                 // 「获取额外数据库 id」：对选中的、已经刮过的系列，拿原名 / 英文名去
                 // AniList / MAL / MangaBaka 反查 id，然后只把 id 补进包内 XML（别的字段不动）。
@@ -1036,10 +1399,41 @@ namespace ComicManager
                     return;
                 }
 
+                /* 页面算出来的结论（某次单库补充具体补了哪几项）也要进同一份日志 ——
+                   日志框只读后端的 Scrape.Logs，前端自己 toast 完就没了。 */
+                if (req.Path == "/api/log")
+                {
+                    var msg = (Core.GetStr(data, "msg", "") ?? "").Trim();
+                    if (msg.Length > 0) Scrape.Log(msg, "i");
+                    body = MiniJson.Serialize(new Dictionary<string, object> { { "ok", true } });
+                    return;
+                }
+
                 if (req.Path == "/api/reveal")
                 {
                     var path = Core.GetStr(data, "path", "");
                     body = MiniJson.Serialize(new Dictionary<string, object> { { "ok", Reveal(path) } });
+                    return;
+                }
+                /* 用默认浏览器打开一条链接：外部数据库 id 那一栏 Ctrl+点击库名时用。
+                   只放行 http/https —— 这个接口能把任意字符串交给 ShellExecute，
+                   不做限制等于给了页面一个「运行任意命令」的口子。 */
+                if (req.Path == "/api/open-url")
+                {
+                    var url = (Core.GetStr(data, "url", "") ?? "").Trim();
+                    bool ok = false;
+                    Uri u;
+                    if (Uri.TryCreate(url, UriKind.Absolute, out u)
+                        && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps))
+                    {
+                        try
+                        {
+                            System.Diagnostics.Process.Start(url);
+                            ok = true;
+                        }
+                        catch (Exception ex) { App.Dump("打开链接失败 " + url + "：" + ex.Message); }
+                    }
+                    body = MiniJson.Serialize(new Dictionary<string, object> { { "ok", ok } });
                     return;
                 }
                 if (req.Path == "/api/scrape/preview")
@@ -1096,6 +1490,8 @@ namespace ComicManager
                             OverwriteCover = Core.GetBool(data, "coverOverwrite", false),
                             CoverPick = Core.GetStr(data, "coverPick", "auto"),
                             CoverMaxWidth = Core.GetInt(data, "coverWidth", 800),
+                            // 外部 id 自动补：默认开，前端不再提供单独按钮
+                            WriteExternalIds = Core.GetBool(data, "extraIds", true),
                             KeepOriginal = true,      // 固定保留最原始那份，不给界面关
                             // 拆卷号 / 番外小数号：按目标服务器套预设值，不再由界面传
                             Meta = metaOpt
@@ -1142,7 +1538,13 @@ namespace ComicManager
                                         if (Core.GetBool(fd, "manual", false)) job.ManualFiles.Add(path);
                                     }
                                 }
-                                if (job.Files.Count > 0) jobs.Add(job);
+                                if (job.Files.Count > 0)
+                                {
+                                    // 外部 id 收成纯 id 再落盘：手填时常常粘的是整条网址，
+                                    // 原样写进 <MangaDexId> 就再也认不出来了
+                                    MetaSources.CleanIds(job.Meta);
+                                    jobs.Add(job);
+                                }
                             }
                         }
 

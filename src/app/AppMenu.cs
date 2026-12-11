@@ -94,6 +94,12 @@ namespace ComicManager
                 Of("清空日志(_L)", "scrape-clear-log", "clean")
             }));
 
+            tree.Add(Pair("重命名(_R)", new List<Item>
+            {
+                Of("重命名(_R)", "scrape-rename", "convert"),
+                Of("重命名 - 预览(_P)", "scrape-rename-preview", "eye")
+            }));
+
             tree.Add(Pair("输出(_O)", new List<Item>
             {
                 Of("更换输出目录(_D)…", "pick-out", "folder", "Ctrl+Shift+O"),

@@ -127,6 +127,8 @@ namespace ComicManager
                 case "scrape-write-group": GoPage("scrape"); Js("UI.writeGroup()"); break;
                 case "scrape-stop": Js("UI.stop()"); break;
                 case "scrape-open": GoPage("scrape"); Js("UI.openSelected()"); break;
+                case "scrape-rename": GoPage("scrape"); Js("UI.rename()"); break;
+                case "scrape-rename-preview": GoPage("scrape"); Js("UI.renamePreview()"); break;
                 case "scrape-clear-log": Js("UI.clearLog()"); break;
 
                 case "open-out": OpenFolder(GetCfgString("out")); break;

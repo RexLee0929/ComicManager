@@ -345,6 +345,11 @@ namespace ComicManager
             sb.Append("<ComicInfo xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\n");
             sb.Append("  <Title>").Append(Esc(it.Title.Length > 0 ? it.Title : it.Series)).Append("</Title>\n");
             sb.Append("  <Series>").Append(Esc(it.Series)).Append("</Series>\n");
+            /* KMOE Name：这一套书在 KMOE（原 Kxx.Moe）站上的名字。
+               转换时先把「原名」存进来 —— 目录名为了合法会变成 `EVA_…`，原名只在这里还留着。
+               刮削时若拿到站点书名，会优先用它搜索，省得再被下划线、冒号这些替换字符带偏。 */
+            if (!string.IsNullOrEmpty(it.Series))
+                sb.Append("  <KMOEName>").Append(Esc(it.Series)).Append("</KMOEName>\n");
             sb.Append("  <Number>").Append(number).Append("</Number>\n");
             sb.Append("  <Volume>").Append(vol).Append("</Volume>\n");
             sb.Append("  <PageCount>").Append(pageCount).Append("</PageCount>\n");
@@ -444,7 +449,13 @@ namespace ComicManager
                             Pages = pages.Count,
                             Vol = vol
                         };
-                        it.Series = useT2s ? Chinese.ToSimplified(SafeName(series, 120), true) : SafeName(series, 120);
+                        /* 系列名保留**原名**，不做合法化：`EVA:碇真嗣侦探日记` 里的冒号只是文件名不允许，
+                           元数据里没有这个限制。以前这里也过了一遍 SafeName，于是 `:` 变成 `_`，
+                           「EVA_碇真嗣侦探日记」被当成真名写进 ComicInfo，之后再也无法还原。
+                           目录名与文件名该合法化，那里各自还有一次 SafeName。 */
+                        it.Series = useT2s ? Chinese.ToSimplified(series ?? "", true).Trim()
+                                           : (series ?? "").Trim();
+                        if (it.Series.Length == 0) it.Series = "Unknown";
                         it.Label = (useT2s && t2sLabel) ? Chinese.ToSimplified(label, true) : label;
                         it.Title = useT2s ? Chinese.ToSimplified(meta.TryGetValue("title", out title) && title.Length > 0 ? title : series, true)
                                           : (meta.TryGetValue("title", out title) && title.Length > 0 ? title : series);

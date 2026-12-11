@@ -8,7 +8,7 @@
 
 - EPUB → CBZ：按 spine 取真实页序，图片字节原样拷贝，不重编码、不掉画质
 - 双服务器格式：Kavita（Volume 排序）/ Komga（Number 排序）/ 双兼容，可互转
-- 元数据刮削：Bangumi / MangaUpdates / MangaDex 三个来源任选，按系列匹配，查不到就手填
+- 元数据刮削：Bangumi 搜标题，七个来源按语言优先级补字段；可按条目 id 直取，查不到就手填
 - 写回方式：替换包内 ComicInfo.xml（图片不动，原文件可备份为 .bak）；系列目录必写 series.json（Kavita Custom 库按它读系列数据），封面可勾选下载
 - 阅读方向：刮削时按来源资料推断，写进 ComicInfo 的 Manga 字段；转换页不判方向
 - 繁转简：内置 OpenCC 词表，含假名的日文标题整条保留

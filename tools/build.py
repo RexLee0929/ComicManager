@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -49,7 +50,7 @@ VERSION = read_version()
 # 安装器的文件名必须带版本号（安装器设计规范 §一），
 # 且安装器 exe 本身就是发布产物，不再打 zip/7z 包
 SETUP_EXE = f"ComicManager-{VERSION}-setup.exe"
-SKIP_EXT = {".pdb", ".xml", ".zip"}
+SKIP_EXT = {".pdb", ".xml", ".zip", ".log"}
 # 运行时产生的文件绝不能进安装包：会把开发者本机的设置带给用户
 SKIP_NAMES = {"config.json", "error.log"}
 
@@ -161,14 +162,39 @@ def main() -> int:
     for src, rel in pairs:
         print(f"  {rel.as_posix():<44} {src.stat().st_size / 1024:>8.0f} KB")
 
-    # 产物统一复制进 artifacts/：整目录重建，旧版本的安装器不会残留
+    # 产物统一复制进 artifacts/：整目录重建，旧版本的安装器不会残留。
+    # 但 artifacts/ 也是「直接双击 exe 试跑」的目录，里面可能有 config.json /
+    # config.path / 日志 —— 整目录删掉会把用户的扫描范围、Cookie、按源锁定全清空
+    # （实测踩过：一次构建把当天刚配好的 Kxx Cookie 和 pins 一起删了）。
+    # 所以先把这些运行时文件挪到临时目录，复制完再放回去。
+    keep = []
     if ARTIFACTS.is_dir():
+        for p in ARTIFACTS.iterdir():
+            if p.is_file() and (p.name in ("config.json", "config.path")
+                                or p.suffix.lower() == ".log"):
+                keep.append(p)
+        stash = Path(tempfile.mkdtemp(prefix="cm-artifacts-"))
+        saved = []
+        for p in keep:
+            dst = stash / p.name
+            shutil.copy2(p, dst)
+            saved.append((dst, p.name))
         shutil.rmtree(ARTIFACTS, ignore_errors=True)
+    else:
+        saved = []
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     for src, rel in pairs:
         dst = ARTIFACTS / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
+    for src, name in saved:
+        try:
+            shutil.copy2(src, ARTIFACTS / name)
+        except Exception as ex:
+            print(f"  警告：{name} 没能放回 artifacts（{ex}）")
+    if saved:
+        print("已保留运行时文件：" + "、".join(n for _, n in saved))
+        shutil.rmtree(src.parent, ignore_errors=True)
     print(f"已复制到 {ARTIFACTS}")
 
     if not args.apply:

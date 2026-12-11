@@ -33,6 +33,12 @@ namespace ComicManager
         public string SeriesChinese = "";     // 中文译名
         public string SeriesOriginal = "";    // 原名（日文 / 韩文）
         public string SeriesEnglish = "";     // 英文名
+        /// <summary>
+        /// 罗马字名（日文读音转写）。很多库只有罗马字，没有真正的英文名 ——
+        /// 「Evangelion Yonkoma Zenshuu」这种写进 SeriesEnglish 会把「英文名」彻底写错。
+        /// 两者分开存，判定见 MetaSources.LooksRomaji。
+        /// </summary>
+        public string SeriesRomaji = "";
 
         // 卷 / 话
         public string Volume = "";
@@ -49,6 +55,10 @@ namespace ComicManager
         public string Publisher = "";
         public string Imprint = "";
 
+        // 出处与进度（ComicInfo 没有标准字段，写成自定义标签，服务器会忽略未知标签）
+        public string Region = "";            // 地区：国家的中文名，如「日本」「中国台湾」
+        public string Status = "";            // 更新状态：连载中 / 已完结
+
         // 人物
         public string Writer = "", Penciller = "", Inker = "", Colorist = "",
                       Letterer = "", CoverArtist = "", Editor = "", Translator = "";
@@ -57,7 +67,25 @@ namespace ComicManager
         public string Genre = "";             // 逗号分隔，两边都认
         public string Tags = "";              // 逗号分隔，Komga 进标签、Kavita 进 Tag
         public string Characters = "", Teams = "", Locations = "";
-        public string Web = "";               // 官方/资料页
+        public string Web = "";               // 系列级链接（各册共用）
+
+        /// <summary>
+        /// 这一册自己的条目页（Bangumi 单卷 subject、Kxx 单本页那种）。
+        ///
+        /// 以前它和系列链接挤在同一个 &lt;Web&gt; 里，后果是：写出去的 &lt;Web&gt; = 系列链接 + 本册链接，
+        /// 读回来分不清哪条是哪条 —— 扫一遍以后系列链接变成了「第一本的那一串」，
+        /// series.json 的 webLinks 也跟着带上某一卷的条目页（实测 183322 就是这么进来的）。
+        /// 现在各归各的：&lt;Web&gt; 只写系列级，本册单独的写 &lt;VolumeUrl&gt;。
+        /// </summary>
+        public string VolumeUrl = "";
+
+        /// <summary>
+        /// 这个系列最后一次被本程序刮削写入的时间（本地时间，yyyy-MM-dd HH:mm:ss）。
+        /// 界面上「已刮削」这个判断就靠它 —— 转换出来的包也有元数据（系列名、出版社），
+        /// 那是格式转换写的，不代表刮过；只有真正跑过一次刮削写入才会打上这个戳。
+        /// 老文件（这个字段还没加之前刮的）没有这个标签，回退看「有没有外部库 id / 刮削来源」。
+        /// </summary>
+        public string ScrapedAt = "";
 
         // 其它
         /// <summary>
@@ -73,6 +101,31 @@ namespace ComicManager
         // 外部数据库 id：Kavita 的「外部元数据」面板就是这几项。
         // 它们不是 ComicInfo 标准字段，写成独立标签（服务器会忽略未知标签）；
         // 同时 Notes 里再写一份 URL —— Kavita 是从备注里的链接解析这些 id 的。
+        /// <summary>
+        /// 站点自己的条目 id。存下来是为了「按 id 直接抓」——
+        /// 标题搜索在这个库搜不到（中文名对它没有意义）、或者撞到同名作品时，
+        /// 有 id 就不用再猜。分系列跟走，重扫自动带出来。
+        /// </summary>
+        public string BangumiId = "";
+        public string MangaUpdatesId = "";
+        /// <summary>
+        /// MangaUpdates 的规范地址是 /series/&lt;短码&gt;/&lt;slug&gt;，只带短码也能跳（301 到带 slug 的），
+        /// 但写进系列链接里的应当是那条最终地址 —— 用户点开时地址栏不该再跳一次。
+        /// 短码仍然是 id，slug 单独存，不混进 id 字段。
+        /// </summary>
+        public string MangaUpdatesSlug = "";
+        public string MangaDexId = "";
+        public string KxxId = "";
+
+        /// <summary>
+        /// 这套书在 KMOE 上的名字（站名，含 `:`、`・` 这类文件名不接受的字符）。
+        ///
+        /// 为什么要单独存：转换时目录名必须合法化（`EVA:碇真嗣侦探日记` → `EVA_碇真嗣侦探日记`），
+        /// 原名就丢了；而 KMOE 站内搜索按原名才搜得准。所以原名单独留一份，
+        /// 搜索时优先用它（见 MetaSources.SearchNames）。
+        /// </summary>
+        public string KmoeName = "";
+
         public string AniListId = "";
         public string MalId = "";
         public string MangaBakaId = "";
@@ -98,6 +151,8 @@ namespace ComicManager
         public string CoverUrl = "";          // 默认封面（中文版优先，没有就是原版）
         public string CoverUrlZh = "";        // 中文版封面（MangaDex 按 locale 给）
         public string CoverUrlOriginal = "";  // 原始版（日文/原版）
+        /// <summary>按语言记的全部封面："zh-Hans=url|ja=url|en=url"。设置里的「图片语言」靠它挑。</summary>
+        public string CoverUrls = "";
 
         public Metadata Clone()
         {
@@ -107,25 +162,68 @@ namespace ComicManager
         /// <summary>把一份数据里「空着的」字段用另一份补上（已有值不覆盖）。</summary>
         public void FillFrom(Metadata other)
         {
+            FillFrom(other, false, null);
+        }
+
+        /// <summary>
+        /// 补空 + 可选的「中文覆盖非中文」。
+        ///
+        /// 为什么需要后一条：Bangumi 是主库，其他库只该补空。但实测有两种情况它是空的或者错的：
+        /// 主库把系列名填成了拉丁字母（「Evangelion」），或者主库压根没有简介 / 类型，
+        /// 而另一个中文库有。这时候「有值就不动」等于把唯一的正确内容挡在门外。
+        /// 所以只在**已有值不是中文、新值含中文**时替换，且绝不动原名（日文原名本来就该是日文）
+        /// 与英文名（那个字段的定义就是英文名）。
+        /// </summary>
+        public void FillFrom(Metadata other, bool upgradeNonChinese, List<string> upgraded)
+        {
             if (other == null) return;
-            Fill(ref Series, other.Series); Fill(ref SeriesSort, other.SeriesSort);
-            Fill(ref LocalizedSeries, other.LocalizedSeries);
-            Fill(ref SeriesChinese, other.SeriesChinese);
-            Fill(ref SeriesOriginal, other.SeriesOriginal);
-            Fill(ref SeriesEnglish, other.SeriesEnglish);
+            Zh(ref Series, other.Series, "系列名", upgradeNonChinese, upgraded);
+            Fill(ref SeriesSort, other.SeriesSort);
+            Zh(ref LocalizedSeries, other.LocalizedSeries, "系列名（本地化）", upgradeNonChinese, upgraded);
+            Zh(ref SeriesChinese, other.SeriesChinese, "中文名", upgradeNonChinese, upgraded);
+            Fill(ref SeriesOriginal, other.SeriesOriginal);      // 原名必须保持原语言
+            Fill(ref SeriesEnglish, other.SeriesEnglish);        // 英文名字段定义就是英文
+            Fill(ref SeriesRomaji, other.SeriesRomaji);
             Fill(ref Volume, other.Volume); Fill(ref Number, other.Number); Fill(ref Count, other.Count);
-            Fill(ref Title, other.Title); Fill(ref Summary, other.Summary);
+            Zh(ref Title, other.Title, "单册标题", upgradeNonChinese, upgraded);
+            Zh(ref Summary, other.Summary, "简介", upgradeNonChinese, upgraded);
             Fill(ref Year, other.Year); Fill(ref Month, other.Month); Fill(ref Day, other.Day);
-            Fill(ref Publisher, other.Publisher); Fill(ref Imprint, other.Imprint);
+            Zh(ref Publisher, other.Publisher, "出版社", upgradeNonChinese, upgraded);
+            Zh(ref Imprint, other.Imprint, "品牌", upgradeNonChinese, upgraded);
+            Zh(ref Region, other.Region, "地区", upgradeNonChinese, upgraded);
+            Zh(ref Status, other.Status, "更新状态", upgradeNonChinese, upgraded);
             Fill(ref Writer, other.Writer); Fill(ref Penciller, other.Penciller); Fill(ref Inker, other.Inker);
             Fill(ref Colorist, other.Colorist); Fill(ref Letterer, other.Letterer);
             Fill(ref CoverArtist, other.CoverArtist); Fill(ref Editor, other.Editor); Fill(ref Translator, other.Translator);
-            Fill(ref Genre, other.Genre); Fill(ref Tags, other.Tags);
-            Fill(ref Characters, other.Characters); Fill(ref Teams, other.Teams); Fill(ref Locations, other.Locations);
+            Zh(ref Genre, other.Genre, "类型", upgradeNonChinese, upgraded);
+            Zh(ref Tags, other.Tags, "标签", upgradeNonChinese, upgraded);
+            Zh(ref Characters, other.Characters, "人物", upgradeNonChinese, upgraded);
+            Fill(ref Teams, other.Teams); Zh(ref Locations, other.Locations, "地点", upgradeNonChinese, upgraded);
             Fill(ref Web, other.Web);
+            /* 链接取并集：主库只给条目页，补充库还有各自的条目页。只留第一条的话，
+               刮削完表单里只剩 Bangumi 那一条，写出去却有四五条 —— 之后重新选中系列看
+               「对比」，会莫名其妙显示链接要变（其实什么都没动）。 */
+            if (!string.IsNullOrEmpty(other.Web))
+            {
+                var have = ComicInfo.SplitWebLinks(Web);
+                var added = false;
+                foreach (var one in ComicInfo.SplitWebLinks(other.Web))
+                {
+                    var dup = false;
+                    foreach (var h in have)
+                        if (string.Equals(h, one, StringComparison.OrdinalIgnoreCase)) { dup = true; break; }
+                    if (!dup) { have.Add(one); added = true; }
+                }
+                if (added) Web = string.Join(", ", have.ToArray());
+            }
+            Fill(ref VolumeUrl, other.VolumeUrl);
             Fill(ref LanguageISO, other.LanguageISO); Fill(ref AgeRating, other.AgeRating);
             Fill(ref Format, other.Format); Fill(ref Manga, other.Manga); Fill(ref GTIN, other.GTIN);
             Fill(ref AniListId, other.AniListId); Fill(ref MalId, other.MalId);
+            Fill(ref BangumiId, other.BangumiId); Fill(ref MangaUpdatesId, other.MangaUpdatesId);
+            Fill(ref MangaUpdatesSlug, other.MangaUpdatesSlug);
+            Fill(ref MangaDexId, other.MangaDexId); Fill(ref KxxId, other.KxxId);
+            Fill(ref KmoeName, other.KmoeName);
             Fill(ref MangaBakaId, other.MangaBakaId); Fill(ref HardcoverId, other.HardcoverId);
             Fill(ref ComicVineId, other.ComicVineId); Fill(ref MetronId, other.MetronId);
             Fill(ref ComicBookRoundupId, other.ComicBookRoundupId);
@@ -136,12 +234,89 @@ namespace ComicManager
             Fill(ref CoverUrl, other.CoverUrl);
             Fill(ref CoverUrlZh, other.CoverUrlZh);
             Fill(ref CoverUrlOriginal, other.CoverUrlOriginal);
+            Fill(ref CoverUrls, other.CoverUrls);
             Fill(ref SourceName, other.SourceName); Fill(ref SourceId, other.SourceId); Fill(ref SourceUrl, other.SourceUrl);
+            Fill(ref ScrapedAt, other.ScrapedAt);
+
+            /* 品牌与出版社完全相同时只留一份：Bangumi 有些条目把社名填进「レーベル」，
+               两个字段都写进去，界面上就是同一个名字出现两遍，看着像抓错了。 */
+            if (!string.IsNullOrEmpty(Imprint) && !string.IsNullOrEmpty(Publisher)
+                && string.Equals(Imprint.Trim(), Publisher.Trim(), StringComparison.OrdinalIgnoreCase))
+                Imprint = "";
+        }
+
+        /// <summary>
+        /// 「未知 / 不明 / N/A」这类占位词。来源站缺这一项时常直接这么写，
+        /// 写进文件在服务器上显示的也是「未知」，跟留空一样没用 —— 还会把下次真抓到的值挡住。
+        /// </summary>
+        public static bool IsPlaceholderValue(string v)
+        {
+            var t = (v ?? "").Trim();
+            if (t.Length == 0) return false;
+            switch (t.ToLowerInvariant())
+            {
+                case "未知": case "不明": case "不详": case "不詳": case "未詳": case "待定": case "未定":
+                case "n/a": case "na": case "unknown": case "none": case "null":
+                case "-": case "--": case "—": case "?": case "??":
+                    return true;
+            }
+            return false;
         }
 
         static void Fill(ref string field, string value)
         {
+            if (IsPlaceholderValue(value)) return;
             if (string.IsNullOrEmpty(field) && !string.IsNullOrEmpty(value)) field = value;
+        }
+
+        /// <summary>
+        /// 空着就补；打开 upgrade 时，已有值不是中文而新值含中文，也换掉（记进 upgraded 供日志用）。
+        /// 换的前提是两边不同 —— 「繁体 vs 简体」这种差异不在这里处理（那是 Norm 的事）。
+        /// </summary>
+        static void Zh(ref string field, string value, string label, bool upgrade, List<string> upgraded)
+        {
+            if (string.IsNullOrEmpty(value) || IsPlaceholderValue(value)) return;
+            if (string.IsNullOrEmpty(field)) { field = value; return; }
+            if (!upgrade) return;
+            if (string.Equals(field.Trim(), value.Trim(), StringComparison.Ordinal)) return;
+            /* 「中文」不能只看有没有汉字：日文简介「…友達なんて、しょせんは…」里全是汉字，
+               以前会被当成中文，于是 Bangumi 的日文简介永远换不掉、还会反过来覆盖别家给的中文。
+               现在按假名/谚文比例判。 */
+            if (!HasChinese(value) || IsCjkNonChinese(value)) return;   // 新值本身不是中文
+            if (HasChinese(field) && !IsCjkNonChinese(field)) return;   // 已有值是真中文，不动
+            field = value;
+            if (upgraded != null) upgraded.Add(label);
+        }
+
+        /// <summary>含汉字。用来判「这一项算不算中文」——日文汉字也会命中，所以只在「非中→中」时用。</summary>
+        public static bool HasChinese(string s)
+        {
+            return !string.IsNullOrEmpty(s) && Regex.IsMatch(s, "[\u4e00-\u9fa5]");
+        }
+
+        /// <summary>
+        /// 是不是「有汉字但其实不是中文」——日文或韩文。
+        ///
+        /// 不能只看假名数量：中文书名里夹片假名很常见（「福音战士的エヴァ机体设定集」），
+        /// 那种只有两三个片假名，按比例算容易被误判成日文。
+        /// 所以主判据是**平假名**：中文里几乎不会出现平假名，出现两个以上基本就是日文。
+        /// 只有片假名时门槛抬到 6 个，并要求占到汉字的一半。
+        /// </summary>
+        public static bool IsCjkNonChinese(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            int han = 0, hira = 0, kata = 0, hangeul = 0;
+            foreach (var ch in s)
+            {
+                int c = ch;
+                if (c >= 0x4E00 && c <= 0x9FFF) han++;
+                else if (c >= 0x3040 && c <= 0x309F) hira++;
+                else if (c >= 0x30A0 && c <= 0x30FF) kata++;
+                else if (c >= 0xAC00 && c <= 0xD7A3) hangeul++;
+            }
+            if (hangeul > 0 && hangeul * 3 >= han + hangeul) return true;
+            if (hira >= 2 && hira * 3 >= han) return true;
+            return kata >= 6 && kata * 2 >= han;
         }
     }
 
@@ -432,6 +607,7 @@ namespace ComicManager
             Tag(sb, "SeriesChinese", data.SeriesChinese);
             Tag(sb, "SeriesOriginal", data.SeriesOriginal);
             Tag(sb, "SeriesEnglish", data.SeriesEnglish);
+            Tag(sb, "SeriesRomaji", data.SeriesRomaji);
             Tag(sb, "Title", data.Title);
             Tag(sb, "Number", data.Number);
             Tag(sb, "Count", data.Count);
@@ -452,6 +628,10 @@ namespace ComicManager
             Tag(sb, "Translator", data.Translator);
             Tag(sb, "Publisher", data.Publisher);
             Tag(sb, "Imprint", data.Imprint);
+            // 地区 / 更新状态：非 ComicInfo 标准字段，自建标签。Kavita / Komga 读 XML 会忽略
+            // 不认识的标签，所以写出去不影响入库；本程序回读时能拿回来。
+            Tag(sb, "Region", data.Region);
+            Tag(sb, "Status", data.Status);
             Tag(sb, "Genre", data.Genre);
             Tag(sb, "Tags", data.Tags);
             Tag(sb, "Web", BuildWeb(data, opt.WebSep));
@@ -470,12 +650,24 @@ namespace ComicManager
             Tag(sb, "Format", data.Format);
             Tag(sb, "GTIN", data.GTIN);
             Tag(sb, "AniListId", data.AniListId);
+            Tag(sb, "BangumiId", data.BangumiId);
+            Tag(sb, "MangaUpdatesId", data.MangaUpdatesId);
+            Tag(sb, "MangaUpdatesSlug", data.MangaUpdatesSlug);
+            Tag(sb, "MangaDexId", data.MangaDexId);
+            Tag(sb, "KxxId", data.KxxId);
+            Tag(sb, "KMOEName", data.KmoeName);
+            Tag(sb, "VolumeUrl", data.VolumeUrl);
             Tag(sb, "MalId", data.MalId);
             Tag(sb, "MangaBakaId", data.MangaBakaId);
             Tag(sb, "HardcoverId", data.HardcoverId);
             Tag(sb, "ComicVineId", data.ComicVineId);
             Tag(sb, "MetronId", data.MetronId);
             Tag(sb, "ComicBookRoundupId", data.ComicBookRoundupId);
+            /* 刮削时间戳：只由本程序在写入时打，用来判断「这个系列到底刮过没有」。
+               为什么不看「有没有元数据」——转换出来的包也有 Series / Publisher，
+               那是转换时写的，不代表刮过。这个标签只在真写入元数据时才会出现。
+               没有外部 id 的系列（比如只刮到简介）也照样打，所以它比「有没有 id」更可靠。 */
+            Tag(sb, "ScrapedAt", data.ScrapedAt);
             Tag(sb, "Notes", BuildNotes(data));
 
             sb.Append("</ComicInfo>");
@@ -495,13 +687,34 @@ namespace ComicManager
         static string BuildWeb(Metadata m, string sep)
         {
             var parts = new List<string>();
+            // 外部库条目页在前（Bangumi 第一），再是各册自带的链接；
             // m.Web 里可能本来是好几条（读回来时用空格拼的），先摊平再按目标分隔符重拼，
             // 否则「a b,id1」这种混合格式在 Kavita 里会把 "a b" 当成一条链接
-            foreach (var one in SplitWebLinks(m.Web))
-                if (!parts.Contains(one)) parts.Add(one);
             foreach (var kv in ExternalLinks(m))
                 if (!parts.Contains(kv.Value)) parts.Add(kv.Value);
+            /* 库条目页只由 id 决定：用户把某个库的 id 删了，那条链接就该跟着消失。
+               这里把「没有 id 支撑的库链接」丢掉 —— 否则删了 id 之后旧链接还赖在 <Web> 里，
+               看上去像没删干净；而手动贴的站外链接（豆瓣、出版社页面…）照样保留。 */
+            foreach (var one in SplitWebLinks(m.Web))
+            {
+                if (IsDbEntryLink(one) && !parts.Contains(one)) continue;
+                if (!parts.Contains(one)) parts.Add(one);
+            }
             return string.Join(string.IsNullOrEmpty(sep) ? " " : sep, parts.ToArray());
+        }
+
+        /// <summary>这条链接是不是某个外部库的条目页（由 id 生成，id 删了就不该留在 Web 里）。</summary>
+        static bool IsDbEntryLink(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return false;
+            if (IsExternalLink(url)) return true;
+            foreach (var p in new[]
+            {
+                "bgm.tv/subject/", "bangumi.tv/subject/", "mangaupdates.com/series/",
+                "mangadex.org/title/", "kzo.moe/c/", "kxx.moe/c/"
+            })
+                if (url.IndexOf(p, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            return false;
         }
 
         /// <summary>
@@ -547,17 +760,42 @@ namespace ComicManager
         static string BuildNotes(Metadata m)
         {
             var parts = new List<string>();
-            if (!string.IsNullOrEmpty(m.Notes)) parts.Add(m.Notes.Trim());
+            var body = string.IsNullOrEmpty(m.Notes) ? "" : StripProgramTail(m.Notes, out _, out _, out _);
+            if (body.Length > 0) parts.Add(body);
             if (!string.IsNullOrEmpty(m.SourceName) && !string.IsNullOrEmpty(m.SourceId))
                 parts.Add("Source: " + m.SourceName + " #" + m.SourceId);
             else if (!string.IsNullOrEmpty(m.SourceName))
                 parts.Add("Source: " + m.SourceName);
-            if (!string.IsNullOrEmpty(m.SourceUrl)) parts.Add(m.SourceUrl.Trim());
 
-            foreach (var kv in ExternalLinks(m))
+            var links = ExternalLinks(m);
+            /* 来源页地址如果就是下面那条外部库链接，就不要再单独列一遍 ——
+               以前写完是「Source: Bangumi | https://bgm.tv/subject/1 | Bangumi: https://bgm.tv/subject/1」，
+               同一串地址在备注里出现两次。 */
+            var src = (m.SourceUrl ?? "").Trim();
+            if (src.Length > 0)
+            {
+                bool dup = false;
+                foreach (var kv in links)
+                    if (string.Equals(kv.Value, src, StringComparison.OrdinalIgnoreCase)) { dup = true; break; }
+                if (!dup) parts.Add(src);
+            }
+
+            foreach (var kv in links)
             {
                 var line = kv.Key + ": " + kv.Value;
-                if (!parts.Contains(line)) parts.Add(line);
+                if (parts.Contains(line)) continue;
+                /* 同一个库已经有了一条（可能是用户自己写的、也可能上一轮留下的写法不同），
+                   就不再追加 —— 否则同一份备注里会出现两行 Bangumi。 */
+                bool dup = false;
+                foreach (var one in parts)
+                {
+                    if (one.StartsWith(kv.Key + ":", StringComparison.OrdinalIgnoreCase)) { dup = true; break; }
+                    /* KMOE 以前写作 Kxx.Moe：老包里那行还在（又没落在末尾、没被剥掉）时
+                       别再补一条新的，否则同一份备注里同一个库出现两次 */
+                    if (kv.Key == "KMOE" && one.StartsWith("Kxx.Moe:", StringComparison.OrdinalIgnoreCase))
+                    { dup = true; break; }
+                }
+                if (!dup) parts.Add(line);
             }
             return string.Join(" | ", parts.ToArray());
         }
@@ -570,6 +808,21 @@ namespace ComicManager
         {
             var list = new List<KeyValuePair<string, string>>();
             if (m == null) return list;
+            /* Bangumi 排第一：它是主库，系列链接里第一条就该是它 ——
+               Kavita 的「External Metadata」和界面上点开系列看到的第一条都吃这个顺序。 */
+            AddLink(list, "Bangumi", m.BangumiId, MetaSources.WebBase + "/subject/");
+            /* 带 slug 才是站上的规范地址；没抓到 slug 时退回只有短码的形式（会 301 过去） */
+            if (!string.IsNullOrEmpty((m.MangaUpdatesId ?? "").Trim()))
+            {
+                var mu = "https://www.mangaupdates.com/series/" + m.MangaUpdatesId.Trim();
+                var slug = (m.MangaUpdatesSlug ?? "").Trim().Trim('/');
+                if (slug.Length > 0) mu += "/" + slug;
+                list.Add(new KeyValuePair<string, string>("MangaUpdates", mu));
+            }
+            AddLink(list, "MangaDex", m.MangaDexId, "https://mangadex.org/title/");
+            if (!string.IsNullOrEmpty((m.KxxId ?? "").Trim()))
+                list.Add(new KeyValuePair<string, string>("KMOE",
+                          MetaSources.KxxBase + "/c/" + m.KxxId.Trim() + ".htm"));
             AddLink(list, "AniList", m.AniListId, "https://anilist.co/manga/");
             AddLink(list, "MAL", m.MalId, "https://myanimelist.net/manga/");
             AddLink(list, "MangaBaka", m.MangaBakaId, "https://mangabaka.org/manga/");
@@ -615,6 +868,7 @@ namespace ComicManager
         /// <summary>外部 id 的字段名 → 取值器：解析、补写、回读三处共用。</summary>
         public static readonly string[] ExternalIdFields =
         {
+            "BangumiId", "MangaUpdatesId", "MangaDexId", "KxxId",
             "AniListId", "MalId", "MangaBakaId", "HardcoverId",
             "ComicVineId", "MetronId", "ComicBookRoundupId"
         };
@@ -623,6 +877,11 @@ namespace ComicManager
         public static void ScanExternalLinks(string text, Metadata m)
         {
             if (string.IsNullOrEmpty(text) || m == null) return;
+            Grab(text, @"bgm\.tv/subject/(\d+)", ref m.BangumiId);
+            Grab(text, @"mangaupdates\.com/series/([^/\s""'<>,]+)", ref m.MangaUpdatesId);
+            Grab(text, @"mangaupdates\.com/series/[^/\s""'<>,]+/([^/\s""'<>,?#]+)", ref m.MangaUpdatesSlug);
+            Grab(text, @"mangadex\.org/title/([0-9a-fA-F\-]{36})", ref m.MangaDexId);
+            Grab(text, @"(?:kzo|kxx)\.moe/c/(\d+)\.htm", ref m.KxxId);
             Grab(text, @"anilist\.co/manga/(\d+)", ref m.AniListId);
             Grab(text, @"myanimelist\.net/manga/(\d+)", ref m.MalId);
             Grab(text, @"mangabaka\.(?:org|dev)/manga/(\d+)", ref m.MangaBakaId);
@@ -650,46 +909,99 @@ namespace ComicManager
         public static void SplitNotes(string notes, out string body, out string sourceName,
                                       out string sourceId, out string sourceUrl)
         {
-            body = (notes ?? "").Trim();
+            body = StripProgramTail(notes, out sourceName, out sourceId, out sourceUrl);
+        }
+
+        /// <summary>程序写进备注里的外部库链接行，形如 `Bangumi: https://bgm.tv/subject/1`。</summary>
+        static readonly string[] LinkLabels =
+        {
+            "Bangumi", "MangaUpdates", "MangaDex", "KMOE", "Kxx.Moe", "AniList", "MAL",
+            "MangaBaka", "Hardcover", "ComicVine", "Metron", "Comic Book Roundup"
+        };
+
+        static bool IsLinkLine(string seg)
+        {
+            foreach (var name in LinkLabels)
+            {
+                if (!seg.StartsWith(name + ":", StringComparison.OrdinalIgnoreCase)) continue;
+                var rest = seg.Substring(name.Length + 1).Trim();
+                if (rest.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>一条裸 URL，且指向我们写的那几个外部库（用户自己贴的别的网址不动）。</summary>
+        static bool IsBareDbUrl(string seg)
+        {
+            if (!seg.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return false;
+            if (seg.IndexOf(' ') > 0) return false;
+            foreach (var host in new[]
+            {
+                "bgm.tv/", "mangaupdates.com/", "mangadex.org/", "kzo.moe/", "kxx.moe/",
+                "anilist.co/", "myanimelist.net/", "mangabaka.org/", "mangabaka.dev/",
+                "hardcover.app/", "comicvine.gamespot.com/", "metron.cloud/", "comicbookroundup.com/"
+            })
+                if (seg.IndexOf(host, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// 从备注末尾剥掉程序追加的那几段，返回用户自己写的内容。
+        ///
+        /// 以前只认 `Source:` 这个标记，可「来源名」为空时 BuildNotes 根本不写那一行 ——
+        /// 于是整串被当成用户备注，下次写入再接一遍，实测备注长成
+        /// `Bangumi: … | Kxx.Moe: … | Bangumi: … | Kxx.Moe: …`，刮一次多一行。
+        /// 现在按「尾巴的形状」认：外部库链接行、指向外部库的裸链接、Source 行，
+        /// 从末尾连续剥，碰到用户自己的文字就停。
+        /// </summary>
+        static string StripProgramTail(string notes, out string sourceName,
+                                       out string sourceId, out string sourceUrl)
+        {
             sourceName = ""; sourceId = ""; sourceUrl = "";
-
             var parts = (notes ?? "").Split(new[] { " | " }, StringSplitOptions.None);
-            int cut = -1;
-            for (int i = 0; i < parts.Length; i++)
-            {
-                if (parts[i].TrimStart().StartsWith("Source:", StringComparison.OrdinalIgnoreCase))
-                { cut = i; break; }
-            }
-            if (cut < 0) return;   // 没有程序写的尾巴，原样当用户内容
 
-            var rest = parts[cut].Trim().Substring("Source:".Length).Trim();
-            int hash = rest.LastIndexOf('#');
-            if (hash > 0)
+            int end = parts.Length;
+            while (end > 0)
             {
-                sourceName = rest.Substring(0, hash).Trim();
-                sourceId = rest.Substring(hash + 1).Trim();
+                var seg = parts[end - 1].Trim();
+                if (seg.Length == 0) { end--; continue; }                      // 「 | 」留下空段
+                if (seg.StartsWith("Source:", StringComparison.OrdinalIgnoreCase)) break;
+                if (IsLinkLine(seg) || IsBareDbUrl(seg)) { end--; continue; }
+                break;
             }
-            else sourceName = rest;
+
+            if (end > 0)
+            {
+                var seg = parts[end - 1].Trim();
+                if (seg.StartsWith("Source:", StringComparison.OrdinalIgnoreCase))
+                {
+                    var rest = seg.Substring("Source:".Length).Trim();
+                    int hash = rest.LastIndexOf('#');
+                    if (hash > 0)
+                    {
+                        sourceName = rest.Substring(0, hash).Trim();
+                        sourceId = rest.Substring(hash + 1).Trim();
+                    }
+                    else sourceName = rest;
+                    end--;
+                }
+            }
+
+            /* sourceUrl 取被剥掉那一段里的第一条链接（BuildNotes 里 Source 后面紧跟的就是它） */
+            for (int i = end; i < parts.Length; i++)
+            {
+                var seg = parts[i].Trim();
+                if (seg.StartsWith("http", StringComparison.OrdinalIgnoreCase)) { sourceUrl = seg; break; }
+            }
 
             var keep = new List<string>();
-            for (int i = 0; i < parts.Length; i++)
-            {
-                if (i == cut) continue;
-                if (i > cut)
-                {
-                    var seg = parts[i].Trim();
-                    if (sourceUrl.Length == 0 &&
-                        seg.StartsWith("http", StringComparison.OrdinalIgnoreCase)) sourceUrl = seg;
-                    continue;      // 尾巴里除了 URL 都不留
-                }
-                keep.Add(parts[i]);
-            }
-            body = string.Join(" | ", keep.ToArray()).Trim();
+            for (int i = 0; i < end; i++) keep.Add(parts[i]);
+            return string.Join(" | ", keep.ToArray()).Trim();
         }
 
         static void Tag(StringBuilder sb, string name, string value)
         {
-            if (string.IsNullOrEmpty(value)) return;
+            if (string.IsNullOrEmpty(value) || Metadata.IsPlaceholderValue(value)) return;
             var v = Clean(value);
             if (v.Length == 0) return;
             sb.Append("  <").Append(name).Append(">").Append(v)
@@ -984,6 +1296,7 @@ namespace ComicManager
                     case "SeriesChinese": case "ChineseSeries": m.SeriesChinese = v; break;
                     case "SeriesOriginal": case "OriginalSeries": m.SeriesOriginal = v; break;
                     case "SeriesEnglish": case "EnglishSeries": m.SeriesEnglish = v; break;
+                    case "SeriesRomaji": m.SeriesRomaji = v; break;
                     case "Volume": m.Volume = v; break;
                     case "Number": m.Number = v; break;
                     case "Count": m.Count = v; break;
@@ -994,7 +1307,9 @@ namespace ComicManager
                     case "Day": m.Day = v; break;
                     case "PageCount": m.PageCount = v; break;
                     case "Publisher": m.Publisher = v; break;
-                    case "Imprint": m.Imprint = v; break;
+                    case "Imprint": m.Imprint = Metadata.IsPlaceholderValue(v) ? "" : v; break;
+                    case "Region": m.Region = v; break;
+                    case "Status": m.Status = v; break;
                     case "Writer": m.Writer = v; break;
                     case "Penciller": m.Penciller = v; break;
                     case "Inker": m.Inker = v; break;
@@ -1039,6 +1354,14 @@ namespace ComicManager
                     case "Format": m.Format = v; break;
                     case "GTIN": m.GTIN = v; break;
                     case "AniListId": m.AniListId = v; break;
+                    case "BangumiId": m.BangumiId = v; break;
+                    case "MangaUpdatesId": m.MangaUpdatesId = v; break;
+                    case "MangaUpdatesSlug": m.MangaUpdatesSlug = v; break;
+                    case "MangaDexId": m.MangaDexId = v; break;
+                    case "KxxId": m.KxxId = v; break;
+                    case "KMOEName": case "KmoéName": case "KmoeName": m.KmoeName = v; break;
+                    case "VolumeUrl": m.VolumeUrl = v; break;
+                    case "ScrapedAt": m.ScrapedAt = v; break;
                     case "MalId": case "MALId": m.MalId = v; break;
                     case "MangaBakaId": m.MangaBakaId = v; break;
                     case "HardcoverId": m.HardcoverId = v; break;
@@ -1119,6 +1442,11 @@ namespace ComicManager
                 {"year", ParseYear(m.Year)}
             };
             if (!string.IsNullOrEmpty(m.SeriesSort)) o["name_sort"] = m.SeriesSort;
+            // Komga 会忽略不认识的键；留着只为我们自己下次读取（按 id 直接抓）
+            var ids = ExternalIdsObject(m);
+            if (ids.Count > 0) o["externalIds"] = ids;
+            // KMOE 站名：Komga 不认这个键，留着只给我们自己读回（搜索时优先用它）
+            Put(o, "kmoeName", m.KmoeName);
             return MiniJson.Serialize(o);
         }
 
@@ -1148,6 +1476,15 @@ namespace ComicManager
             var links = WebLinks(m);
             if (links.Count > 0) o["webLinks"] = links;
 
+            // 外部 id 单独留一份：ComicInfo 里的标签只在包内，系列一旦被移动/重打包就丢；
+            // 而「按 id 直接抓」恰恰是最需要跨次生效的东西（标题搜不到时只能靠它）。
+            var ids = ExternalIdsObject(m);
+            if (ids.Count > 0) o["externalIds"] = ids;
+
+            // KMOE 站名（原名）：目录名为了合法会被改成下划线，原名只在这里还留着；
+            // 刮削时会优先拿它去搜 KMOE
+            Put(o, "kmoeName", m.KmoeName);
+
             var total = TotalBooks(m, totalIssues);
             if (total > 0) o["totalBookCount"] = total;
 
@@ -1171,6 +1508,101 @@ namespace ComicManager
         static void Put(Dictionary<string, object> o, string key, string value)
         {
             if (!string.IsNullOrWhiteSpace(value)) o[key] = value.Trim();
+        }
+
+        // ------------------------------------------------------ 外部 id
+        //
+        // 键名与 Metadata 里的字段一一对应（bangumiId / mangaDexId …），
+        // 页面直接拿它填「外部 id」那组输入框，不用再写一遍映射表。
+
+        static readonly string[][] IdPairs =
+        {
+            new[] { "bangumiId", "BangumiId" },
+            new[] { "mangaUpdatesId", "MangaUpdatesId" },
+            new[] { "mangaUpdatesSlug", "MangaUpdatesSlug" },
+            new[] { "mangaDexId", "MangaDexId" },
+            new[] { "kxxId", "KxxId" },
+            new[] { "aniListId", "AniListId" },
+            new[] { "malId", "MalId" },
+            new[] { "mangaBakaId", "MangaBakaId" },
+            new[] { "hardcoverId", "HardcoverId" },
+            new[] { "comicVineId", "ComicVineId" },
+            new[] { "metronId", "MetronId" },
+            new[] { "comicBookRoundupId", "ComicBookRoundupId" }
+        };
+
+        public static Dictionary<string, object> ExternalIdsObject(Metadata m)
+        {
+            var o = new Dictionary<string, object>();
+            if (m == null) return o;
+            foreach (var p in IdPairs)
+            {
+                var v = (string)typeof(Metadata).GetField(p[1]).GetValue(m);
+                if (!string.IsNullOrEmpty(v)) o[p[0]] = v.Trim();
+            }
+            return o;
+        }
+
+        /// <summary>把 from 的外部 id 抄到 to 上（overwrite=true 时覆盖已有值）。</summary>
+        public static void CopyIds(Metadata from, Metadata to, bool overwrite = false)
+        {
+            if (from == null || to == null) return;
+            foreach (var p in IdPairs)
+            {
+                var fld = typeof(Metadata).GetField(p[1]);
+                if (fld == null) continue;
+                var v = ((string)fld.GetValue(from) ?? "").Trim();
+                if (v.Length == 0) continue;
+                if (!overwrite && !string.IsNullOrEmpty((string)fld.GetValue(to))) continue;
+                fld.SetValue(to, v);
+            }
+        }
+
+        /// <summary>
+        /// 从系列目录的 series.json 里读外部 id。overwrite=true 时以侧车为准（侧车比包内 XML 新）。
+        /// 返回读到的条数，方便日志判断这条链路到底有没有生效。
+        /// </summary>
+        public static int ReadExternalIds(string seriesDir, Metadata m, bool overwrite = true)
+        {
+            if (string.IsNullOrEmpty(seriesDir) || m == null) return 0;
+            var path = Path.Combine(seriesDir, FileName);
+            if (!File.Exists(path)) return 0;
+
+            int n = 0;
+            try
+            {
+                var root = MiniJson.Parse(File.ReadAllText(path, Encoding.UTF8)) as Dictionary<string, object>;
+                if (root == null) return 0;
+                object raw;
+
+                /* KMOE 站名不是 id，但同样只留在系列元数据里（目录名被合法化以后，原名只剩这一份）。
+                   先读它，再读到没读到 externalIds 都不影响。 */
+                if (root.TryGetValue("kmoeName", out raw))
+                {
+                    var kn = (raw as string ?? "").Trim();
+                    if (kn.Length > 0 && (overwrite || string.IsNullOrEmpty(m.KmoeName)))
+                        m.KmoeName = kn;
+                }
+
+                if (!root.TryGetValue("externalIds", out raw)) return 0;
+                var ids = raw as Dictionary<string, object>;
+                if (ids == null) return 0;
+
+                foreach (var p in IdPairs)
+                {
+                    object v;
+                    if (!ids.TryGetValue(p[0], out v)) continue;
+                    var s = (v as string ?? "").Trim();
+                    if (s.Length == 0) continue;
+                    var field = typeof(Metadata).GetField(p[1]);
+                    if (field == null) continue;
+                    if (!overwrite && !string.IsNullOrEmpty((string)field.GetValue(m))) continue;
+                    field.SetValue(m, s);
+                    n++;
+                }
+            }
+            catch { }
+            return n;
         }
 
         static string FirstNonEmpty(string a, string b)
@@ -1205,10 +1637,12 @@ namespace ComicManager
         static List<string> WebLinks(Metadata m)
         {
             var list = new List<string>();
-            foreach (var one in ComicInfo.SplitWebLinks(m.Web))
-                if (!list.Contains(one)) list.Add(one);
+            /* 外部库的条目页排在前面，Bangumi 又在最前（ExternalLinks 里已经是这个顺序）：
+               这些是「能追到源头」的链接，比各册自带的杂链接有用。 */
             foreach (var kv in ComicInfo.ExternalLinks(m))
                 if (!list.Contains(kv.Value)) list.Add(kv.Value);
+            foreach (var one in ComicInfo.SplitWebLinks(m.Web))
+                if (!list.Contains(one)) list.Add(one);
             var src = (m.SourceUrl ?? "").Trim();
             if (src.Length > 0 && !list.Contains(src)) list.Add(src);
             return list;
@@ -1353,6 +1787,13 @@ namespace ComicManager
 
         /// <summary>封面宽度上限，0 = 原图尺寸（只重编码成 JPEG）。</summary>
         public int CoverMaxWidth = 800;
+
+            /// <summary>
+            /// 写入时顺手反查外部数据库 id（AniList / MangaBaka，MAL 由 AniList 的 idMal 带回）。
+            /// 2.1.3 起默认开着：原来要手动点「获取额外数据库 id」，现在刮削写入时自动补。
+            /// 只在这个系列还缺 id 时查，一个系列一次，不是每本一次。
+            /// </summary>
+            public bool WriteExternalIds = true;
             public MetaOptions Meta = new MetaOptions();
 
             /// <summary>按册写入时要单独改 Meta 里的开关（不能动共享那份，多线程会串）。</summary>
@@ -1509,12 +1950,46 @@ namespace ComicManager
             }
         }
 
-        /// <summary>按偏好挑封面 URL；要的那版没有就退回默认，再没有就原版。</summary>
+        /// <summary>按偏好挑封面 URL；要的那版没有就按语言优先级退，最后退默认。</summary>
         public static string PickCover(Metadata m, string pick)
         {
             if (m == null) return "";
-            if (pick == "zh" && !string.IsNullOrEmpty(m.CoverUrlZh)) return m.CoverUrlZh;
+            var want = MetaSources.NormalizeLang(pick);
+
             if (pick == "original" && !string.IsNullOrEmpty(m.CoverUrlOriginal)) return m.CoverUrlOriginal;
+
+            // 指定了具体语言：先找该语言的封面
+            if (want.Length > 0 && want != "auto" && !string.IsNullOrEmpty(m.CoverUrls))
+            {
+                foreach (var one in m.CoverUrls.Split('|'))
+                {
+                    int eq = one.IndexOf('=');
+                    if (eq <= 0) continue;
+                    if (MetaSources.NormalizeLang(one.Substring(0, eq)) != want) continue;
+                    var u = one.Substring(eq + 1).Trim();
+                    if (u.Length > 0) return u;
+                }
+                // 要中文但只有中文总图时也认
+                if ((want == "zh-Hans" || want == "zh-Hant") && !string.IsNullOrEmpty(m.CoverUrlZh))
+                    return m.CoverUrlZh;
+            }
+
+            // 自动 / 要的那版没有：按语言优先级找
+            if (!string.IsNullOrEmpty(m.CoverUrls))
+            {
+                foreach (var lang in MetaSources.LangPriority)
+                {
+                    foreach (var one in m.CoverUrls.Split('|'))
+                    {
+                        int eq = one.IndexOf('=');
+                        if (eq <= 0) continue;
+                        if (MetaSources.NormalizeLang(one.Substring(0, eq)) != lang) continue;
+                        var u = one.Substring(eq + 1).Trim();
+                        if (u.Length > 0) return u;
+                    }
+                }
+            }
+
             if (!string.IsNullOrEmpty(m.CoverUrl)) return m.CoverUrl;
             if (!string.IsNullOrEmpty(m.CoverUrlZh)) return m.CoverUrlZh;
             return m.CoverUrlOriginal;
@@ -1705,6 +2180,94 @@ namespace ComicManager
                 req.Accept = "application/json";
                 if (!string.IsNullOrEmpty(bearer))
                     req.Headers.Add(HttpRequestHeader.Authorization, "Bearer " + bearer);
+                req.Timeout = timeoutMs;
+                req.ReadWriteTimeout = timeoutMs;
+                req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var s = resp.GetResponseStream())
+                using (var r = new StreamReader(s, Encoding.UTF8))
+                    return r.ReadToEnd();
+            }
+            catch (WebException ex)
+            {
+                var resp = ex.Response as HttpWebResponse;
+                LastError = resp == null ? ex.Message : "HTTP " + (int)resp.StatusCode + " " + resp.StatusDescription;
+                App.Dump("HTTP GET " + url + "：" + LastError);
+                return null;
+            }
+            catch (Exception ex)
+            {
+                LastError = ex.Message;
+                App.Dump("HTTP GET " + url + "：" + ex.Message);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// 带 Cookie 的 HTML 抓取：给需要登录的站点用（Kxx.Moe 未登录时全站跳 login.php）。
+        /// 关掉自动跳转 —— 被重定向到 login.php 时直接返回 null，由调用方提示「Cookie 失效」，
+        /// 而不是把登录页当成书籍页去解析、得到一堆空字段。
+        /// </summary>
+        public static string GetHtml(string url, int timeoutMs, string cookie, string referer)
+        {
+            LastError = "";
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "GET";
+                req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                                "(KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+                req.Accept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+                req.Headers.Add("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
+                if (!string.IsNullOrEmpty(cookie)) req.Headers.Add("Cookie", cookie);
+                if (!string.IsNullOrEmpty(referer)) req.Referer = referer;
+                req.Timeout = timeoutMs;
+                req.ReadWriteTimeout = timeoutMs;
+                req.AllowAutoRedirect = false;
+                req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                {
+                    var code = (int)resp.StatusCode;
+                    if (code >= 300 && code < 400)
+                    {
+                        LastError = "被重定向到 " + (resp.Headers["Location"] ?? "?") + "（多半是 Cookie 失效或没登录）";
+                        return null;
+                    }
+                    using (var s = resp.GetResponseStream())
+                    using (var r = new StreamReader(s, Encoding.UTF8, true))
+                        return r.ReadToEnd();
+                }
+            }
+            catch (WebException ex)
+            {
+                var resp = ex.Response as HttpWebResponse;
+                LastError = resp == null ? ex.Message : "HTTP " + (int)resp.StatusCode + " " + resp.StatusDescription;
+                App.Dump("HTTP GET(html) " + url + "：" + LastError);
+                return null;
+            }
+            catch (Exception ex)
+            {
+                LastError = ex.Message;
+                App.Dump("HTTP GET(html) " + url + "：" + ex.Message);
+                return null;
+            }
+        }
+
+        /// <summary>带自定义请求头的 JSON 抓取（MAL 的 X-MAL-CLIENT-ID 这类）。</summary>
+        public static string GetJson(string url, int timeoutMs, Dictionary<string, string> headers)
+        {
+            LastError = "";
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "GET";
+                req.UserAgent = UserAgent;
+                req.Accept = "application/json";
+                if (headers != null)
+                    foreach (var kv in headers)
+                        if (!string.IsNullOrEmpty(kv.Value)) req.Headers.Add(kv.Key, kv.Value);
                 req.Timeout = timeoutMs;
                 req.ReadWriteTimeout = timeoutMs;
                 req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
