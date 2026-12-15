@@ -97,8 +97,9 @@ tools/
 Scrape.Scan        目录 → 系列（父文件夹 = 系列）→ 每本的卷 / 话 / 标题 / Format
 Sources.Search     仅 Bangumi：关键词 / 条目链接 → 候选（多轮变体取最高分，整串精确命中优先；同分保持来源顺序）
 Sources.Fetch      候选 id 或已记下的外部 id → Metadata；补空前按「同一本认定分」校验，跨源并发拉取后按语言优先级合并
-index.html         用户改字段，「对比」看将要覆盖什么
-MetaWriter.Write   按档位渲染 ComicInfo，只替换包内 XML；附带 .bak / 留档 / series.json / 封面
+Sources.RelatedVolumes  Bangumi 关联条目 BFS（前传 / 续集 / 系列 / 单行本）→ 多卷合一的逐卷 ISBN / 标题 / 链接 / 日期
+index.html         用户改字段，「对比」看将要覆盖什么；写完重扫并从磁盘读回
+MetaWriter.Write   按档位渲染 ComicInfo，只替换包内 XML；附带 .bak / 留档 / series.json / 封面；先写临时文件再替换
 ```
 
 几点是设计上刻意这么做的：
@@ -109,8 +110,11 @@ MetaWriter.Write   按档位渲染 ComicInfo，只替换包内 XML；附带 .bak
 - **系列级产物失败不算整次失败**：`series.json` 与 `cover.jpg` 写不进去只记日志，`ComicInfo.xml` 写成功就算这一本成功。
 - **只收 `.cbz`**：CBR 是 RAR，`ZipArchive` 写不回，界面上直接说明，避免用户误点。
 - **册号**：正传按卷号编 `V01`，番外按出现顺序编 `SP01`；番外不拿卷号编号，否则和正传同号分不清。`SpecialAsNumber` 只在 Komga 档生效。
-- **链接分两级**：`<Web>` 只放系列链接（由各库 id 拼成），单册自己的条目页进 `<VolumeUrl>`；`BuildWeb` 会丢弃没有 id 支撑的库链接。手写的站外链接保留。
+- **链接分两级**：`<Web>` 只放系列链接（由各库 id 拼成），单册自己的条目页进 `<VolumeUrl>`；`BuildWeb` 会丢弃没有 id 支撑的库链接，但丢弃前先用 `ScanExternalLinks` 从链接本身认回 id —— KMOE 短码（如 `6179bf`）以前解析不出来，链接就被当垃圾删了。KMOE 域名可配（`kzo` / `kxx`），同一条目两种写法要用 `SameDbLink` 比。
 - **已刮削标记**：`ScrapedAt` 首次写入打戳、以后沿用，避免每次「应用」都因时间戳不同而重打包所有 cbz；判定是否刮过依次看这个戳、外部 id、`Source:` 留痕，不看有没有元数据（转换出来的包也有元数据）。
+- **锁定与多卷合一都是元数据**：`Locked` / `MultiVolume` 同时写 ComicInfo 与 `series.json`，`ReadExternalIds` 采用「侧车存在就以它为准、键不在就是关」，否则关掉开关后旧 ComicInfo 的 `true` 会把它顶回来。旧的 `.locked` 标记只在扫描时迁移后删除。
+- **日期只从可信来源取**：`SetDate` 解析 `YYYY-MM-DD` / `YYYY/MM/DD` / `YYYY年M月D日` 三段，年空时整组不写；KMOE 的「最後出版」一律不读，`Core.BuildComicInfo` 里也不再拿 EPUB 的 `dc:date`（压制站制作日期）当出版年。
+- **写入后重扫**：`SC_WRITE` 记录本次受理的写入，轮询到完成后按路径清理草稿快照再 `doScan(true, true)` 从磁盘读回；对比基线 `FILE_KEYS` 必须覆盖所有会写的字段（含 year / month / day），否则写完会凭空显示差异。
 
 ## 看界面长什么样
 
@@ -150,8 +154,11 @@ dotnet run -c Release --project tools/ui_render -- tools/_shots/ui
 - **改程序名不是改 exe 名就完事**：卸载登记项、安装目录、缓存目录、快捷方式文件名都带着旧名字。1.x 叫 ComicConverter，2.0 改名后老用户升级会变成两份并存（旧版还在应用列表里、旧快捷方式指向旧 exe、旧 `config.json` 新版读不到）。`Program.MigrateLegacyAfterInstall` 负责收尾：先搬 `config.json` 与 `origin-cache.json`，再删旧目录 / 卸载项 / 快捷方式。**设置复制失败或旧版正在运行时保留旧目录**，原因写进 `LegacyResult`，完成页用警示色说出来；`--silent` 一律不迁移。
 - 端口 `8765` 被上一个没退干净的实例占着的话，本地服务起不来。测试前先 `taskkill`。Bangumi OAuth 的本地回调默认用 `8767`，需要在应用后台登记同一个地址。
 - **配置路径有两层**：程序目录的 `config.path` 是指针文件，真正的配置由它指向；测试时改 `config.json` 前先确认指针指向哪里，别改错文件。`MoveConfig` 失败会保留原位，不要把指针当成唯一真相。
-- **接口地址都能配**：Bangumi / MangaBaka / AniList / MAL / KMOE 各有独立的 base 键，留空走官方；MAL 另需 `mal_client_id`。KMOE 的 Cookie 支持换行分隔（`VLIBSID` / `VOLSKEY` / `VOLSESS` 三项），保存前会规范化，否则拼请求头时会因非法字符报成「连接失败」。
-- **别把工作区的 Dev 版本当正式版**：`Brand.IsDev` 为 `true` 时，标题、关于和 `/api/version` 都会带 ` Dev` 后缀；当前正式版是 `false`，用户文档里不要写 Dev 字样。
+- **接口地址都能配**：Bangumi / MangaBaka / AniList / MAL / KMOE 各有独立的 base 键，留空走官方；MAL 另需 `mal_client_id`。KMOE 的 Cookie 支持换行分隔（`VLIBSID` / `VOLSKEY` / `VOLSESS` 三项），保存前会规范化，否则拼请求头时会因非法字符报成「连接失败」。KMOE 站内搜索的空格要写成 `+`（`%20` 返回 0 条），id 允许十六进制短码，别把正则写死成 `\\d+`。
+- **配置只能合并不能整份覆盖**：`/api/start` 的请求体只带转换那几个字段，直接 `SaveConfig(data)` 会把 kxx_cookie、Bangumi 凭据和全部 `scrape_*` 当成删除写盘。以 `LoadConfig()` 为底逐键覆盖；同时 `MainWindow.OnLoaded` 要在 `Api.InitConfigPath` 后立刻 `LoadConfig()`，否则冷启动第一次 fetch 时凭据还是空的。
+- **多卷合一的硬闸要覆盖所有入口**：自动刮削 / 刮削全部 / 点 Bangumi 候选三条路径都要拦「多册目录 + 无 KMOE id」，KMOE 站内搜索要登录、只靠标题猜会撞很高的错条目；单册系列不算多卷，不要拦。主库顺序按 `scrape_db_order`，多卷合一固定 Bangumi 当锚点。
+- **逐册字段别用竖线拼接**：标题或简介里本身带 `|` 会把字段串位，用 `ScrapeWriteFile` 结构化传递；`/api/scrape/write` 是异步排队，接口返回 `ok` 不代表落盘，测试要轮询 `/api/scrape/status` 等 `running:false`。
+- **发布前确认 Dev 标识**：`Brand.IsDev` 为 `true` 时，标题、关于和 `/api/version` 都会带 ` Dev` 后缀；用户文档里不要写 Dev 字样，打包前按发布状态确认该值。
 - **页面脚本的定时器要在事件绑定之前注册**。曾把不存在的 `renderRenTokens` 当函数裸传给 `addEventListener`，绑定阶段抛 `ReferenceError`，脚本在注册 `setInterval(poll/pollScrape)` 之前就中断 —— 表现是进度条和日志全停，看着像「写入没反应」。事件绑定一律用匿名函数包一层。
 - **设了 `display:flex/grid` 的元素，`hidden` 属性会失效**：浏览器默认的 `[hidden]{display:none}` 被作者样式盖掉，代码里 `el.hidden=true` 了界面还挂着破图。本项目全局加了 `[hidden]{display:none!important}`。
 - **面板搬出原容器会丢后代选择器给的布局**。进度面板挪进 `.bottomrow` 后少了 `.col3 .panel` 的 flex 列布局，日志框只剩几行。挪完要重新确认内部还能伸展。

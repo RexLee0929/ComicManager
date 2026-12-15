@@ -4,7 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace ComicManager
 {
@@ -14,26 +14,22 @@ namespace ComicManager
         public static string RepackOne(string path, Dictionary<string, object> cfg)
         {
             string infoXml = null;
-            var names = new List<string>();
-
             using (var src = ZipFile.OpenRead(path))
             {
-                foreach (var e in src.Entries) names.Add(e.FullName);
                 var ci = src.Entries.FirstOrDefault(e =>
                     Path.GetFileName(e.FullName).Equals("ComicInfo.xml", StringComparison.OrdinalIgnoreCase));
                 if (ci == null) return "无 ComicInfo.xml";
                 infoXml = Core.ReadText(ci);
             }
 
-            var mSeries = Regex.Match(infoXml, "<Series>(.*?)</Series>", RegexOptions.Singleline);
-            var mVol = Regex.Match(infoXml, "<Volume>(.*?)</Volume>", RegexOptions.Singleline);
-            var series = mSeries.Success ? Unescape(mSeries.Groups[1].Value).Trim() : Path.GetFileName(Path.GetDirectoryName(path));
-            int vol = 1;
-            if (mVol.Success)
-            {
-                double d;
-                if (double.TryParse(mVol.Groups[1].Value.Trim(), out d)) vol = (int)d;
-            }
+            var doc = XDocument.Parse(infoXml, LoadOptions.PreserveWhitespace);
+            var root = doc.Root;
+            if (root == null || root.Name.LocalName != "ComicInfo") return "ComicInfo.xml 格式无效";
+            var ns = root.Name.Namespace;
+            var series = ((string)root.Element(ns + "Series") ?? "").Trim();
+            if (series.Length == 0) series = Path.GetFileName(Path.GetDirectoryName(path));
+            double d;
+            var vol = double.TryParse((string)root.Element(ns + "Volume"), out d) ? (int)d : 1;
 
             var tpl = Core.GetStr(cfg, "target", "both") == "komga"
                 ? Core.GetStr(cfg, "name_template_komga", "{series} #{vol3}")
@@ -55,39 +51,34 @@ namespace ComicManager
 
             Directory.CreateDirectory(Path.GetDirectoryName(dst));
 
-            var newInfo = Regex.Replace(infoXml, "<Number>.*?</Number>", "<Number>" + vol + "</Number>", RegexOptions.Singleline);
-            if (!newInfo.Contains("<Number>"))
-                newInfo = newInfo.Replace("</ComicInfo>", "  <Number>" + vol + "</Number>\n</ComicInfo>");
+            root.SetElementValue(ns + "Number", vol);
 
             var level = Core.GetStr(cfg, "compress", "store") == "deflate"
                 ? CompressionLevel.Optimal : CompressionLevel.NoCompression;
 
-            using (var src = ZipFile.OpenRead(path))
-            using (var fs = File.Create(dst))
-            using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+            var tmp = dst + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
             {
-                foreach (var e in src.Entries)
+                if (File.Exists(dst) && !Core.GetBool(cfg, "overwrite", false)) return "skip";
+                using (var src = ZipFile.OpenRead(path))
+                using (var fs = File.Create(tmp))
+                using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
                 {
-                    if (e.FullName.EndsWith("/")) continue;
-                    if (Path.GetFileName(e.FullName).Equals("ComicInfo.xml", StringComparison.OrdinalIgnoreCase)) continue;
-                    var ne = zip.CreateEntry(e.FullName, level);
-                    using (var os = ne.Open())
-                    using (var ss = e.Open())
-                        ss.CopyTo(os);
+                    foreach (var e in src.Entries)
+                    {
+                        if (e.FullName.EndsWith("/")) continue;
+                        if (Path.GetFileName(e.FullName).Equals("ComicInfo.xml", StringComparison.OrdinalIgnoreCase)) continue;
+                        var ne = zip.CreateEntry(e.FullName, level);
+                        using (var os = ne.Open())
+                        using (var ss = e.Open()) ss.CopyTo(os);
+                    }
+                    using (var os = zip.CreateEntry("ComicInfo.xml", CompressionLevel.Optimal).Open())
+                    using (var writer = new StreamWriter(os, new UTF8Encoding(false)))
+                        doc.Save(writer, SaveOptions.DisableFormatting);
                 }
-                var ci = zip.CreateEntry("ComicInfo.xml", CompressionLevel.Optimal);
-                using (var os = ci.Open())
-                {
-                    var bytes = new UTF8Encoding(false).GetBytes(newInfo);
-                    os.Write(bytes, 0, bytes.Length);
-                }
+                return Core.CommitArchive(tmp, dst, Core.GetBool(cfg, "overwrite", false)) ? null : "skip";
             }
-            return null;
-        }
-
-        static string Unescape(string s)
-        {
-            return s.Replace("&lt;", "<").Replace("&gt;", ">").Replace("&quot;", "\"").Replace("&amp;", "&");
+            finally { Core.RemoveTemp(tmp); }
         }
     }
 }

@@ -224,6 +224,7 @@ table.prev td.dir{white-space:nowrap}
 .pill{font-size:10px;padding:0 6px;border-radius:8px;background:var(--warnbg);
 color:var(--warn);font-weight:600}
 .pill.ok{background:var(--soft);color:var(--accent)}
+.pill.lock{background:#FFF3D6;color:#8A5A00}
 .pill.src{background:#EEF1F6;color:#4A5A72}
 .tabs{display:flex;gap:4px}
 .tabs button{flex:1;font-size:12px;padding:5px 0}
@@ -293,10 +294,15 @@ padding-bottom:3px;border-bottom:1px solid var(--line2)}
   border:1px solid var(--line);border-radius:6px;background:var(--soft)}
 .fld.muted{opacity:.42}
 .fld.muted select,.fld.muted input{background:#F7F7F7}
+/* 多卷合一用不上的时候（目录只有一本）整行变淡，不只是灰一个勾选框 */
+.kmmerge.muted{opacity:.45}
 .fld label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px;
 overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fld input,.fld select,.fld textarea{font-size:12px;padding:4px 8px}
 .fld textarea{height:52px}
+/* 简介是要读的，不是一行的备注：两个简介框都给到能看三四行的样子 */
+#f_summary{height:104px}
+#f_fsummary{height:88px}
 
 .pre{flex:1 1 0;min-height:56px;overflow:auto;background:#FAFAFA;border:1px solid var(--line);
 border-radius:6px;padding:7px 10px;font-family:Consolas,"Cascadia Mono",monospace;font-size:11px;
@@ -406,10 +412,55 @@ display:flex;align-items:center;gap:7px}
 /* 数据库那一列前面带个小圆点：开着的填色，关着的空心 —— 不用点进去也知道哪些在用 */
 .sddot{width:6px;height:6px;border-radius:50%;border:1px solid #C9C9C9;background:transparent;flex:none}
 .sddot.on{background:var(--accent);border-color:var(--accent)}
+
+/* 数据库清单：一行一个库（勾选 / 徽标 / 名称 / 说明 / 展开 / 拖动手柄）。
+   点一行展开该库的地址与凭据；按住 ⋮⋮ 拖动改优先级 —— 顺序就是主库次序。 */
+.dblist{display:flex;flex-direction:column;gap:6px;max-width:600px}
+.dbrow{display:flex;align-items:center;gap:8px;padding:7px 9px;border:1px solid var(--line);
+border-radius:7px;background:#fff;cursor:pointer;user-select:none}
+.dbrow:hover{border-color:#D9D9D9;background:#FCFCFC}
+.dbrow.on{background:var(--soft);border-color:#DFDFDF}
+.dbrow.open{border-color:var(--accent)}
+.dbrow.drag{opacity:.45}
+.dbrow.drop{border-top:2px solid var(--accent)}
+.dbrow .rank{width:14px;flex:none;text-align:center;font-size:11px;color:var(--dim)}
+.dbrow .dbon{width:14px;height:14px;margin:0;flex:none;cursor:pointer}
+.dbrow .logo{width:20px;height:20px;flex:none;border-radius:5px;display:flex;align-items:center;
+justify-content:center;font-size:10px;font-weight:700;color:#fff;letter-spacing:0}
+/* 真实站点图标：白底 + 细边，尺寸比徽标小一圈，避免截图里那种彩色块过重 */
+.dbrow .logo.img{background:#fff;border:1px solid var(--line);overflow:hidden}
+.dbrow .logo.img img{width:16px;height:16px;display:block;object-fit:contain}
+.dbrow .logo.bangumi{background:#F09199}
+.dbrow .logo.mangaupdates{background:#2E7D6F}
+.dbrow .logo.mangadex{background:#E8683F}
+.dbrow .logo.mangabaka{background:#6B5BD2}
+.dbrow .logo.anilist{background:#02A9FF}
+.dbrow .logo.mal{background:#2E51A2}
+.dbrow .logo.kxx{background:#8A6D3B}
+.dbrow .nm{flex:1;min-width:0;display:flex;flex-direction:column;gap:0}
+.dbrow .nm b{font-size:12.5px;font-weight:600;color:var(--ink);line-height:1.35}
+.dbrow .nm .sub{font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;
+text-overflow:ellipsis;line-height:1.3}
+.dbrow .grip{flex:none;color:#C6C6C6;font-size:12px;cursor:grab;padding:0 2px;letter-spacing:-1px}
+.dbrow .grip:active{cursor:grabbing}
+.dbrow .chev{flex:none;color:#B8B8B8;font-size:11px;transition:transform .12s}
+.dbrow.open .chev{transform:rotate(90deg);color:var(--accent)}
+
+/* 展开的那一块就是原来的数据库页（七页原样搬进来，见 mergeDbSections） */
+.dbcfgs{margin-top:2px}
+.dbcfg{display:none;flex-direction:column;gap:10px}
+.dbcfg.on{display:flex}
+.dbcfg>.sdesc{padding:2px 3px 0}
+.dbcfg>.panel:first-of-type{margin-top:0}
 /* 语言优先级列表：限宽，否则 ↑↓ 会被推到卡片最右边，和名字离得老远 */
 .langlist{display:flex;flex-direction:column;gap:6px;max-width:560px}
 .langrow{display:flex;align-items:center;gap:8px;min-height:32px;padding:0 9px;
-border:1px solid var(--line);border-radius:7px;background:#FCFCFC}
+border:1px solid var(--line);border-radius:7px;background:#FCFCFC;cursor:grab}
+/* 拖动排序的反馈：拖起来的那行淡掉，落点那行描边 —— 松手前就能看出会插到哪 */
+.langrow.drag{opacity:.45;cursor:grabbing}
+.langrow.drop{border-color:var(--accent);background:var(--soft)}
+.langrow .grip{flex:none;color:var(--dim);font-size:12px;letter-spacing:-1px;cursor:grab;
+padding-left:2px;user-select:none}
 .langrow .rank{width:18px;flex:none;font-size:11px;color:var(--dim);text-align:center}
 .langrow .nm{flex:1;min-width:0;font-size:12.5px;color:var(--ink)}
 .langrow .mv{width:24px;height:24px;padding:0;font-size:12px;line-height:1;
@@ -496,6 +547,16 @@ border-bottom:1px solid var(--line)}
 .renrule{font-size:12.5px;font-weight:600;color:var(--ink);margin:0 0 4px}
 .rentpl{font-size:12px;color:var(--muted);margin-bottom:3px}
 .rentpl code{font-size:12px;color:var(--ink)}
+/* 搜索框下的「多卷合一」开关：一行小字，别做成按钮 —— 它只对特殊书系用 */
+.kmmerge{display:flex;align-items:center;gap:6px;margin:6px 0 0;font-size:11.5px;
+color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
+.kmmerge input{width:13px;height:13px;margin:0;flex:none}
+.kmmerge:hover{color:var(--ink)}
+/* 单册的出版时间：年 / 月 / 日 三个小格（ComicInfo 里本来就是三段） */
+.ymd{display:flex;align-items:center;gap:5px;min-width:0}
+.ymd input{width:56px;flex:none;text-align:center;padding-left:4px;padding-right:4px}
+.ymd input#f_fyear{width:76px}
+.ymd .sep{color:var(--dim);flex:none}
 </style></head><body>
 
 <div id="app">
@@ -695,14 +756,20 @@ border-bottom:1px solid var(--line)}
           <h2>系列<span class="cnt" id="seriesCount"></span><span class="rt" id="seriesHint"></span></h2>
           <div class="row" style="margin-bottom:6px;align-items:center;flex-wrap:wrap">
             <button class="mini" onclick="doScan()" title="扫描设置里指定的目录，找出其中的 CBZ 系列">扫描目录</button>
-            <button class="mini" onclick="settings('scan')" title="设置扫描范围">扫描范围…</button>
+            <button class="mini" onclick="settings('scan')" title="设置扫描范围">扫描范围</button>
             <span style="flex:1"></span>
             <button id="btnSelAll" class="mini" onclick="selectAllSeries()" title="全选 / 全不选">全选</button>
             <button class="primary mini" id="btnAuto" onclick="doAutoScrape()"
                     title="对选中的系列：搜索 → 取匹配度最高的一条 → 拉详情（含每卷 ISBN）→ 直接写入">
               自动刮削<span id="autoCount"></span></button>
           </div>
-          <div class="hint" style="margin:-2px 0 6px">点选一个；<b>Ctrl+点击</b>加选、<b>Shift+点击</b>选一段。</div>
+          <div class="hint" style="margin:-2px 0 6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span style="flex:1;min-width:0">点选一个；<b>Ctrl+点击</b>加选、<b>Shift+点击</b>选一段。</span>
+            <button class="mini" onclick="setLockSel(true)"
+                    title="给选中的系列加锁定标记：自动刮削会跳过它们，手动修改照旧">锁定</button>
+            <button class="mini" onclick="setLockSel(false)"
+                    title="去掉选中系列的锁定标记">解锁</button>
+          </div>
           <div class="slist" id="seriesList"><div class="empty">先扫描目录</div></div>
         </div>
       </section>
@@ -716,6 +783,8 @@ border-bottom:1px solid var(--line)}
                    title="按标题搜索只查 Bangumi；粘贴任意支持站点的条目链接可直接定位">
             <button onclick="doSearch()" id="btnSearch">搜索</button>
           </div>
+          <!-- 多卷合一的开关在「元数据 → 系列信息」里：它是这套书的属性，
+               不是一次搜索的选项（换系列不该把它关掉，写进元数据才能跨次生效）。 -->
           <div class="cands" id="candList" style="margin-top:6px"><div class="empty">选中系列后搜索</div></div>
         </div>
 
@@ -744,6 +813,23 @@ border-bottom:1px solid var(--line)}
 
             <!-- ================= 系列信息（整组共用，写进每一本） ================= -->
             <div id="paneSeries">
+              <!-- 锁定：这一组书只能手动改。它在目录里是一个标记文件（.locked），
+                   不是 ComicInfo 里的字段 —— 改它不需要重打包，也不该跟着元数据被刮来刮去。 -->
+              <div class="grp">
+                <label class="kmmerge" style="margin-top:0"
+                       title="锁定后「自动刮削」会跳过这个系列；手动改字段、应用本册、应用全部都不受影响">
+                  <input type="checkbox" id="f_locked" onchange="toggleLock(this.checked)">
+                  <span>锁定（自动刮削跳过；手动修改不受影响）</span>
+                </label>
+                <!-- 多卷合一是**这套书自己的属性**，不是一次搜索的开关：写在元数据里
+                     （ComicInfo 的 &lt;MultiVolume&gt;、series.json 的 multiVolume），
+                     换系列、重启、重扫都还在。放在这里而不是搜索框上方 —— 它跟搜索没关系。 -->
+                <label class="kmmerge"
+                       title="适用：KMOE 里是一个系列（含 N 卷），Bangumi 里是 N 个互相「前传/续集」的独立条目。先在「外部数据库 id」填好 KMOE 条目 id（站内搜索要登录，缺 id 会拦下），再填一册的 Bangumi id 作锚点。打开后系列信息以 KMOE 为主（出版时间除外，以 Bangumi 为准），并按关联条目把每卷的标题 / ISBN / 发售日 / 条目页分到每一册。只有一册的目录不参与。">
+                  <input type="checkbox" id="f_kbMerge" onchange="toggleKbMerge(this.checked)">
+                  <span>多卷合一（KMOE 为主，Bangumi 按关联条目逐卷）</span>
+                </label>
+              </div>
               <div class="grp">
                 <div class="gt">系列</div>
                 <div class="fgrid">
@@ -863,6 +949,18 @@ border-bottom:1px solid var(--line)}
                       <option value="One-Shot">One-Shot</option>
                       <option value="Omnibus">Omnibus</option>
                     </select></div>
+                  <!-- 出版时间：ComicInfo 的 Year / Month / Day 本来就是每包一份，
+                       多卷合一逐卷抓到的发售日就该落在这里。留空 = 用系列信息里那个年份。 -->
+                  <div class="fld full"><label>出版时间（这一本）</label>
+                    <div class="ymd">
+                      <input type="text" id="f_fyear" inputmode="numeric" placeholder="年">
+                      <span class="sep">/</span>
+                      <input type="text" id="f_fmonth" inputmode="numeric" placeholder="月">
+                      <span class="sep">/</span>
+                      <input type="text" id="f_fday" inputmode="numeric" placeholder="日">
+                      <span class="hint" style="margin:0">留空 = 用「系列信息」里的年份</span>
+                    </div>
+                  </div>
                   <div class="fld full"><label>ISBN（这一本）</label>
                     <input type="text" id="f_gtin" placeholder="13 位，没有就留空"></div>
                   <div class="fld full"><label>单册链接</label>
@@ -913,7 +1011,8 @@ border-bottom:1px solid var(--line)}
              一行里要塞下库名、输入框、抓取、预览和标题位。中间同样是可拖的轨道 -->
         <div class="bottomrow">
         <div class="panel stack" id="extIdPanel" style="flex:0 1 520px;min-height:0">
-          <h2>外部数据库 id</h2>
+          <h2>外部数据库 id<span class="rt"><button class="mini" id="scrapeAll" onclick="fillAllSources()"
+                title="把启用的数据库都刮一遍：填了 id 的直接按 id 取（不过分数闸门）；一个 id 都没有才按名字搜（≥60% 取第一条）。其余库按语言优先级补空，结果填进表单（不写盘）">刮削全部</button></span></h2>
           <!-- 这一栏只服务下面这排「抓取」：搜索结果的搜索词是给首次刮削用的，
                后续单库补充不该再被它牵着走（换系列后旧词还留在输入框里）。
                搜索框的右边界与下面每行的「抓取」对齐，「预览全部」落在「预览」那一格。 -->
@@ -1041,13 +1140,7 @@ border-bottom:1px solid var(--line)}
         <button data-sec="rename" onclick="settingsTab('rename')">重命名</button>
 
         <div class="sdnGrp">数据库</div>
-        <button data-sec="db-bangumi" onclick="settingsTab('db-bangumi')"><i class="sddot" data-dot="bangumi"></i>Bangumi</button>
-        <button data-sec="db-mangaupdates" onclick="settingsTab('db-mangaupdates')"><i class="sddot" data-dot="mangaupdates"></i>MangaUpdates</button>
-        <button data-sec="db-mangadex" onclick="settingsTab('db-mangadex')"><i class="sddot" data-dot="mangadex"></i>MangaDex</button>
-        <button data-sec="db-mangabaka" onclick="settingsTab('db-mangabaka')"><i class="sddot" data-dot="mangabaka"></i>MangaBaka</button>
-        <button data-sec="db-anilist" onclick="settingsTab('db-anilist')"><i class="sddot" data-dot="anilist"></i>AniList</button>
-        <button data-sec="db-mal" onclick="settingsTab('db-mal')"><i class="sddot" data-dot="mal"></i>MAL</button>
-        <button data-sec="db-kxx" onclick="settingsTab('db-kxx')"><i class="sddot" data-dot="kxx"></i>KMOE</button>
+        <button data-sec="db" onclick="settingsTab('db')">启用与优先级</button>
       </div>
       <div class="sdmain" id="sdMain">
 
@@ -1107,7 +1200,7 @@ border-bottom:1px solid var(--line)}
           <div class="panel">
             <h2>匹配用名字</h2>
             <div class="hint">搜索和判「同一本」时按这个顺序取名字。<b>默认 中文名 → 英文名 → 原名</b>：
-                中文名在 Bangumi 上最准；它搜不到时自动落到英文名、原名。用 ↑ ↓ 调顺序。</div>
+                中文名在 Bangumi 上最准；它搜不到时自动落到英文名、原名。<b>按住一行拖动</b>调顺序。</div>
             <div class="langlist" id="nameList"></div>
           </div>
 
@@ -1137,7 +1230,7 @@ border-bottom:1px solid var(--line)}
           <div class="sdesc"><b>语言与补全</b><span>抓到多种语言时优先用哪种，以及要不要用别的语言补</span></div>
           <div class="panel">
             <h2>抓取语言优先级</h2>
-            <div class="hint">同一个字段有多语言版本时，按这个顺序取。上面的优先；某个字段在上面几档都为空，才落到下一档。用 ↑ ↓ 调顺序。</div>
+            <div class="hint">同一个字段有多语言版本时，按这个顺序取。上面的优先；某个字段在上面几档都为空，才落到下一档。<b>按住一行拖动</b>调顺序。</div>
             <div class="langlist" id="langList"></div>
           </div>
 
@@ -1188,6 +1281,9 @@ border-bottom:1px solid var(--line)}
               <div class="switch" title="目录里已经有 cover.jpg 时也重新下载覆盖。">
                 <span class="t">覆盖已有封面</span>
                 <input type="checkbox" id="stCoverOver"><label class="track" for="stCoverOver"></label></div>
+              <div class="switch" title="无标题的正传卷立即显示「卷 01」；转换或应用时写入。刮到正式单册标题时优先用正式标题，不影响手动编辑和回退。">
+                <label class="t" for="stVolumeTitle">使用卷号作为单册标题</label>
+                <input type="checkbox" id="stVolumeTitle"><label class="track" for="stVolumeTitle"></label></div>
             </div>
             <div class="hint" id="presetHint"></div>
             <div class="gt">封面</div>
@@ -1230,8 +1326,9 @@ border-bottom:1px solid var(--line)}
             </div>
             <div class="hint">
               <code>{series}</code> <code>{zh}</code> <code>{orig}</code> <code>{en}</code>
-              <code>{year}</code> <code>{prefix}</code> <code>{id}</code> <code>{id3}</code>
+              <code>{year}</code> <code>{prefix}</code> <code>{seq}</code> <code>{id}</code> <code>{id3}</code>
               <code>{vol}</code> <code>{num}</code> <code>{title}</code><br>
+              <code>{prefix}{seq}</code>：正传用卷号，番外用话/号；该字段为空时取册签（如 SP02）里的数字。默认补齐两位，<code>{seq:3}</code> 补齐三位。<br>
               <code>{zh}</code> 中文名、<code>{orig}</code> 原名（日 / 韩）、<code>{en}</code> 英文名，没刮到就是空；
               <b>原地改名</b>，不会把书搬到别的文件夹。
             </div>
@@ -1314,6 +1411,22 @@ border-bottom:1px solid var(--line)}
             <div class="fld"><label>转换后的文件名</label><input type="text" id="tplMirror" readonly></div>
             <div class="hint">模板与「目标服务器」联动，在转换页切换目标（双兼容 / Kavita / Komga）时自动换；这里只显示当前值。</div>
           </div>
+        </section>
+
+        <!-- 数据库：七张卡并成一页。上面是可拖的清单（勾选 + 徽标 + 名称 + 说明），
+             点一行展开这个库的地址与凭据（原来的七页原样搬进来，见 mergeDbSections）。
+             顺序不是摆设：它就是「刮削全部 / 自动刮削」挑主库的次序，
+             也是「外部数据库 id」那排的先后与系列链接的顺序。 -->
+        <section class="ssec" id="sec-db">
+          <div class="sdesc"><b>数据库</b><span>勾选启用、拖动改优先级；点一行展开地址与凭据</span></div>
+          <div class="panel">
+            <h2>启用与优先级</h2>
+            <div class="hint">顺序就是<b>主库次序</b>：刮削全部 / 自动刮削在「填了 id 的库」里，
+                按这个顺序取第一个当主库；其余库仍然只补空。它同时决定「外部数据库 id」那排的先后，
+                以及系列链接的排列（多卷合一时 KMOE 固定排第一）。<b>按住一行拖动</b>改顺序。</div>
+            <div class="dblist" id="dbList"></div>
+          </div>
+          <div class="dbcfgs" id="dbCfgs"></div>
         </section>
 
         <section class="ssec" id="sec-db-bangumi">
@@ -1590,6 +1703,7 @@ function getCfg(){
     t2s: pickR('t2s') || null, compress: pickR('compress'), special: pickR('special'),
     name_template: $('tpl').value.trim() || '{series} v{vol:02d}',
     name_template_komga: '{series} #{vol3}',
+    volume_title_fallback: $('stVolumeTitle').checked,
     jobs: parseInt($('jobs').value) || 6,
     overwrite: $('overwrite').checked, drop_junk: $('dropJunk').checked,
     keep_label: $('keepLabel').checked,
@@ -1599,6 +1713,8 @@ function getCfg(){
     /* 刮削页的设置一起存：整份 cfg 是整体替换的，漏掉哪一项就会被默认值冲掉 */
     page: PAGE,
     scrape_sources: curSources(),
+    /* 顺序 = 优先级：拖动排序的结果（也是主库次序） */
+    scrape_db_order: DB_ORDER.slice(),
     scrape_dirs: scanSources(),
     scrape_target: SC.target,
     scrape_backup: $('stBackup').checked,
@@ -1683,6 +1799,7 @@ function settingsTab(sec){
   const main = $('sdMain');
   if (main) main.scrollTop = 0;
   syncDbDots();
+  if (sec === 'db') renderDbList();          /* 清单里的勾选 / 顺序每次进来重画一遍 */
   if (sec === 'rename') fillRenPickers();   /* 进来就按当前的系列列表算一遍 */
 }
 
@@ -1799,9 +1916,15 @@ async function loadCfg(){
   document.querySelectorAll('#settings input[data-db]').forEach(i => {
     i.checked = srcs.indexOf(i.dataset.db) >= 0;
   });
+  /* 数据库优先级：拖动排序的结果。顺序决定主库次序、外部 id 那排的先后、系列链接的排列 */
+  DB_ORDER = (c.scrape_db_order && c.scrape_db_order.length)
+    ? c.scrape_db_order.slice() : DBS.map(d => d[0]);
+  mergeDbSections();
+  renderDbList();
   syncDbDots();
   applyScrapeTarget(c.scrape_target || 'kavitacustom');
   $('stBackup').checked = c.scrape_backup === true;
+  $('stVolumeTitle').checked = c.volume_title_fallback === true;
   /* 「不写 Number」「番外卷号占 0」：applyScrapeTarget 已按档位给了默认值，存过的话以配置为准 */
   if (c.scrape_skip_number !== undefined && SC.target !== 'komga')
     $('stSkipNum').checked = !!c.scrape_skip_number;
@@ -1932,29 +2055,52 @@ async function poll(){
    ================================================================ */
 const SC = {target:'kavitacustom'};
 let SERIES = [], SEL = -1, FILE = -1, CANDS = [], META = null, CUR = null,
+    META_DIR = '',        /* META 属于哪个系列目录：批量动作按别的系列查 id 时不能拿它当数 */
     APPLIED = {}, SC_LASTLOG = -1, BATCHING = false, ETAB = 'form',
     LAST_TERM = '',        /* 上一次真正搜出去的那个词：切系列时用它判断结果还作不作数 */
     MULTI = new Set(),     /* 多选中的系列目录：Ctrl 点选 / Shift 选段 / 全选 */
     SCOPE = 'series';      /* 右栏表单看的是「系列信息」还是「单册」 */
     ANCHOR = -1;           /* Shift 选段的锚点 */
 /* 每本刮削前的原始号，用来做「对比」时区分「真改动」和「这本本来就是这个号」 */
-let FILES0 = {};
+let FILES0 = {};       // 只从扫描结果更新，不从正在编辑的文件重拍
+const RESTORES = {};  // dir → 有原始留档、可安全回退的文件路径
 
 /* 单册页的输入框现在显示的是哪一本（'' = 没显示具体某一本）。
    readForm 只允许把值写回这一本 —— 否则「整组」状态下被清空的输入框，
    会在下一次任意输入时把这个系列某一本的号抹掉（对比里冒出「话 4 → 清空」就是这个）。 */
 let SHOWN_FILE = '';
+/* 单册页上「回落的系列级值」：显示的是系列级的 ISBN / 条目页，但这一册自己没有 ——
+   readForm 认这个标记，没改动过就不写回这一册（见 fillForm / readForm）。 */
+let ECHO = {path: '', gtin: '', web: ''};
 
 /* 每本「被改过、但还没写进盘」的字段。
    写入完会自动重扫，s.files 是按盘上重建的 —— 不把改动作收着，
    先改好的那几册就白改了。典型流程：逐册改 → 应用本册 → 再改下一册 → 应用全部。
    只记「和盘上原值不一样」的字段，避免把刚刮到的 ISBN / 链接又盖回旧值。 */
 let EDITS = {};   // dir → { path: {field: value} }
+const FILE_DATE_INPUTS = new Set(); // 手工改过日期的路径（不包含自动刮削差异）
+const FILE_TITLE_INPUTS = new Set(); // 单册手填或清空标题，不被后续刮削补回
+let SELECTION_REV = 0;
 
-const FILE_KEYS = ['volume', 'number', 'title', 'format', 'gtin', 'web', 'summary'];
+function discardDraft(s){
+  delete APPLIED[s.dir];
+  delete EDITS[s.dir];
+  delete RESTORES[s.dir];
+  s.files.forEach(f => {
+    FILE_DATE_INPUTS.delete(f.path);
+    FILE_TITLE_INPUTS.delete(f.path);
+    if (FILES0[f.path]) Object.assign(f, FILES0[f.path]);
+  });
+}
 
-function rememberEdit(f){
-  const s = SERIES[SEL];
+const FILE_KEYS = ['volume', 'number', 'title', 'format', 'gtin', 'web', 'summary',
+                   'year', 'month', 'day'];
+
+const DATE_KEYS = ['year', 'month', 'day'];
+function fileEdits(s, f){ return (EDITS[s.dir] || {})[f.path] || {}; }
+function hasDateEdit(ed){ return DATE_KEYS.some(k => k in ed); }
+
+function rememberEdit(f, s = SERIES[SEL]){
   if (!s || !f) return;
   const base = FILES0[f.path] || {};
   const box = EDITS[s.dir] || (EDITS[s.dir] = {});
@@ -1966,6 +2112,7 @@ function rememberEdit(f){
   });
   if (Object.keys(cur).length) box[f.path] = cur;
   else delete box[f.path];
+  if (!Object.keys(box).length) delete EDITS[s.dir];
 }
 
 /* 重扫之后把还没落盘的改动盖回去（FILES0 已经在盖之前拍过快照，
@@ -1977,6 +2124,29 @@ function overlayEdits(s){
     const e = stash[f.path];
     if (!e) return;
     Object.keys(e).forEach(function(k){ f[k] = e[k]; });
+  });
+}
+
+/* 重扫后清理「已经落到盘上」的改动作。
+   以前 EDITS 只进不出：写进文件的单册链接还挂在 EDITS 里，下一次重扫又把它盖回模型，
+   而「对比」的基线是盘上那份 —— 两个一样也不影响，但一旦写入没落成（或分册链接被
+   SplitWebs 判成系列链接），就会永远显示「单册链接 空 → 6157」这种假新增。
+   只删「盘上值 = 记下的值」的项；真没写进去的（盘上还是旧值）留着，重扫后照样能再写。 */
+function pruneEdits(){
+  Object.keys(EDITS).forEach(function(dir){
+    const box = EDITS[dir];
+    if (!box) return;
+    const s = SERIES.find(function(x){ return x.dir === dir; });
+    if (!s){ return; }
+    s.files.forEach(function(f){
+      const e = box[f.path];
+      if (!e) return;
+      Object.keys(e).forEach(function(k){
+        if (String(f[k] || '') === String(e[k] || '')) delete e[k];
+      });
+      if (!Object.keys(e).length) delete box[f.path];
+    });
+    if (!Object.keys(box).length) delete EDITS[dir];
   });
 }
 
@@ -2009,18 +2179,35 @@ function kxxSiteBase(){
 function idLinks(m){
   const out = [];
   const id = function(k){ return String((m && m[k]) || '').trim(); };
-  if (id('bangumiId')) out.push('https://bgm.tv/subject/' + id('bangumiId'));
-  if (id('mangaUpdatesId')){
-    let mu = 'https://www.mangaupdates.com/series/' + id('mangaUpdatesId');
-    const slug = id('mangaUpdatesSlug').replace(/^\/+/, '').replace(/\/+$/, '');
-    if (slug) mu += '/' + slug;
-    out.push(mu);
+  /* 每个库怎么拼自己的条目页。写在这里而不是按固定顺序 if 下去 ——
+     顺序要跟着「数据库优先级」走，else 一长串 if 就没法重排了。 */
+  const make = {
+    bangumi: function(){ return id('bangumiId') ? 'https://bgm.tv/subject/' + id('bangumiId') : ''; },
+    mangaupdates: function(){
+      if (!id('mangaUpdatesId')) return '';
+      let mu = 'https://www.mangaupdates.com/series/' + id('mangaUpdatesId');
+      const slug = id('mangaUpdatesSlug').replace(/^\/+/, '').replace(/\/+$/, '');
+      if (slug) mu += '/' + slug;
+      return mu;
+    },
+    mangadex: function(){ return id('mangaDexId') ? 'https://mangadex.org/title/' + id('mangaDexId') : ''; },
+    mangabaka: function(){ return id('mangaBakaId') ? 'https://mangabaka.org/manga/' + id('mangaBakaId') : ''; },
+    anilist: function(){ return id('aniListId') ? 'https://anilist.co/manga/' + id('aniListId') : ''; },
+    mal: function(){ return id('malId') ? 'https://myanimelist.net/manga/' + id('malId') : ''; },
+    kxx: function(){ return id('kxxId') ? kxxSiteBase() + '/c/' + id('kxxId') + '.htm' : ''; }
+  };
+  /* 顺序 = 设置里的数据库优先级。**多卷合一时 KMOE 排第一** ——
+     这套书的「主系列」就是 KMOE 那一条，链接第一条该是它，不是 Bangumi 的锚点册。 */
+  const order = orderedDbs().slice();
+  if (isOnFlag(m && m.multiVolume)){
+    const at = order.indexOf('kxx');
+    if (at > 0){ order.splice(at, 1); order.unshift('kxx'); }
   }
-  if (id('mangaDexId')) out.push('https://mangadex.org/title/' + id('mangaDexId'));
-  if (id('kxxId')) out.push(kxxSiteBase() + '/c/' + id('kxxId') + '.htm');
-  if (id('aniListId')) out.push('https://anilist.co/manga/' + id('aniListId'));
-  if (id('malId')) out.push('https://myanimelist.net/manga/' + id('malId'));
-  if (id('mangaBakaId')) out.push('https://mangabaka.org/manga/' + id('mangaBakaId'));
+  order.forEach(function(k){
+    const u = make[k] ? make[k]() : '';
+    if (u) out.push(u);
+  });
+  /* 这七个之外的库（老文件可能还带着 Hardcover / ComicVine 之类）照旧排在后面 */
   if (id('hardcoverId')) out.push('https://hardcover.app/books/' + id('hardcoverId'));
   if (id('comicVineId')) out.push('https://comicvine.gamespot.com/volume/4050-' + id('comicVineId').replace(/^4050-/, ''));
   if (id('metronId')) out.push('https://metron.cloud/series/' + id('metronId'));
@@ -2028,8 +2215,11 @@ function idLinks(m){
   return out;
 }
 
-/* 这条链接属于「某个外部库的条目页」吗 —— 是就由 id 决定去留，不能手写保留 */
-const DB_LINK_RE = /(?:^|\/\/)(?:www\.)?(?:bgm\.tv|bangumi\.tv)\/subject\/|mangaupdates\.com\/series\/|mangadex\.org\/title\/|(?:kzo|kxx)\.moe\/c\/|anilist\.co\/manga\/|myanimelist\.net\/manga\/|mangabaka\.(?:org|dev)\/manga\/|hardcover\.app\/books\/|comicvine\.gamespot\.com\/(?:volume|series)\/4050-|metron\.cloud\/series\/|comicbookroundup\.com\//i;
+/* 这条链接属于「某个外部库的条目页」吗 —— 是就由 id 决定去留，不能手写保留。
+   KMOE 的域名换过好几个（kzo / kxx / kzz / koz / kox.moe，用户配置里是哪个都有可能），
+   这里按「*.moe/c/<id>.htm」认，别把域名写死 —— 写死 kzo|kxx 时，配的是 kzz.moe 的那个用户
+   换了 id 只会多一条旧链接，永远删不掉。 */
+const DB_LINK_RE = /(?:^|\/\/)(?:www\.)?(?:bgm\.tv|bangumi\.tv)\/subject\/|mangaupdates\.com\/series\/|mangadex\.org\/title\/|[a-z0-9-]+\.moe\/c\/|anilist\.co\/manga\/|myanimelist\.net\/manga\/|mangabaka\.(?:org|dev)\/manga\/|hardcover\.app\/books\/|comicvine\.gamespot\.com\/(?:volume|series)\/4050-|metron\.cloud\/series\/|comicbookroundup\.com\//i;
 
 function isDbLink(u){ return DB_LINK_RE.test(String(u || '')); }
 
@@ -2123,12 +2313,173 @@ function useConvertSources(){
   toast('已带入 ' + src.length + ' 个目录');
 }
 
-/* ---------- 来源 / 写入设置 ---------- */
+/* ---------- 数据库：启用 / 优先级 / 合并页 ----------
+   启用状态仍由各库面板里的那个开关（input[data-db]）持有 —— 不另存一份，免得两边打架。
+   这里加的是三件事：
+     · 顺序（DB_ORDER → 配置里的 scrape_db_order）：主库次序、外部 id 那排的先后、
+       系列链接的排列都按它（多卷合一时 KMOE 固定排第一，见 idLinks）
+     · 一页清单：勾选 + 徽标 + 名称；点一行展开该库的地址与凭据（原来七页原样搬进来）
+     · 按住一行拖动改顺序 */
+const DBS = [
+  ['bangumi',      'Bangumi',      '中文条目、每卷 ISBN；搜索结果只从这里出'],
+  ['mangaupdates', 'MangaUpdates', '英文库：作者、年份、类型最全'],
+  ['mangadex',     'MangaDex',     '封面最清晰、简介多语言'],
+  ['mangabaka',    'MangaBaka',    '英文条目库，顺带带回 AniList / MAL 的 id'],
+  ['anilist',      'AniList',      '公开 GraphQL，不用 key'],
+  ['mal',          'MAL',          'MyAnimeList 官方 API，需要 Client ID'],
+  ['kxx',          'KMOE',         '兜底库：站名、地区、状态、类别（繁转简）']
+];
+/* 各站真实图标：32×32 PNG 内嵌成 data URI —— 断网也显示，不为几个小图标多发请求。
+   来源是各站自己的 favicon / 官方头像（bangumi 只有 16px，放大到 32 反而发虚，
+   就直接按 16px 显示）。哪天站点换标，把这里的 base64 换掉即可。 */
+const DB_LOGO = {
+  bangumi: 'data:image/png;base64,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',
+  mangaupdates: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAHwklEQVR42qWX229cVxXGf2vvfeacmfGMx3Z9SRs3aUlKVXqJVFUtEEAt6gOqRIXUP4BnELxyrYSQ+B8AiTeEeEA8FYSKBCjh0qoFGkiVliapHceJ404ytscz45mz9148nOPxOElpJc7LzJH22Xvtb33ft9YSVVUAVeXv5//DpdV1bnZ28CHw/zyCAooigOCsZW6mySeO3ceTjz6EiBTrVFW7vT6/+cPfWFnfwFlLVkkRI5ShIRpABLTYXMUyfrnt2P2Dg80AwcQc0RxVw95oiA+B4/ct8cJzn6ZRryGjPNdf/fYM71+9xtL8PRy7/zj1WgNrLSU4hMo0JniisUDE5Tso5i7Hg4oQTUZt6x1M3GM4tUyeLcBwh16vy+raChubbR68/15e+tLncecuXGJ1/TpL8/M89qknqCQVfPAlfAaVlHsv/4yZG2fxrs6t5S/TWXoe63dBJoMogo2ScvKf32Ju7ZdgHVEyNk58g/WHv8Y9WUqz2QLeYuXqdc5duIS5tLqOc5Zjy8epJBWGoyGqisZIsDWOn/sex978Js3rrzB75RecOPsSs2u/xrsGBF+sVYXoyd00C+//nLmLPwWbgTpMGHDv+e/T3HydfkyoJI5jyw/gnOXi6jqm3dkmTSvUp6bwwWOMQTQQKg1mNv7E/KUfo7UjaNIiZosgQnPzDIgrMC9vr5LgRlssXfoJpNP7CUFNBsZRGWwgNiH4nHp9ijSt0O5sY0KIiAjGHIZTJaW18bsSWkHUI+pBlTydRcUcEFEL0tW33yXtrYBJQWPJ8gDi8OksogGF4pIIIcS7MKlkufV96t2LYCtIuVlxq0i0rgigPF80El3GVOcNCMMyuI/33GWlouKweYds5wKY6vg2Y6nFeFiGYrAhp3HzTRBlIjflX0ViKGX6UQGooiYh7W9g/HaR6/Fhxa+JHlEdn6PisKNbTHX+Aa5RwD7+QkA9JvRRkY9GQDQSTUK1ewkJQxB7WGlisL5foiIFYV2VRuc8bu8qmMptJiUQI9Z3UXGU7va/UgCIo9Z5A8LoznyKIfHdMaEKxFIa7TMQ9kqXvM2eNOIGq8CdDnpHAGosLu8yffMNcNUydxMQiMENO5iYg8iYsI2bb4JNJ/gyyQOhsvcBRv1t5nV7ABqJtkpt+wLZznmwdSBOpEdBKlT660gcAga1xXtt6y0wUweK0dFBGNZRHVzDhOEdFm7uyL/NmLn+KuJ7d4Ezgk1Jhtdwo1uAEGxGs/06Jt9BrQMC0VQYTD8JcVSgZqpkO+8Wa4z9kAC00L/Lu7Ru/L6wUibhlPEnJgzIeteJNsEoNNtny7UG4ohRtsjGA18FzYuUSIIdbZL1r6GSIBOomgOqRIKrUd96m2oJv5RMR4fFZkhBSj+g2r1AcA2SwQbT7b+Amyo28n12Z59id/ZUqSBFxSJ+QH3rPPEQTw4hoKjNaG28Cn6Aii1S4Hfozp1mOHUSYr/cNFLbegu1jmb7NVxvFUxW3tawvfAso7RJlGRMXKKnunPusKwnA1Cx2LxL68YZsNkBTHHE9ZNfp7NwGvLdAhGbMbX1DsaPmL32ChBRDBL28LVjbC98tpCpKXWvCjah1l3B+MNSNfvsjjal2r1M1v032FoReOiTNx6is/QFBtOPlybjwVSp9C/S2vwrzfafwTVK+Lt0jjzPKDuCEsHum1IsiLj7LibsHEKhQEAD0dVpts8ieeFYaiz4XTqLzxFNlZ3ZJ4mVaST6otVCOX7uZazvgVgEDzajffQlJA5AUqKdAQ0FfU2CG35AZa+Niitbt/0ARJAYqHfOjdkuJXt7M08jsc+odpTduWfA76AmQWIg6/6rvI0B32MwfYrezCms76EmJboGECZknpP2N4nGjQ3RjItJvs3U1vnC/TSCBnBVBo0TWL9HcFW2505DnKiMtlryx4Dvs7V4Gp80ir4BU/SQGkr1WAhDKnubRU0oOVYUdXEko5skgysgWWkKSpCEUdoqaloYsDv3dBlgGDvnvoRxGb2ZZxAdjmtGtLWytzzwGuN3YMKMjABRLG5vq+xeJl0vIyR1BMXEnH7zAXxlcewJBwbpia7BbuuTGD8sQjIVRtncGIHJNNwmQy0vEw5cT4oaHt0MKhVQxURPdC0G049AOLBpFQuxx6D5KHl2pDxAiTZhmM4fTplANNVDFdFYa0EjodIYQ6cYVAN5Nl80lcRijcvoth6FOHErsRAC2/OfI7hamZ6iBO9NP142pq6sgoa9xgnIByhgrcHMzbTIBzu0dYbh3DPQv1GoYtSjO/0wwdUhBlQMJvS5dfQr4FIk9It1+RZYx82jL2J8v5wlDM536Sx9kVHjEUxvDdm9xtbC8/QXn2awvcneyHPPzDT229/57g/eW1kjD5HKyRdoDa9i+hsMFj7DlSd+CMYUpcgYTBwxrC+jyRzN9h9BEvJsibXHfsT24mlsGCDGIiJIiWp38Vl82mLr6IvcOPUyIx947+LbdHt9nnrs4YPRbGXtKvNLyxxbPk4rDcRKq5zthkUvN0Hl6OqkvTVsGDCs3UdwjbLlmlgnBw4bXBM00L91hSurl9lot3lwuRjNJobT11i5uk7iEtKsDhSNZ9FA6J19o00P5oXo7z6wlkjsK2Fv5MlvH07vPp5vl+O5fMT4XXa9H+P5sPH8v7DR9zVJu5WcAAAAAElFTkSuQmCC',
+  mangadex: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAGXklEQVR42sWXa4wXVxnGf+85Z+Z/mf9lLxTYpVsoyxYQpBAWSrCJNsZWPzTGklSqbRUxNlW8NN5i/FKrJiZ+tE0Ta1BDWm8kWk3qJzWmiZoCTbRQWlRIuS9lYdn/feZc/PBfWKC7UDZVJ5kPM5mZ88zzPO95n1eWr1ob+D8eZi4vaQEBPODD/wiATC1sfWDSQQtFzjtKRhCR/y4AI9B2gXEXSPI57khgQz5jaMFCvvvaOWyazRnENQEogRACY2lgMInZPlRmSzllWW+C+sg2DqV5ml/4JrlcDOEdZCAAkUDDBZzSPDKc8PlbCizwNVi4hIlt36J06whPf/Zz1FttkmIBa907AyAAscC5zDOQxDy5usqmKtBuYpN+Go98Dxm4hfTw6xz/+z5KpRLBuTl7QM20+HjmWdVb4LejVTaVHC4LhFYTe+92mH8zutWgffo4r55rUvfTBp0TAJFpF0cinMs8K3vy/Pz2MoPaYZ2gbUpYMETn9juRxgVskpBv13js1pj3LCwz4YWJ1GOmyvOGAFjnyLKMyGg6HhYkMbvWlOlTFufAKAVpG794OfTMgzhP7sUXyP/pV3x6ScJv1hT45Wgv7x0ocyYDHwLqBirC9FTKiGiOHT1KWkjYuX6AwdjisilaBbAZrn8hcvYExZ3fxhzcA1EeG+XQLmNzImxeU+CH/RHfeX2S2HtiJfhw/dLQ92/9+OM/fuYpygOL2JyN8UC5gXNypaYiiHPk//w8+sh+qPSD0igCIoL34J1jQ49mQ1+B351u4FxAa3V9CTbdsZ5Kpcyj2x7kK1/cQWg00Epf5swAcR597J/I+TEo94GzEPwV+4VWGltvcefIAE9842u0Ounb8oNasXIFrVab2vnzTA6vg/lDkHXgch1DgCgGE4F/a8m5AA6BVo3O0nW8f8v9DMzrI82uv0Oqeb29OO8xBEK5h85dW6BVA33VFhFC95xJx5xCa48ZWYG+eyulSDFy2wjtTgelri2DKpVKeO9Ba6RVI33fFuzqTTDxJpj4OgQGMqXYeRK++vI4jx1o8+Kho+S15p57PkCn00FfD4D3foptgRAIIdDc/gRu+N1wfqwrhTZXSiJCUApMRKNjOfvmWe765GcY/OB9HDl4gHanw30fvpf1o6OcHh/HaD17lz127Hjo6al2WQDwHuI8pG0Ku39A9NffQ9qGuND1wMVnbAdsCjctgq07YMPdIAprLbVajWIp4Y1X/8Wntj/KqeYEOaXxM3Qs+cf+/WHZ0qWkaTptGO9BG0K+iHltH9G+P2D+vR8ZP4kED4UEO38JraWraW36EMwbRLdqGGMQESRAWtD0/+Ukf3z6WR4+8GsqzAzA7H/lAKtWrqDdbqMvUqUUeIc0JrG3rcWuHEWaNWjVEe+Y7KSEOCE1cffe6eOI1iilMMZQyOXRVrBDFUojg8SvQFAzG1j97aW9XXNfXS4ioBTSaiD1ie51qUqo9lPsvYl8bKiSoQm4EPDOk6UZnU5K5jJso4MZXsC+xZpWrYaaxQfmpT17OTN2hmq1gp2prV50cQiIc1hrqTcaeO8xUUS1WsU5R2YtWilC6O6KffP6OHz4CD965icUi8Vpj11dwpmTx5cND7N+/TpqtToylYJmOn0IeCCKIiqVCiLCxMQFLkxOYq3DOksIgd5qlROnTvPRB7czNnaKJElmBSCLh1eEpcPDvPD8bvL5HMGHt8pxhTKC846J8xNY5yglCXEcE0XRFFHd/vClL3+dXc8+x6LBQdI0nf1771qzPtRqdT7x0ANs3LiRdrvdbcGzRDURmJysEUWGUlKaKhqPD4EQPMYY9ux9mZ/9Yjf5XIzz/lJP8Jcl7EsAlq9aG0SEeqOJCZ4m3QR8zYg+FWJmo9V5T7VSnlpq+lt5JRQF0jANwlw0WDFJqETCkysTFiea4MKcY5aI4C4ztAsgSnij6dhxsEE7CxjpQjMXqTV4TrUC3z/c4KFFeZwPpH7uWW968UCsBK2EXSfajHU8FSOXJiq5fDZUQNMHmhaqBm4uaC7YgJ1r5heoGuF4y3HBQtFAUQl+tljugUQLRQWxEj42lPDwoCGn5gYg9fDTk5anDteJVECkKwdXm3CmOdCG7gw4WjEsLylsePuJN0z9/aG6Z++kpazBiMw4PMls47lMRa26C9TdjcftAJQ0lHRX79lU/A/zP9mwzK1sTQAAAABJRU5ErkJggg==',
+  mangabaka: 'data:image/png;base64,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',
+  anilist: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADf0lEQVR42u2W32sdRRTHP2dm7+bmbrTmprQm6S0pwTwIKlaSaiJRgw2VNlqKrUUq+KAo9MUHweIfIKjgixYEQdEH30RRqFoIotSiBB98KIVYBWmrRGuT3NzcH7s7c3zYa40kNzaSUoQMLAu7Z2Y+58z3nDnSveM25ToOw3UeGwAbAP8vABHwqiiKqiIi2Q9VQAG5lgBKo5FinKAxkApxvQ4+RUVQr+CTNUMEV2NkreXSH5d58fnnOPrMk5QXqhTaQ469/j7vdtxP0L0N5+t0vneMcPo02n4jeLd+AM47orYCTzz+KMWuTopdnQAceepp3vmmQBKCRuC6epGkgRZk/Y4gsJb5+QVGhofo6yvhnCN1DvWekVKBHZGidYfECmmSCWVdNSBCkqTs3bcbyEQYWEuqQpv1TPSAOMEYWfPmVwXQSGK2btnMxEO7ryg+jmOsARAOlUCt4vQapGEQBJTnK4zeO0z3zVsBqCxWefOttzFNtQ9uhls3Ael/Kyqrz9Es3x/ZN37l028zM7zy6htcnpsDhNAoEz2AByvrCCAC9UZMqbeHBx8YxXsPwAcfnuDiz2f46JNPM0PvOFwCG0Cs6whgbUB5YYGx0WGKxU6cc6gqO3fezksvv0bf9hIKeAx3FGGwE6rOYKwF89djsvcqxSloHX3FYDiwfy+qICI459gzPsae8TGALB0x5Kxjfy9M1RYx1VnE5MClICCq+LaOJsjyEMlKLZmI0IhjthS7mDp9kigq4L3HGLNCkVKsgXOLwp3Hp/AzPyK5POodWIupzNHx+XEkqYEshwhaFZ/fyxWOPHaQKGonjmPCMOTEyUnOnp3mhiiivFDh7l13MXLPEEnq6W8Xdg0PMnlpEBOAX3LI+e8/I/zpO7Qtal5c/wLgvCPfFnL40MOZ0sOQWrXGs0df4PwvF+goFKjMzjN63whfTn5MLrAAHOyByfMg4RJHc7QM/4oARoRavcHAQD+l3l4uXviVfD7PF1+dYm52jr7t23Cpo1i8iTPTP3Dq628ZuKUflyQMqSGqQXURAhRvLKZexs7PoDa3zPuWGlBVgiCHazi8dxhjcHhszvzDEQWS2JETm4lWMo//NhHEp03PcitGIVi5BghpmqBWkUDwqlgxy+YbIAxtszkBr2B0adIpmCArKqprS0MRQZpLtbpjdIntanatNt9oSjcANgAA/gSuWGY2oRWuYQAAAABJRU5ErkJggg==',
+  mal: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADqUlEQVR42u2WS2hdVRSGv7X3Po/7yE3aJta+JFVjkUrFBy0iNIOiBDsQW6kiKlakAwURHCiKFJwoOBCrWHHgQAQJKLZYkQZFIQ7Egi2pVk2ppiZNrGmb9ubmPs5jbwf3Jk1itQ+RTO4aHDj7sBffWuv/99my7r73HQsYigWOJkAToAmw4ADmgotaEBFS67C2fk4pEbQWnIMktecrUIIWAam/p6nDOodn6rXFib08ABE4XYyoRgmFrE8uY8BBNUqZKNXwjWJxSwACIkK5mlCqxCTWgYNFLT6hpxkZn0Irob01vHQAAeI4pWdjJyuWt/L9wBhHBk+hlHDNihYe2nATZ86U+aL/N0SEUiXi5q4lrL1xKZlcgAj0f3uc4dEiTz16O7VqzJ6+QTSuXtlFAUSoxZbt99zAhltWMjZeYvOTeylXE956vpuuziUMjUyw76tj+Frx6jN3sq1nzZyEuzTs7h3gpe23EsUJH+0fRMtljuDcVEScWJZ15Hlxx3riOKGrcwlxYjlXipgsx7zy9B1s61nDRLHKy+9+x21di+hclmd49Bye0dTilPGJypWJUCvBM4ooTtl6VxcAxVKNQj7AWsfS9ixbNnVhreOd3gF2fXiYo3sf5tqVrXx+8BSlakzgaYxWV2bDtKH89z45wuDxCU78OcmbHxysqzp1rLoqT0vWQynh8S1rGdr3CMs6cgB4Rv7mKKMVSsmld2Daej+OFPn0m34KgSHMeI3uKMrVBOsgjlKixOJ5etqFODc3z6mzNXyxBL4hlzFzvv8jwHSi9raQ3kNj+J7iwc1rcIBvhN9Pljg7WUMpofuxj0ELfW/fy3Wr2hrdE6x1ZEOPB+6+Ht8IoydLHPp5HM/TuFkUFxyBUg3XOAgCQyYwuIZNw8BQKUd8fWCYxa0h929aTa0aE/gKEfCVoKReQVtLwBvPdfPasxtZv+5qiuUYPW8UZm7VjsA37O49zJ4vf+XoSJFC1iAiHBj4gx079zNVTjBa8Vn/EJs3riYMDBlP88Lr/eQzHsdOTBIaxRM7+xABmzqUEn4aOksh58/oa8Z18++EAlSilDixhL7G9xS4uviqUYJWQuhrAl+zvCPPD8dO05L1marEpNYR+hrPKKYqCfXE9WcmMJjGUf6vGnBANjBICNa5mQ2eEQLPxzXEVYssvwxNUMj5WOvIZz2E83sKOW+usGflurgLnJsGnyPKdFYGkXpV046x81o7v9X/y+/YOte8kDQBmgBNgP8cfwEVzIDwMBqYxQAAAABJRU5ErkJggg==',
+  kxx: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAIiElEQVR42pWXe3BV1RXGf3vvc+7Nk4RgeIdgtAoqgghVay1EYNCC+CIRp+pMxdaOOK2P1vqo3qZVO1Nt63TQdmzVPugAiYhO66NFCQygw6MgUhpRXiGEBEISyE1u7r3n7L36xw0RSIJ0z5w/zpm1z7fWXt/+1lqKAVYsFtNVVEEVLorPb3a/cskb+1dXtoSt08MgnNIlQbY4C4BSmlwdSXpabR6TPWLjNYMnvhmb/KMN3ZICULFYTFVVVbn+cFR/HyuqK0xNZY310Ny18YkZm9u2PdCYbL024ducZLobAgfo03Y58BXZ0Syy0156ZN7wddPzJ73y8pVPL00TQnWFobLGfrkDPYav71pV9tzel5/fbQ/d3GrjkAnGKrTqB73XCxHnUOIRhSGRfEql+L1F592xaOGF8/eeCGxgB3rAH13385lL4+uWNLiWYa4zFLQ5EbLiLFaPkRVnIUeb0siww3OjX73nxfKn/zGtdpq3tnxt2MeBCqkwNarG3lP78Px/Jv+9rKGrxWD9UCk8OennRhlUzzYrFkH6OHCyjRMbOhN4w7MGMz06oWLZzJdeP4HFiaOMSUzXqBr78MbYN97t3FLdEG/RykUcp4ED2OA4YeoIYaoFcenTDkUBCptu77VxLu0pG3HNiXa3Jrmj+v4Nj8+pUTW2orraZBgqMV2lquSdhtpR925/ZltDsukc5SJOkD55ViLMHnKplOQWKxFYdXQb9YkWlPEBEOcAx63Dv0ZRJBfrHLWtO9iXaEbrqHUmbUoiw4/97vLHJs0dOeMAgjJDLx6q96z43H0+K/6nOhovJ6VDUZiTgbUySNjJjCET+dfMJeqG0bOZVzKb5kQDG5o2EIkUgjgkbGPpVb/mZxMf4obRs7mx5Dr2xD9j05FNmEi+lhB73E/k1B3+fHzbst1LrDilaypr7N3rH522yzXd7OKhReH1zakGm+SiwWUApFwaJ44d7fWCl51JTaqFxZOfYkHpXJIuBcCKg6v4w54V6Og5WBeCxtBtw/36yOz7PnqqkiqcFhG1+VjdY222Q5Q2/VAKHA6Uz7hBFyNARPl0hV1s6fhUaS+PdPdhHr9oEYvGLSRpU2TpKGsOb+Rb639AEh+B3kcpo9rTnfL+0Y8fFBGtX6lbfvGB1OFykqJA6f6ulHUO7flcPWRChmZKUR8/yPGwA5dq5c6y+Twz+VFSLk2WibLl6A7mr7uPlDJo459+UwxJoSk4PPWXH780TVcfeveW434yAtoK0v89F0uhX8DY/JLeT9uP7ZZUZzPTR36dP175LIEERHWEuvZdMm/tQlptEm2iODlVgSUTle30U2Zty6a5ujF1dEY6SNGjcH1FRRmwCaYMuoCCSAGhZDRkXetH6txBo1h59WI85eErn30d+7m+9i6agg6MycGJHUCojE6lkhwIWqZqLUyUtEUNIK8GDTbFuMLSHocUSZsinUzIm9OXUBgdjFaaxq5DXLfmLupTx5Tx8rESnkksNYGAMMVrCTsLwPSraBkCWtARJhRc2rNTIyI8MuH7alxhGVYsjYlm5q25m8+6mjD+YKykv0S1BTC0hJ3Zujl1TFC6X3gFWBG08ZhSNL53b+hCxhWWYZ3FKMPmox+zvW0HXqToLMC/WIFND1jV+hDw3PwxvSn4y76VrGpcK1prrFhuKrmOqUOvwqaPYZR31uVKodDDowUKcf36PBABt7Zv5YXPXlMKhRWH0Yb7v3JHpjaos4sehKjx0MV+4XFwvdXrTAQ8sZoScXmneT0HOhuJaB8njoox13Ph4PHYoAut9Fk44CjyBnVrh9uuIhoB92UENMojHnSwvWOXIkzx8u6/ZXIpIdleFg+et0AIu1Bf7oDD1yhttupR/pAPIn4UwUl/BDQnEVAB9fFGWtKtEC3k1X0raU8eI6IjCMKdZfNVaf5YbNiNPkMqBCcRP8owr3C1rhx9/RsFQTQNziiUnE7AHD+P0pMUcGv7fyUIA3wvl6bEIZbXvyUKSLuAHD+H75VVQHA8w5/+6ScgJjulkzeNuna5Xjj+tp1l2SNqyVLAF7qplAaXZFL+BeR5uXTbFKFYdnbUKWwyc31MLr/dU63SLkABgQv49vmVjMwrwYbJfnkFypGlpCx7xJaHL/nOTq2UkqmDxv2iSOUj2N4tRhkIE1w5ZDy+9sk2UTxl+KRtr+BlE7oA7eVS176T9w7WEtERfO0zLHsot42eBcFxPO31uXwigRT5+Wpm8RXPpSRAVVRXmLcqV9rJb9+4dLPau8DFJRSFp5XC2SRTCi9gzqhyUBE6ks0s3vt3AqS3KopNMy53OJVj5yA6B7Fd1BxYxaedDX2KkRJCcpU3VZWt3DbnzVtuqr7F9LZkHx74cOSdn/x0855k4whlI06U0ygDYReEiZ720UG06FSlUxpsN6TjoDzAgp8POnqi9vWAKycmrcdER7T9ftITE785urwxRixD1R4n3EPrYl9/I75+zf6uZqMlYh1itNKZjqjnd6HrW2QyNqYX0DqLOxkc5YS0Gp1TzO3F5bOeuyL2QUxEVynlekM50a//eP3Tty6Pr1m2P9HkEfZty/+flck5ISbwSnKL7cysyxe8Vv6rU9ryU2h6wokH1jx5zdvJTX/da4+U2nhmMFGg5WyrTOYoHM5qnWfU+Wb44Xl5V9/x/DVPvn/6iKYGmgtr62rHPlb/4rN7gqbbW6QTktLPaCZfHHLmzYmzgsYQVQw1+ZznjVj5xLnf/eHcC2ft7W8+PONwalDcu/EnM7bHdz+4p+tgeYdJ5iSCFKQtiAJtegULHEQ8cvwsooFOjM46Z/VVRZe98OoVz3wQ4uhvLuRMhfvk8TyLKIt3//mSFfXv3twQtF2rLJelXVBwNB3HiaMomsdgb1BHQlJbS6PFq2ePKF/5yEUL/5MmgBg6RoyBxvP/Af7TOXXHALaIAAAAAElFTkSuQmCC',
+};
+
+let DB_ORDER = DBS.map(d => d[0]);
+
+/* 顺序里有的排前面（按存的顺序），没记录过的按默认顺序接在后面 */
+function orderedDbs(){
+  const all = DBS.map(d => d[0]);
+  const out = DB_ORDER.filter(k => all.indexOf(k) >= 0);
+  all.forEach(k => { if (out.indexOf(k) < 0) out.push(k); });
+  return out;
+}
+function dbOn(k){
+  const b = document.querySelector('#settings input[data-db="' + k + '"]');
+  return !!(b && b.checked);
+}
+function dbName(k){ const d = DBS.find(x => x[0] === k); return d ? d[1] : k; }
+function dbDesc(k){ const d = DBS.find(x => x[0] === k); return d ? d[2] : ''; }
+function dbBadge(k){ return (dbName(k) || k).charAt(0).toUpperCase(); }
+
+/* 启用顺序 = 优先级顺序。刮削全部 / 自动刮削在「填了 id 的库」里按它取主库。 */
 function curSources(){
-  /* 数据库的勾选统一在设置的「数据库」分组里：每个库一个开关，
-     标签上的小圆点跟着它亮灭。刮削页不再放第二套勾选框。 */
-  return [...document.querySelectorAll('#settings input[data-db]')]
-    .filter(i => i.checked).map(i => i.dataset.db);
+  return orderedDbs().filter(k => dbOn(k));
+}
+
+function renderDbList(){
+  const box = $('dbList');
+  if (!box) return;
+  const open = (document.querySelector('#dbList .dbrow.open') || {}).dataset;
+  const openKey = open ? open.db : '';
+  box.innerHTML = orderedDbs().map(function(k, i){
+    const on = dbOn(k);
+    /* 有真实图标就用图标（白底圆角小方块），没有才退回彩色首字母 */
+    const badge = DB_LOGO[k]
+      ? '<span class="logo img"><img src="' + DB_LOGO[k] + '" alt=""></span>'
+      : '<span class="logo ' + k + '">' + esc(dbBadge(k)) + '</span>';
+    return '<div class="dbrow' + (on ? ' on' : '') + (k === openKey ? ' open' : '') + '" data-db="' + k + '">'
+      + '<span class="rank">' + (i + 1) + '</span>'
+      + '<input type="checkbox" class="dbon"' + (on ? ' checked' : '') + '>'
+      + badge
+      + '<span class="nm"><b>' + esc(dbName(k)) + '</b><span class="sub">' + esc(dbDesc(k)) + '</span></span>'
+      + '<span class="chev">▶</span>'
+      + '<span class="grip" title="按住拖动改优先级">⋮⋮</span>'
+      + '</div>';
+  }).join('');
+
+  box.querySelectorAll('.dbrow').forEach(function(row){
+    const k = row.dataset.db;
+    /* 勾选框：直接改那个库的开关（面板里那个），两处永远一致 */
+    row.querySelector('.dbon').addEventListener('click', function(e){
+      e.stopPropagation();
+      const real = document.querySelector('#settings input[data-db="' + k + '"]');
+      if (real) real.checked = this.checked;
+      row.classList.toggle('on', this.checked);
+      syncIdRows();          /* 外部 id 那排跟着显隐 */
+      saveCfg();
+    });
+    /* 点行（勾选框与手柄以外）= 展开这一库的配置 */
+    row.addEventListener('click', function(e){
+      if (e.target.closest('.grip')) return;
+      if (e.target.classList.contains('dbon')) return;
+      openDbCfg(k);
+    });
+  });
+  makeDbSortable(box);
+}
+
+/* 拖动手柄：HTML5 拖放。只让 ⋮⋮ 可拖，行里的勾选框 / 点击展开才不会被打断。 */
+function makeDbSortable(box){
+  let from = -1;
+  const rows = [...box.querySelectorAll('.dbrow')];
+  rows.forEach(function(row, i){
+    const grip = row.querySelector('.grip');
+    if (!grip) return;
+    grip.draggable = true;
+    grip.addEventListener('dragstart', function(e){
+      from = i;
+      row.classList.add('drag');
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', row.dataset.db); } catch(_){}
+    });
+    grip.addEventListener('dragend', function(){
+      row.classList.remove('drag');
+      rows.forEach(x => x.classList.remove('drop'));
+    });
+    row.addEventListener('dragover', function(e){
+      if (from < 0 || i === from) return;
+      e.preventDefault();
+      rows.forEach(x => x.classList.remove('drop'));
+      row.classList.add('drop');
+    });
+    row.addEventListener('drop', function(e){
+      e.preventDefault();
+      if (from < 0 || i === from) return;
+      const order = orderedDbs();
+      const item = order.splice(from, 1)[0];
+      order.splice(i, 0, item);
+      DB_ORDER = order;
+      from = -1;
+      renderDbList();
+      syncIdRows();          /* 外部 id 那排跟着换顺序 */
+      saveCfg();
+      toast('主库顺序：' + order.map(dbName).join(' → '), 2600);
+    });
+  });
+}
+
+/* 展开某一库的配置：清单上标出来，下面把那一块显示出来并滚到可见处 */
+function openDbCfg(k){
+  const same = document.querySelector('#dbList .dbrow.open');
+  const closing = !!(same && same.dataset.db === k);
+  document.querySelectorAll('#dbList .dbrow').forEach(function(r){
+    r.classList.toggle('open', !closing && r.dataset.db === k);
+  });
+  document.querySelectorAll('#dbCfgs .dbcfg').forEach(function(b){
+    b.classList.toggle('on', !closing && b.dataset.dbcfg === k);
+  });
+  /* 把点开的那一行滚到容器顶部：行还在眼前，展开的配置就在它下面。
+     （只滚「行」不滚块：块比可视区高，scrollIntoView 会一路滚到底，行反而看不见了。） */
+  const row = document.querySelector('#dbList .dbrow.open');
+  const main = $('sdMain');
+  if (row && main && !closing){
+    const base = main.getBoundingClientRect().top - main.scrollTop;
+    main.scrollTop = Math.max(0, row.getBoundingClientRect().top - base - 8);
+  }
+}
+
+/* 七个数据库页原本各自是一页，现在并到「数据库」这一页里：
+   直接把已有的 section 搬进 #dbCfgs —— id、控件、事件全不动，只换了位置和样式。
+   这样 getCfg / loadCfg 一个字段都不用改（控件 id 不变）。 */
+function mergeDbSections(){
+  const box = $('dbCfgs');
+  if (!box) return;
+  DBS.forEach(function(d){
+    const sec = $('sec-db-' + d[0]);
+    if (!sec) return;
+    sec.classList.remove('ssec');
+    sec.classList.add('dbcfg');
+    sec.dataset.dbcfg = d[0];
+    box.appendChild(sec);
+  });
 }
 
 /* ---------- 语言优先级 ---------- */
@@ -2141,6 +2492,42 @@ function orderedLangs(){
   all.forEach(k => { if (out.indexOf(k) < 0) out.push(k); });
   return out;
 }
+/* 优先级列表：按住一行拖动排序（原来是 ↑↓ 按钮，列表一长要点十几次）。
+   用 HTML5 拖放：dragover 先把目标行描边，drop 时把这一项挪到那个位置；
+   松手后把顺序写回设置。键盘用户仍可用行上的 ↑↓ 提示，不再单独摆按钮。 */
+function makeSortable(box, getOrder, setOrder, rerender){
+  if (!box) return;
+  let from = -1;
+  box.querySelectorAll('.langrow').forEach(function(row, i){
+    row.draggable = true;
+    row.addEventListener('dragstart', function(e){
+      from = i;
+      row.classList.add('drag');
+      try { e.dataTransfer.setData('text/plain', String(i)); e.dataTransfer.effectAllowed = 'move'; } catch(_){}
+    });
+    row.addEventListener('dragend', function(){
+      row.classList.remove('drag');
+      box.querySelectorAll('.langrow').forEach(function(x){ x.classList.remove('drop'); });
+    });
+    row.addEventListener('dragover', function(e){
+      if (from < 0 || i === from) return;
+      e.preventDefault();
+      box.querySelectorAll('.langrow').forEach(function(x){ x.classList.remove('drop'); });
+      row.classList.add('drop');
+    });
+    row.addEventListener('drop', function(e){
+      e.preventDefault();
+      if (from < 0 || i === from) return;
+      const order = getOrder();
+      const item = order.splice(from, 1)[0];
+      order.splice(i, 0, item);
+      setOrder(order);
+      from = -1;
+      rerender();
+    });
+  });
+}
+
 function renderLangList(){
   const box = $('langList');
   if (!box) return;
@@ -2150,10 +2537,12 @@ function renderLangList(){
     return '<div class="langrow">' +
       '<span class="rank">' + (i + 1) + '</span>' +
       '<span class="nm">' + name + '</span>' +
-      '<button class="mv" onclick="moveLang(' + i + ',-1)"' + (i === 0 ? ' disabled' : '') + ' title="上移">↑</button>' +
-      '<button class="mv" onclick="moveLang(' + i + ',1)"' + (i === order.length - 1 ? ' disabled' : '') + ' title="下移">↓</button>' +
+      '<span class="grip" title="按住拖动调整顺序">⋮⋮</span>' +
       '</div>';
   }).join('');
+  makeSortable(box, orderedLangs,
+    function(o){ LANG_ORDER = o; },
+    function(){ renderLangList(); saveCfg(); });
 }
 function moveLang(i, d){
   const order = orderedLangs();
@@ -2184,10 +2573,12 @@ function renderNameList(){
     return '<div class="langrow">' +
       '<span class="rank">' + (i + 1) + '</span>' +
       '<span class="nm">' + name + '</span>' +
-      '<button class="mv" onclick="moveName(' + i + ',-1)"' + (i === 0 ? ' disabled' : '') + ' title="上移">↑</button>' +
-      '<button class="mv" onclick="moveName(' + i + ',1)"' + (i === order.length - 1 ? ' disabled' : '') + ' title="下移">↓</button>' +
+      '<span class="grip" title="按住拖动调整顺序">⋮⋮</span>' +
       '</div>';
   }).join('');
+  makeSortable(box, orderedNames,
+    function(o){ NAME_ORDER = o; },
+    function(){ renderNameList(); saveCfg(); });
 }
 function moveName(i, d){
   const order = orderedNames();
@@ -2243,24 +2634,42 @@ function applyScrapeTarget(t){
   syncPerFileFields();   // 单册面板的「话」输入框要跟着开关状态走
 }
 
-/* 左侧数据库标签上的小圆点：开着的填色，关着的空心 */
+/* 左侧导航上的小圆点（旧版每个库一个入口，现在合并成一页）：还留着只为兼容旧配置，
+   真正展示启用状态的是「数据库」清单里的勾选框。这里顺手把两处同步一遍。 */
 function syncDbDots(){
   document.querySelectorAll('.sddot').forEach(function(d){
     const box = document.querySelector('#settings input[data-db="' + d.dataset.dot + '"]');
     d.classList.toggle('on', !!(box && box.checked));
   });
+  if ($('dbList') && $('dbList').children.length) renderDbList();
   syncIdRows();
 }
 
-/* 「外部数据库 id」那排只留设置里启用的库：没启用的库既不参与搜索也不参与补空，
-   留在那里只是噪音（还占着高度）。启用状态以设置里的开关为准。 */
+/* 「外部数据库 id」那排只留设置里启用的库，顺序与优先级一致。
+   没启用的库既不参与搜索也不参与补空，留在那里只是噪音（还占着高度）。
+   启用状态与先后都以设置为准 —— 以前只做「藏起来」，行还是老顺序，
+   和设置里的优先级对不上，看着像两套规则。 */
+function idRowSource(row){
+  const btn = row.querySelector('button[onclick*="fetchById("]');
+  if (!btn) return '';
+  const m = /fetchById\('([^']+)'/.exec(btn.getAttribute('onclick') || '');
+  return m ? m[1] : '';
+}
 function syncIdRows(){
   const on = curSources();
-  document.querySelectorAll('#extIdPanel .idrow').forEach(function(row){
-    const btn = row.querySelector('button[onclick*="fetchById("]');
-    if (!btn) return;
-    const m = /fetchById\('([^']+)'/.exec(btn.getAttribute('onclick') || '');
-    row.hidden = !!m && on.indexOf(m[1]) < 0;
+  const grid = document.querySelector('#extIdPanel .idgrid');
+  if (!grid) return;
+  const rows = [...grid.querySelectorAll('.idrow')];
+  /* 按优先级把启用的行重排到前面：appendChild 会把它挪到末尾，按顺序来一遍即可；
+     没启用的行同样挪到后面（它们是 hidden，但不该把 DOM 的第一行占掉 ——
+     键盘 Tab 顺序、脚本取 rows[0] 都按 DOM 走）。 */
+  on.forEach(function(k){
+    const row = rows.find(function(r){ return idRowSource(r) === k; });
+    if (row){ row.hidden = false; grid.appendChild(row); }
+  });
+  rows.forEach(function(r){
+    const s = idRowSource(r);
+    if (!s || on.indexOf(s) < 0){ r.hidden = true; grid.appendChild(r); }
   });
   syncTermWidth();
 }
@@ -2337,6 +2746,7 @@ function updateAutoCount(){
 }
 
 function seriesClick(ev, i){
+  if (BATCHING) return; // 批量任务已确认写盘，不让切换动作清掉它正在收集的数据
   const s = SERIES[i];
   if (!s) return;
 
@@ -2387,15 +2797,14 @@ function selectAllSeries(){
 /* quiet=true 时不显示「扫描中…」，用于写入/改名后自动同步
    keepApplied=true 时保留「已匹配」标记（写入完只是元数据变了，匹配结果还在） */
 async function doScan(quiet, keepApplied){
+  if (BATCHING) return;
   const src = scanSources();
   if (!src.length){ toast('请先在「设置 → 元数据刮削 → 扫描范围」里添加扫描目录'); settings('scan'); return; }
 
   /* 重扫要保持「我正看着哪个系列」：以前一律跳到第 0 个，
      加了新的一本再扫描，界面先跳到别的系列上，看起来就像「没扫出来」。
      正在改的那一册也一起记住 —— 应用本册之后会重扫，站回原来那一册才好接着改下一册。 */
-  const keepDir = SERIES[SEL] ? SERIES[SEL].dir : '';
-  const keepFile = (SEL >= 0 && FILE >= 0 && SERIES[SEL] && SERIES[SEL].files[FILE])
-      ? SERIES[SEL].files[FILE].path : '';
+  /* 在扫描响应到达时读取选中项，避免切换系列后被异步扫描拉回。 */
   const before = {};
   SERIES.forEach(s => before[s.dir] = s.files.length);
 
@@ -2404,10 +2813,18 @@ async function doScan(quiet, keepApplied){
     headers:{'Content-Type':'application/json'}, body: JSON.stringify({sources: src})})).json();
   if (j.err){ $('seriesList').innerHTML = '<div class="empty">出错：' + esc(j.err) + '</div>'; return; }
 
+  const current = SERIES[SEL];
+  const keepDir = current ? current.dir : '';
+  const keepScope = SCOPE, keepTab = ETAB;
+  const keepFile = ((current && current.files[FILE]) || {}).path || '';
+  if (!keepApplied) SERIES.forEach(s => { if (!RESTORES[s.dir]) discardDraft(s); });
   const prevApplied = APPLIED;
   SERIES = j.series || [];
+  FILES0 = {};
+  SERIES.forEach(snapshotFiles);
   APPLIED = {};
-  if (keepApplied) SERIES.forEach(s => { if (prevApplied[s.dir]) APPLIED[s.dir] = prevApplied[s.dir]; });
+  SERIES.forEach(s => { if ((keepApplied || RESTORES[s.dir]) && prevApplied[s.dir]) APPLIED[s.dir] = prevApplied[s.dir]; });
+  pruneEdits();          /* 已经落盘的改动作从 EDITS 里去掉，别让「对比」一直报假新增 */
   FILE = -1;
   if (!quiet){
     CANDS = [];
@@ -2440,7 +2857,8 @@ async function doScan(quiet, keepApplied){
       FILE = back;
       fillForm(META);
       renderChips();
-      if (ETAB === 'diff') renderDiff();
+      scopeTab(keepScope);
+      if (keepTab === 'diff') editTab('diff');
     }
   }
 
@@ -2465,16 +2883,62 @@ function renderSeries(){
        老文件退一步看外部 id / 来源留痕 —— 后端 Scan 算好放在 s.scraped 里。
        不再显示「有元数据」：转换出来的包也有 Series / Publisher，那跟刮没刮过无关。 */
     const done = s.scraped ? '<span class="pill ok" title="这个系列已经被刮削写入过（包内有 ScrapedAt 标记或外部库 id）">已刮削</span>' : '';
+    /* 锁定：只影响「自动刮削」，手动改 / 应用照旧。值存在系列目录的 .locked 标记里 */
+    const lock = s.locked ? '<span class="pill lock" title="已锁定：自动刮削会跳过这个系列（手动修改不受影响）">锁定</span>' : '';
     const sub = s.existing ? (s.existing.seriesOriginal || s.existing.localizedSeries) : '';
     const alt = sub && sub !== s.name ? '<div class="n2">' + esc(sub) + '</div>' : '';
     h += '<div class="srow' + (i === SEL ? ' on' : '') + (MULTI.has(s.dir) ? ' sel' : '')
        + '" onclick="seriesClick(event,' + i + ')">'
        + '<div class="nm"><div class="n1">' + esc(s.name) + '</div>' + alt + '</div>'
-       + done + '<span class="ct">' + s.files.length + ' 本</span></div>';
+       + done + lock + '<span class="ct">' + s.files.length + ' 本</span></div>';
   });
   $('seriesList').innerHTML = h;
   refreshSeriesCover();
   updateAutoCount();
+}
+
+/* ---------- 锁定 ----------
+   锁定 = 「这个系列不许自动刮削」，只拦自动刮削（会直接写盘的那条）。
+   手动改字段、应用本册、应用全部照旧 —— 锁的是自动化，不是人。
+   值存在系列目录的 .locked 标记文件里：改它不重打包，也不跟着元数据被刮走。 */
+async function setLockedDirs(dirs, locked){
+  if (!dirs || !dirs.length){ toast('先选一个系列（Ctrl / Shift 可多选）'); return 0; }
+  const j = await api('/api/scrape/lock', {dirs: dirs, locked: !!locked});
+  if (!j || !j.ok){
+    toast('锁定状态没改成：' + ((j && j.err) || '接口没响应'), 4200);
+    fillLockBox(SERIES[SEL]);      /* 勾选框退回真实状态，别让人以为已经锁上了 */
+    return 0;
+  }
+  /* 锁定状态也进了元数据：改动同步到「盘上那份」「已应用」和当前表单，
+     这样下一次「应用」写包内 XML 时不会把别的旧值顶回来 */
+  SERIES.forEach(function(s){
+    if (dirs.indexOf(s.dir) < 0) return;
+    s.locked = !!locked;
+    if (s.existing) s.existing.locked = locked ? 'true' : '';
+    if (APPLIED[s.dir]) APPLIED[s.dir].locked = locked ? 'true' : '';
+    if (META_DIR === s.dir && META) META.locked = locked ? 'true' : '';
+  });
+  renderSeries();
+  fillLockBox(SERIES[SEL]);
+  return j.count || 0;
+}
+function fillLockBox(s){
+  const b = $('f_locked');
+  if (b) b.checked = !!(s && s.locked);
+}
+async function toggleLock(locked){
+  const s = SERIES[SEL];
+  if (!s) return;
+  await setLockedDirs([s.dir], locked);
+  toast(locked ? ('已锁定「' + s.name + '」：自动刮削会跳过它')
+               : ('已解锁「' + s.name + '」'), 2800);
+}
+/* 系列选择框下面的「锁定 / 解锁」：作用在选中的那一批上（没多选就是当前这个）。 */
+async function setLockSel(locked){
+  const dirs = [...MULTI];
+  if (!dirs.length && SERIES[SEL]) dirs.push(SERIES[SEL].dir);
+  const n = await setLockedDirs(dirs, locked);
+  toast((locked ? '锁定 ' : '解锁 ') + n + ' 个系列' + (locked ? '：自动刮削会跳过它们' : ''), 3000);
 }
 
 /* ---------- 封面预览 ----------
@@ -2503,8 +2967,27 @@ function refreshSeriesCover(){
           + '&v=' + encodeURIComponent(String(s.cover).split('@')[1] || '');
 }
 
+function snapshotFiles(s){
+  s.files.forEach(f => {
+    if (FILES0[f.path]) return;
+    FILES0[f.path] = Object.fromEntries(FILE_KEYS.map(k => [k, f[k] || '']));
+  });
+}
+
 function selectSeries(i, keepMulti){
   if (i < 0 || i >= SERIES.length) return;
+  if (SEL === i){
+    if (!keepMulti){ MULTI = new Set([SERIES[i].dir]); ANCHOR = i; }
+    renderSeries();
+    return;
+  }
+  const previous = SERIES[SEL];
+  if (previous){
+    const hadDraft = !!RESTORES[previous.dir] || Object.keys(EDITS[previous.dir] || {}).length > 0;
+    discardDraft(previous);
+    if (hadDraft) toast('已丢弃上一系列未写入的改动');
+  }
+  SELECTION_REV++;
   SEL = i;
   disarmWriteAll();      /* 换了系列，「应用全部」的待确认状态作废 */
   const dir = SERIES[i].dir;
@@ -2515,12 +2998,7 @@ function selectSeries(i, keepMulti){
   const s = SERIES[i];
   if (!s.files.length) FILE = -1;
 
-  FILES0 = {};
-  s.files.forEach(f => {
-    FILES0[f.path] = {volume: f.volume || '', number: f.number || '', title: f.title || '',
-                      format: f.format || '', gtin: f.gtin || '',
-                      web: f.web || '', summary: f.summary || ''};
-  });
+  snapshotFiles(s);
   /* 快照拍完再盖用户的改动作（对比的基线仍然是盘上的原值） */
   overlayEdits(s);
 
@@ -2536,8 +3014,8 @@ function selectSeries(i, keepMulti){
      以前选系列只按包内旧值铺表单，于是「批量匹配完 → 点进来看看 → 写入整组」
      会用表单里的旧值把刚匹配到的分级、作者全盖回去。 */
   META = blankMeta();
-  mergeMeta(META, CUR);
-  if (APPLIED[s.dir]) mergeMeta(META, APPLIED[s.dir]);
+  META_DIR = s.dir;
+  Object.assign(META, APPLIED[s.dir] || CUR); // 草稿是完整快照，空值也要保留
   if (!META.series) META.series = s.name;
   /* 只有一本时，系列级就是那一本；多本系列不往系列级塞号 ——
      塞了会让「对比」列出实际不会写入的差异，也容易在写入时兜底成第一本的号。 */
@@ -2561,6 +3039,7 @@ function selectSeries(i, keepMulti){
 
   clearIdPreview();
   fillForm(META);
+  fillLockBox(s);
   renderChips();
   updateEditSrc();
   if (ETAB === 'diff') renderDiff();
@@ -2600,7 +3079,7 @@ function blankMeta(){
    'language','ageRating','format','manga','gtin','scanInformation','notes','seriesGroup',
    'storyArc','storyArcNumber','alternateSeries','alternateNumber','coverUrl','coverUrlZh',
    'aniListId','malId','mangaBakaId','hardcoverId','comicVineId','metronId','comicBookRoundupId',
-   'coverUrlOriginal','sourceName','sourceId','sourceUrl'].forEach(k => m[k] = '');
+   'coverUrlOriginal','sourceName','sourceId','sourceUrl','multiVolume','locked'].forEach(k => m[k] = '');
   return m;
 }
 
@@ -2653,7 +3132,13 @@ function seedIdentity(dst, s){
   const keep = {};
   [s.existing, APPLIED[s.dir]].forEach(function(src){
     Object.keys(src || {}).forEach(function(k){
-      if (!/Id$/.test(k) && k !== 'mangaUpdatesSlug' && k !== 'web') return;
+      /* kmoeName 也算身份项：它是 KMOE 站上的原名，只有 KMOE 会给。
+         以前不算，点一条 Bangumi 搜索结果就把「KMOE 站名」清掉了 ——
+         之后多卷合一 / KMOE 搜索再也补不回来。
+         multiVolume 同样要带：它是这套书的属性，不能被「重新抓一次」清掉。
+         locked 也是 —— 重抓时把锁定丢掉，等于偷偷解锁。 */
+      if (!/Id$/.test(k) && k !== 'mangaUpdatesSlug' && k !== 'web'
+          && k !== 'kmoeName' && k !== 'multiVolume' && k !== 'locked') return;
       const v = src[k];
       if (v === null || v === undefined || String(v).trim() === '') return;
       keep[k] = v;
@@ -2670,6 +3155,8 @@ const ZH_FIELDS = ['series','localizedSeries','seriesChinese','title','summary',
                    'imprint','region','status','genre','tags','characters','locations',
                    'seriesGroup','storyArc'];
 function hasCjk(s){ return /[\u4e00-\u9fa5]/.test(String(s || '')); }
+/* 布尔标记的读法，与后端 Metadata.IsOn 一致：空串 / "false" 都算关 */
+function isOnFlag(v){ return /^(true|1|yes|on|是)$/i.test(String(v == null ? '' : v).trim()); }
 /* 有汉字但其实不是中文：日文（假名占一定比例）/ 韩文。
    只看「有没有汉字」会把日文简介当成中文 —— 于是 Bangumi 的日文简介永远换不掉，
    还会反过来把别家给的中文覆盖回去。判定口镜与后端 Metadata.IsCjkNonChinese 一致。 */
@@ -2786,11 +3273,16 @@ function refreshFileCover(){
 }
 
 function selectFile(i){
+  const s = SERIES[SEL];
+  if (!s || !Number.isInteger(i) || i < 0 || i >= s.files.length) return;
+  const box = $('fileChips');
+  const keepFocus = box.contains(document.activeElement);
   readForm();          // 先把当前输入收进模型，切过去别丢
   FILE = i;
-  if (i >= 0) scopeTab('file');    // 点号就是来看这一册的，直接翻到单册页
+  scopeTab('file');
   fillForm(META);
   renderChips();
+  if (keepFocus) box.querySelectorAll('.chip')[i].focus();
   if (ETAB === 'diff') renderDiff();
 }
 
@@ -2807,10 +3299,24 @@ function setSelect(id, v){
   e.value = v;
 }
 
+/* 单本系列的「单册链接」= 系列条目页里那条 Bangumi 链接（Bangumi 一个条目 = 这一册本身）。 */
+function soloWebOf(m){
+  const hit = String((m && m.web) || '').split(/[\s,，]+/).filter(function(u){
+    return /bgm\.tv\/subject\/|bangumi\.tv\/subject\//.test(u);
+  });
+  return hit.length ? hit[0] : '';
+}
+
 function fillForm(m){
   syncWebFromIds(m);      /* 链接按 id 重算一遍再铺：表单里看到的 = 会写进 <Web> 的 */
   /* 系列页：整组共用，系列级字段全在这儿 */
   SHARED.forEach(k => { const e = $('f_' + k); if (e) e.value = m[k] || ''; });
+  /* 多卷合一是这套书的属性，跟着系列走（写在元数据里，见 Metadata.MultiVolume） */
+  const kbBox = $('f_kbMerge');
+  if (kbBox) kbBox.checked = isOnFlag(m.multiVolume);
+  /* 锁定也来自元数据；s.locked 是扫描时按 series.json 算出来的，两者取或 */
+  const lkBox = $('f_locked');
+  if (lkBox) lkBox.checked = isOnFlag(m.locked) || !!(SERIES[SEL] && SERIES[SEL].locked);
   /* 罗马名是可选字段：没有值就整格隐藏，别在栅格里留一个空格子 */
   const wr = $('wrapRomaji');
   if (wr) wr.hidden = !String(m.seriesRomaji || '').trim();
@@ -2824,11 +3330,34 @@ function fillForm(m){
   const f = activeFile();
   $('f_volume').value = f ? (f.volume || '') : '';
   $('f_number').value = f ? (f.number || '') : '';
-  $('f_title').value  = f ? (f.title || '')  : '';
+  const shownTitle = f ? fileTitle(SERIES[SEL], f) : '';
+  $('f_title').value = shownTitle;
   setSelect('f_format', f ? (f.format || '') : '');
-  $('f_gtin').value = f ? (f.gtin || '') : '';
-  $('f_fweb').value = f ? (f.web || '') : '';
+  /* 单本系列：单册页空着的时候显示系列级那份（写下去用的就是它，见 buildJob 的回落）。
+     不这么显示，单册页一片空白，看起来像「什么都没刮到」，其实值在系列级那儿。
+     ECHO 记下「这是回落值、不是这一册自己的值」，readForm 不会把它写回文件模型。 */
+  const solo = !!(SERIES[SEL] && SERIES[SEL].files.length === 1);
+  /* 用户亲手清空过的（EDITS 里记着空值）不再回落 —— 那是他的决定，不是「没抓到」 */
+  const fed = (EDITS[SERIES[SEL] && SERIES[SEL].dir] || {})[(f || {}).path] || {};
+  const inherit = solo && f && !RESTORES[SERIES[SEL].dir];
+  const echoGtin = (inherit && !f.gtin && !('gtin' in fed)) ? String(m.gtin || '') : '';
+  const echoWeb = (inherit && !f.web && !('web' in fed)) ? soloWebOf(m) : '';
+  $('f_gtin').value = f ? (f.gtin || echoGtin) : '';
+  $('f_fweb').value = f ? (f.web || echoWeb) : '';
   $('f_fsummary').value = f ? (f.summary || '') : '';
+  /* 这一册自己的出版时间（多卷合一逐卷抓到的发售日落在这儿）。
+     单本系列：包内只有一个 <Year>，这一册就是那条条目本身 —— 系列级有日期就直接显示，
+     否则单册页永远空着（用户看到的就是「单册没有年份」）。同样走回显，
+     readForm 不会把回落值钉成本册自己的值。 */
+  const inheritDate = inherit && !FILE_DATE_INPUTS.has(f.path) && !hasDateEdit(fed) && !DATE_KEYS.some(k => f[k]);
+  const echoY = inheritDate ? String(m.year || '') : '';
+  const echoM = inheritDate ? String(m.month || '') : '';
+  const echoD = inheritDate ? String(m.day || '') : '';
+  $('f_fyear').value  = f ? (f.year  || echoY) : '';
+  $('f_fmonth').value = f ? (f.month || echoM) : '';
+  $('f_fday').value   = f ? (f.day   || echoD) : '';
+  ECHO = {path: f ? f.path : '', title: shownTitle, gtin: echoGtin, web: echoWeb,
+          year: echoY, month: echoM, day: echoD};
   SHOWN_FILE = f ? f.path : '';    /* 记下这一屏属于哪一本，readForm 只认它 */
 
   syncPerFileFields();
@@ -2853,7 +3382,8 @@ function syncPerFileFields(){
   const spz = SC.target !== 'komga' && $('stSpVolZero').checked && !!f;
   const special = !!(f && f.format === 'Special');
 
-  ['f_volume', 'f_number', 'f_title', 'f_format', 'f_gtin', 'f_fweb', 'f_fsummary']
+  ['f_volume', 'f_number', 'f_title', 'f_format', 'f_gtin', 'f_fweb', 'f_fsummary',
+   'f_fyear', 'f_fmonth', 'f_fday']
     .forEach(function(id){
       const e = $(id);
       if (!e) return;
@@ -2874,6 +3404,16 @@ function syncPerFileFields(){
   if (vol && !lock && special && SC.target !== 'komga'){
     vol.title = spz ? '番外：卷号落 0（进 Specials 区），话号按原顺序保留'
                     : '番外：卷号清空（「番外卷号占 0」没开），话号按原顺序保留';
+  }
+
+  /* 多卷合一：一个目录只有一本时没有可合的多卷 —— 置灰说明原因。
+     值不动（关了再开、或者以后又补了一本，开关还在），只是这一册不参与。 */
+  const kb = $('f_kbMerge');
+  if (kb){
+    const onlyOne = !!(s && s.files.length < 2);
+    kb.disabled = onlyOne;
+    kb.closest('.kmmerge').classList.toggle('muted', onlyOne);
+    kb.title = onlyOne ? '这个目录只有一本：多卷合一要「一个目录里多卷」才有意义' : '';
   }
 
   syncWriteButtons();
@@ -2899,6 +3439,11 @@ function readForm(){
   m.manga = $('f_manga').value;
   m.ageRating = $('f_ageRating').value;
   m.status = $('f_status').value;
+  /* 多卷合一：存在元数据里（ComicInfo 的 <MultiVolume> / series.json 的 multiVolume），
+     不是一次性的界面开关 —— 换系列、重启、重扫都要还在 */
+  m.multiVolume = ($('f_kbMerge') && $('f_kbMerge').checked) ? 'true' : '';
+  /* 锁定同理：它是这套书的属性（series.json 的 locked / ComicInfo 的 <Locked>） */
+  m.locked = ($('f_locked') && $('f_locked').checked) ? 'true' : '';
 
   /* 单册页只往「这一本」上写：多本系列停在整组时这些输入是禁用的，
      就算读到也全是空串，绝不能落进系列级 —— 否则「写入整组」会把
@@ -2907,13 +3452,39 @@ function readForm(){
      属于别的册（甚至已经被清空），照着写会把一本的号抹掉。 */
   const f = activeFile();
   if (f && f.path === SHOWN_FILE){
-    f.volume = $('f_volume').value.trim();
+    const volume = $('f_volume').value.trim(), format = $('f_format').value;
+    const refreshTitle = volume !== (f.volume || '') || format !== (f.format || '');
+    f.volume = volume;
     f.number = $('f_number').value.trim();
-    f.title  = $('f_title').value.trim();
-    f.format = $('f_format').value;
-    f.gtin   = $('f_gtin').value.trim();
-    f.web    = $('f_fweb').value.trim();
+    const title = $('f_title').value.trim();
+    if (title !== (ECHO.title || '').trim()){
+      FILE_TITLE_INPUTS.add(f.path);
+      ECHO.title = f.title = title;
+    }
+    f.format = format;
+    if (refreshTitle) refreshFileTitle();
+    /* 单册页上那两个「回落的系列级值」不算这一册自己的：没改动就别写回模型，
+       否则每次刷新表单都会把它们钉成「用户改过」，重刮也换不掉。 */
+    const g = $('f_gtin').value.trim();
+    const w = $('f_fweb').value.trim();
+    const echo = (ECHO.path === f.path) ? ECHO : {gtin: '', web: ''};
+    f.gtin = (g && g === echo.gtin) ? (f.gtin || '') : g;
+    f.web  = (w && w === echo.web)  ? (f.web  || '') : w;
     f.summary = $('f_fsummary').value.trim();
+    /* 日期也走回显判断：单本系列里显示的是系列级那份，不能把它钉成「这一册自己的」 */
+    const yy = $('f_fyear').value.trim();
+    const mm = $('f_fmonth').value.trim();
+    const dd = $('f_fday').value.trim();
+    const echoBox = (ECHO.path === f.path) ? ECHO : {};
+    const echoed = function(v, key){
+      return v && echoBox[key] !== undefined && v === echoBox[key];
+    };
+    const dates = [yy, mm, dd];
+    DATE_KEYS.forEach((k, i) => {
+      if (echoed(dates[i], k) || dates[i] === (f[k] || '')) return;
+      f[k] = dates[i];
+      FILE_DATE_INPUTS.add(f.path);
+    });
     rememberEdit(f);      /* 重扫会按盘上重建 s.files，这里先记一份，别让改动作废 */
   }
   syncWebFromIds(m);      /* 系列链接跟着 id 走：删 id → 链接消失，加 id → 链接出现 */
@@ -2950,7 +3521,9 @@ function editTab(which){
    和系列级的「系列链接 / 系列简介」是两个东西。 */
 const FILE_DIFF = [
   ['volume', '卷'], ['number', '话'], ['title', '单册标题'], ['format', '特殊类型'],
-  ['gtin', 'ISBN'], ['web', '单册链接'], ['summary', '本册简介']
+  ['gtin', 'ISBN'], ['web', '单册链接'], ['summary', '本册简介'],
+  /* 每本自己的出版时间（ComicInfo 的 Year / Month / Day 就是每包一份） */
+  ['year', '出版年'], ['month', '出版月'], ['day', '出版日']
 ];
 /* 真正每本不同的号：系列级对比不列它们，列了就是「实际不会写入的差异」 */
 const FILE_ONLY = ['volume', 'number', 'title', 'format', 'gtin'];
@@ -3030,7 +3603,7 @@ function renderDiff(){
      18 卷里改了 2 卷，铺 18 个空组只会把真正的改动淹掉。 */
   const books = [];
   diffOrder(s).forEach(function(f){
-    const rows = diffRows(FILE_DIFF, FILES0[f.path] || {}, f);
+    const rows = diffRows(FILE_DIFF, FILES0[f.path] || {}, {...f, title: fileTitle(s, f)});
     if (rows.length) books.push({file: f, rows: rows});
   });
 
@@ -3245,7 +3818,9 @@ function idsOf(m){
    填了 id → 按 id 直取那一条；
    空着   → 用系列名（KMOE 优先用它的站名）在这个库里搜一条，取回 id 再抓。 */
 async function fetchById(source, field){
-  if (!SERIES[SEL]){ toast('先选一个系列'); return; }
+  const s = SERIES[SEL];
+  if (!s){ toast('先选一个系列'); return; }
+  const rev = SELECTION_REV;
   const el = $('f_' + field);
   const label = SRC_LABEL[source] || source;
   let id = ((el && el.value) || '').trim();
@@ -3258,8 +3833,16 @@ async function fetchById(source, field){
     if (!term){ toast('搜索词和系列名都是空的，先填一个再来搜', 4000); return; }
     toast('在 ' + label + ' 里搜「' + term + '」…', 2600);
     const r = await api('/api/scrape/search', {term: term, source: source});
+    if (!isScrapeCurrent(s, rev)) return;
     const c = (r.candidates || [])[0];
     if (!c || !c.id){ toast(label + ' 没搜到，换个搜索词或手动填 id', 4200); return; }
+    /* 站内第一条不等于「就是这本」：搜不到时它也会给一条看着沾边的。
+       低于 60% 不自动填 id —— 填错 id 比没填更糟（后面所有字段都跟着错）。 */
+    if (typeof c.score === 'number' && c.score < 0.6){
+      toast(label + ' 没搜到像样的条目（最接近《' + (c.title || c.id) + '》只有 '
+            + Math.round(c.score * 100) + '%）：换个搜索词，或手动填 id', 7000);
+      return;
+    }
     id = String(c.id);
     if (el){ el.value = id; el.focus(); el.select(); }
     toast(label + ' 命中《' + (c.title || id) + '》，id 已填入（未写入）。'
@@ -3274,7 +3857,7 @@ async function fetchById(source, field){
   const key = source + '|' + id;
   const st = await fetchEntry({source: source, id: id, title: '', sourceLabel: label},
                               false, true, CONFIRM_KEY === key);
-  CONFIRM_KEY = (st === 'needConfirm') ? key : '';
+  if (rev === SELECTION_REV) CONFIRM_KEY = (st === 'needConfirm') ? key : '';
 }
 
 /* 预览：把这个 id / 链接对应的**站点标题**取回来，贴在按钮右边。
@@ -3337,10 +3920,278 @@ async function previewAll(){
   toast(n ? '已预览 ' + n + ' 个库的标题' : '这些库都还没填 id');
 }
 
+/* 表单里刚敲进去的 id / 站名还没进过 APPLIED（上次「应用」的快照）——
+   批量动作（自动刮削 / 刮削全部）先把它收一次，否则「我刚填了 id」程序和没填一样。 */
+function syncLiveMeta(){
+  const s = SERIES[SEL];
+  if (!s) return;
+  const live = readForm();
+  if (live && live.series){ META = live; META_DIR = s.dir; APPLIED[s.dir] = live; }
+}
+
+/* ============ 系列级出版时间：**只认 Bangumi**，KMOE 的年份一概不用 ============
+   KMOE 的「最後出版」是**它卖的那个版本**（台版 / 港版）的日期，跟日版原始出版年
+   能差好几年（实测原画集：KMOE 2004、Bangumi 2000；剧场版破画集：KMOE 2023、
+   Bangumi 2017-02-24）；那格还经常是空的，空着时甚至连「更新：2023-09」
+   （记录更新时间）都会被当成出版年。
+   用户的硬要求：年份只以 Bangumi 为准，单册和多卷合一都一样。
+   所以这里把 KMOE 的日期**整个丢掉**（stripKmoeDate），再按主库/Bangumi 的按回来 ——
+   不是「KMOE 有值才纠正」，而是「KMOE 的值从来不算数」。 */
+function stripKmoeDate(m){
+  if (!m) return m;
+  m.year = ''; m.month = ''; m.day = '';
+  return m;
+}
+
+/* 把来源的日期搬到目标上（只搬日期，别的一个字段都不动）。 */
+function preferMainDate(m, src){
+  if (!m || !src) return m;
+  if (String(src.year || '').trim()){
+    m.year = src.year;
+    m.month = src.month || '';
+    m.day = src.day || '';
+  }
+  return m;
+}
+
+/* 主库不是 Bangumi 时，日期仍要回 Bangumi 拿一份。
+   KMOE 的「最後出版」是代理版（台/港）日期，实测比日版晚 6 年（2023 vs 2017）；
+   MU / MD / MangaBaka 也各自只代表自己那个版本。按 id 取一次详情，只取日期。
+   同一个 id 只请求一次（批量刮削里几十个系列共用不了多少，但至少别重复）。 */
+const BG_DATE = {};
+async function fetchBangumiDate(id){
+  const key = String(id || '').trim();
+  if (!key) return null;
+  if (BG_DATE[key]) return BG_DATE[key];
+  try{
+    const j = await api('/api/scrape/fetch', {source:'bangumi', id: key});
+    const m = (j && j.meta) || null;
+    if (m && String(m.year || '').trim()){
+      BG_DATE[key] = {year: String(m.year).trim(), month: m.month || '', day: m.day || ''};
+      return BG_DATE[key];
+    }
+  }catch(e){}
+  return null;
+}
+
+/* KMOE 站名按 id 补一次。**站名是搜索用的钥匙**，不是内容：
+   转换时写下的那份常常缺空格（OPF 把空格吃掉），而站内搜索是按空格分词的，
+   缺一个空格就 0 条结果。主库是 Bangumi 时这一轮不会碰 KMOE，
+   于是那份坏名字会一直留在盘上 —— 只要填了 KMOE id 就顺手校准。 */
+const KM_NAME = {};
+async function fetchKmoeName(id){
+  const key = String(id || '').trim();
+  if (!key) return '';
+  if (KM_NAME[key] !== undefined) return KM_NAME[key];
+  try{
+    const j = await api('/api/scrape/fetch', {source:'kxx', id: key});
+    const m = (j && j.meta) || null;
+    const nm = m && String(m.kmoeName || '').trim();
+    if (nm){
+      KM_NAME[key] = nm;
+      return nm;
+    }
+  }catch(e){}
+  return '';
+}
+
+/* 多卷合一要的 KMOE 条目 id 在哪儿：表单（META）/ 已应用（APPLIED）/ 盘上已有，任一处有就算有。
+   表单那份只在这个系列就是当前系列时才算数（批量刮削会逐个处理别的系列）。 */
+function kbKmoeId(s){
+  const own = idsOf((s && s.existing) || {}).kxx;
+  const applied = idsOf((s && APPLIED[s.dir]) || {}).kxx;
+  const live = (s && META_DIR === s.dir) ? (META || {}).kxxId : '';
+  return String(live || applied || own || '').trim();
+}
+
+/* 这个系列开没开多卷合一。**开关现在在元数据里**（不在搜索框上面）：
+   盘上 / 已应用 / 当前表单三处任一为真，且这个目录真有多册（一册没有可合的多卷）。 */
+/* 开关类字段（多卷合一 / 锁定）是「这套书怎么用」，不是刮削结果 ——
+   任何一次重新装配元数据都不能丢。
+   以前 fetchKb / 自动刮削里 `META = blankMeta()` 之后只补了外部 id，
+   开关就跟着没了：界面上勾好的多卷合一被自动取消，写入时 series.json 里的
+   multiVolume 也被删（写侧车是「有才写」，空值等于删）。
+   s 不是当前系列时（批量刮削别的系列）不读表单，只认已存的值。 */
+function keepFlags(dst, s){
+  if (!dst || !s) return dst;
+  const box = $('f_kbMerge');
+  const live = (s.dir === META_DIR && box) ? (box.checked ? 'true' : '') : '';
+  const mv = live || (APPLIED[s.dir] || {}).multiVolume || (s.existing || {}).multiVolume || '';
+  const lk = (APPLIED[s.dir] || {}).locked || (s.existing || {}).locked || '';
+  if (isOnFlag(mv)) dst.multiVolume = 'true';
+  if (isOnFlag(lk)) dst.locked = 'true';
+  return dst;
+}
+
+function kbOf(s){
+  if (!s || s.files.length < 2) return false;
+  /* 三处**取或**，不是「表单优先」。
+     开关一旦进了元数据（series.json 的 multiVolume / 包内 <MultiVolume>），
+     它就是这套书的属性；刮削过程中表单还没重画（fillForm 在 applySeriesDateToFiles 之后），
+     这时的 checkbox 是上一轮的旧状态 —— 拿它优先判定就会把「已开」读成「关」，
+     于是逐卷日期被系列级日期覆盖、系列信息也按非多卷合一挑主库。
+     用户主动取消时 toggleKbMerge 会把三处一起清掉，所以取或不会「关不掉」。 */
+  return ($('f_kbMerge') && $('f_kbMerge').checked && s.dir === META_DIR)
+      || isOnFlag((APPLIED[s.dir] || {}).multiVolume)
+      || isOnFlag((s.existing || {}).multiVolume)
+      || isOnFlag((META_DIR === s.dir ? (META || {}) : {}).multiVolume);
+}
+
+/* 点「多卷合一」：先记进元数据（模型 + 已应用），再单独把开关写进 series.json ——
+   不用等「应用」这一次（换系列就丢），也不用为了一个布尔值去重打包。 */
+async function toggleKbMerge(on){
+  const s = SERIES[SEL];
+  if (!s) return;
+  const m = readForm();
+  m.multiVolume = on ? 'true' : '';
+  META = m; META_DIR = s.dir; APPLIED[s.dir] = m;
+  /* 内存里的系列也记一份：seedIdentity / keepFlags / 批量刮削都从 existing 取。
+     只写 series.json 而不同步这份，下一次重新装配就会当成「没开」，
+     勾好的多卷合一被悄悄取消。 */
+  if (!s.existing) s.existing = {};
+  s.existing.multiVolume = on ? 'true' : '';
+  syncWebFromIds(m);        /* 系列链接第一条跟着换（KMOE 提到最前 / 关掉后还原） */
+  fillForm(m);
+  if (on && s.files.length < 2) toast('这个目录只有一本：多卷合一对单册没有可合的多卷', 3600);
+  const j = await api('/api/scrape/multi', {dir: s.dir, on: !!on});
+  if (!j || !j.ok) toast('开关没能写进 series.json：' + ((j && j.err) || '接口没响应'), 4200);
+  else toast(on ? '已开启多卷合一：记在元数据里，换系列 / 重启都还在' : '已关闭多卷合一', 3000);
+  if (ETAB === 'diff') renderDiff();
+}
+
+/* 刮削全部：把启用的库都刮一遍。
+   **填了 id 就按 id 取** —— 填 id 的意思就是「这本我认了」，不该再拿名字去搜、
+   再被 60% 的闸门挡回来（实测填了 Bangumi id 仍被「没有 ≥60% 的条目」拒绝）。
+   一个 id 都没有才退回按名字搜索（那时 60% 是唯一能挡错的证据）。
+   多卷合一：KMOE 先取回来当主系列（mergeMeta 有值就覆盖，所以 KMOE 最后盖），
+   Bangumi 按关联条目逐卷补；缺 KMOE id 直接拦下 —— 站内搜索要登录，没 id 认不出是哪个系列。 */
+async function fillAllSources(){
+  const s = SERIES[SEL];
+  if (!s){ toast('先选一个系列'); return; }
+  if (RESTORES[s.dir]){ toast('请先写入回退，或点「读回现有」取消回退'); return; }
+  const rev = SELECTION_REV;
+  syncLiveMeta();
+  const src = curSources();
+  if (!src.length){ toast('设置里一个数据库都没启用'); return; }
+
+  const btn = $('scrapeAll');
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
+  try{
+    const ids = idsOf(META || {});
+    const kmoeName = String(((META || {}).kmoeName) || '').trim();
+    /* 多卷合一只对「一个目录里多册」有意义；单册系列走普通刮削（条目本身 = 这一册）。 */
+    const kb = kbOf(s);
+    if (kb && !ids.kxx){
+      toast('多卷合一要先在「外部数据库 id」里填 KMOE 条目 id：KMOE 站内搜索要登录，'
+            + '没 id 就认不出「哪个系列」是主系列，逐卷也分不对', 7000);
+      return;
+    }
+
+    /* KMOE 主系列：先取回来铺底，KMOE 站名（kmoeName）也随这条一起拿到 */
+    let kmoe = null;
+    if (kb){
+      const km = await api('/api/scrape/fetch', {source: 'kxx', id: ids.kxx});
+      if (!km || !km.meta){
+        toast('KMOE #' + ids.kxx + ' 取不到（Cookie 失效 / 条目下架），多卷合一没法继续', 6500);
+        return;
+      }
+      kmoe = km.meta;
+    }
+    const kName = kmoeName || String((kmoe && kmoe.kmoeName) || '').trim();
+
+    const term = ($('idTerm').value || '').trim() || kName || seriesTerm(s);
+
+    /* 主库：多卷合一固定 Bangumi（KMOE 当主系列另取一份铺底）；
+       其余按设置里的库顺序，取第一个填了 id 的。 */
+    let main = null;
+    if (kb){
+      if (ids.bangumi) main = {source: 'bangumi', id: ids.bangumi, score: 1};
+    } else {
+      for (const k of src) if (ids[k]){ main = {source: k, id: ids[k], score: 1}; break; }
+    }
+
+    let how = '';
+    if (main){
+      how = '按填好的 ' + (SRC_LABEL[main.source] || main.source) + ' id #' + main.id;
+    } else {
+      const r = await api('/api/scrape/search', {term: term, sources: src});
+      const rank = function(x){ const i = src.indexOf(x.source); return i < 0 ? 99 : i; };
+      const cands = (r.candidates || []).filter(function(c){ return c.score >= 0.6; })
+        .sort(function(a, b){ return rank(a) - rank(b) || b.score - a.score; });
+      if (!cands.length){
+        toast('按名字没搜到 ≥60% 的条目：' + term + '。已经知道是哪一条的话，'
+              + '把它的 id 填进「外部数据库 id」再点这里 —— 有 id 就不再走分数闸门。', 8000);
+        return;
+      }
+      main = cands[0];
+      how = '搜索「' + term + '」' + Math.round(main.score * 100) + '%';
+    }
+
+    const resp = await fetch('/api/scrape/fetch', {method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({
+        source: main.source, id: main.id, term: term, sources: src,
+        fillMissing: true, minScore: clampScore($('stMinScore').value),
+        ids: ids, looseCheck: $('stLoose').checked, kmoeName: kName,
+        volumes: !kb && s.files.length > 1
+      })});
+    const j = await resp.json();
+    if (!isScrapeCurrent(s, rev)) return;
+    if (j && j.err){ toast(j.err, 3600); return; }
+    if (j && j.needConfirm){
+      toast((j.msg || '这个条目的书名与系列名对不上') + '。确认的话再点一次「刮削全部」。', 6500);
+      return;
+    }
+
+    readForm();
+    const local = {};
+    ['volume','number','language','format','scanInformation'].forEach(function(k){
+      if ((META || {})[k]) local[k] = META[k];
+    });
+    const m = blankMeta();
+    seedIdentity(m, s);
+    mergeMeta(m, j.meta || {});
+    if (kmoe) mergeMeta(m, stripKmoeDate(Object.assign({}, kmoe)));
+    preferMainDate(m, j.meta || {});
+    const bid = m.bangumiId || ids.bangumi;
+    if (main.source !== 'bangumi' && !m.year && bid) preferMainDate(m, await fetchBangumiDate(bid));
+    if (ids.kxx && main.source !== 'kxx'){
+      const kn = await fetchKmoeName(ids.kxx);
+      if (kn) m.kmoeName = kn;
+    }
+    if (!isScrapeCurrent(s, rev)) return;
+    mergeMeta(m, local);
+    if (!m.series) m.series = s.name || '';
+    keepFlags(m, s);
+    inferMeta(m);
+    syncWebFromIds(m);
+    if (kb) await fillRelatedVolumes(s, m, () => isScrapeCurrent(s, rev));
+    else applyVolumeIsbns(s, j.volumes);
+    if (!isScrapeCurrent(s, rev)) return;
+    applyScrapedFileDefaults(s, m);
+    keepFlags(m, s);
+    s.files.forEach(f => rememberEdit(f));
+
+    META = APPLIED[s.dir] = m;
+    META_DIR = s.dir;
+    fillForm(META); renderChips(); updateEditSrc();
+    if (ETAB === 'diff') renderDiff();
+    toast('刮削全部：主库 ' + (SRC_LABEL[main.source] || main.source) + '（' + how + '）'
+          + '，其余启用的库按语言顺序补空', 4200);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 /* 切系列时清掉「预览」留在按钮右边的标题：那串字属于上一个系列的 id，
-   留着会让人以为当前这一条已经核对过了。id 输入框由 fillForm 重铺，这里只管预览位；
-   「再点一次才写入」的确认记忆也要一起清 —— 那是上一个系列的 id。 */
+   留着会让人以为当前这一条已经核对过了。id 输入框由 fillForm 重铺；
+   「再点一次才写入」的确认记忆也要一起清 —— 那是上一个系列的 id。
+   搜索词框（#idTerm）同样要清：它是「这一轮抓取」的临时输入，切了系列还留着，
+   下一次点「抓取」就会拿上一个系列的书名去搜当前系列，链到的全是错条目。 */
 function clearIdPreview(){
+  const term = $('idTerm');
+  if (term) term.value = '';
   ['bangumi', 'mangaupdates', 'mangadex', 'kxx', 'mangabaka', 'anilist', 'mal']
     .forEach(function(s){
       const out = $('pt_' + s);
@@ -3359,6 +4210,8 @@ function searchTermFor(source){
   /* 只认「外部数据库 id」上面那个框 —— 搜索结果的搜索框是首次刮削用的，
      换系列后它会留着旧词，单库补充再拿它去搜就会搜到别的书。 */
   const typed = (($('idTerm') && $('idTerm').value) || '').trim();
+  /* 搜索框非空就以它为第一优先（用户明确指定了这一轮要搜什么）；
+     空着的时候 KMOE 用**它自己的站名**（繁体原名、带空格），其余库用中文名。 */
   const pick = source === 'kxx'
     ? [typed, m.kmoeName, m.seriesChinese, m.series]
     : [typed, m.seriesChinese, m.series, m.kmoeName];
@@ -3389,8 +4242,26 @@ function currentSeriesName(){
 
 async function fetchEntry(c, replace, onlyThis, force){
   const s0 = SERIES[SEL];
+  if (!s0) return 'blocked';
+  const rev = SELECTION_REV;
+  if (RESTORES[s0.dir]){ toast('请先写入回退，或点「读回现有」取消回退'); return 'blocked'; }
+  /* 多卷合一：多册目录必须先有 KMOE 条目 id 才允许抓元数据 —— 包括从搜索结果里
+     点一条 Bangumi。以前这道闸只写在「自动刮削 / 刮削全部」里，点候选就绕过去了：
+     结果拿 Bangumi 的数据配上一个没确认过的 KMOE 系列，逐卷全错。
+     KMOE 那一行按 id 取详情不拦（那正是拿 id / 校站名的动作）。 */
+  if (kbOf(s0) && c.source !== 'kxx' && !kbKmoeId(s0)){
+    toast('多卷合一要先在「外部数据库 id」里填 KMOE 条目 id，再来抓 '
+          + (SRC_LABEL[c.source] || c.source) + ' 的条目', 6500);
+    return 'blocked';
+  }
+  /* 多卷合一：单行抓取也整套装配（KMOE 为主 + Bangumi 逐卷），
+     不再走下面那条「只动一个库」的补空路径 —— 那条路拿到的系列信息是 Bangumi 为主，
+     作者/画师/单册信息全是半成品。 */
+  if (kbOf(s0)){
+    return await fetchKb(s0, c.source === 'bangumi' ? c.id : '');
+  }
   /* 多本系列才去查每卷 ISBN：那是按「单行本」子条目逐本请求的，单本就别浪费这一次 */
-  const wantVols = !!(s0 && s0.files.length > 1 && c.source === 'bangumi');
+  const wantVols = s0.files.length > 1 && (!onlyThis || c.source === 'bangumi');
 
   /* 外部 id 那一栏的「抓取」只动它自己那个库；从搜索结果里点一条（首次刮削）才走整串勾选的源。
      checkName 只在单库直取时带：让后端比一下「这个 id 取回来的书名」和系列名，
@@ -3399,6 +4270,8 @@ async function fetchEntry(c, replace, onlyThis, force){
     sources: onlyThis ? [c.source] : curSources(), fillMissing: onlyThis ? false : $('stFill').checked,
     minScore: clampScore($('stMinScore').value), ids: knownIds(),
     looseCheck: $('stLoose').checked, volumes: wantVols,
+    /* KMOE 站名：补空时后端拿它去搜 KMOE（中文名在站内对不上） */
+    kmoeName: (($('f_kmoeName') || {}).value || '').trim(),
     checkName: onlyThis ? currentSeriesName() : ''};
 
   async function post(force){
@@ -3410,6 +4283,7 @@ async function fetchEntry(c, replace, onlyThis, force){
   }
 
   let j = await post(!!force);
+  if (!isScrapeCurrent(s0, rev)) return 'blocked';
   if (j && j.needConfirm){
     /* 不弹系统框（规范禁止）：把判断权交回给人 —— 同一行、同一个 id 再点一次「抓取」就是确认。
        这一步防的是「id 填错一位」，实测把 EVA 本体的 MangaDex id 填进四格新世纪也能抓进去。 */
@@ -3419,7 +4293,7 @@ async function fetchEntry(c, replace, onlyThis, force){
   }
   if (j.err){ toast(j.err, 3200); return 'err'; }
   const got = j.meta || {};
-  const s = SERIES[SEL];
+  const s = s0;
 
   /* 默认让来源结果做主，避免包内旧备注 / 旧系列名在来源没给同名段时残留。
      只保留本地事实（卷号 / 册号 / 语言 / 格式 / 扫描信息）；想保留全部旧值可开上面的开关。
@@ -3432,23 +4306,27 @@ async function fetchEntry(c, replace, onlyThis, force){
   ['volume','number','language','format','scanInformation'].forEach(k => {
     if ((META || {})[k]) local[k] = META[k];
   });
-  if (replace){
-    META = blankMeta();
-    seedIdentity(META, s);      /* 各库 id 与链接先铺回去，别被这一轮没匹配到的库带走 */
-    if ($('stKeepOld').checked) {
-      const base = {};
-      Object.keys(local).forEach(k => delete local[k]);
-      readForm();
-      Object.keys(META || {}).forEach(k => base[k] = META[k]);
-      mergeMeta(META, base);
-    }
-  } else {
-    META = META || blankMeta();
+  const m = !replace || $('stKeepOld').checked ? Object.assign(blankMeta(), META) : blankMeta();
+  if (replace) seedIdentity(m, s);
+  if (c.source === 'kxx') stripKmoeDate(got);
+  if (replace) mergeMeta(m, got);
+  else mergeMetaFill(m, got);
+  /* KMOE 站名是身份项，不是「内容」：按 id 取到 KMOE 条目时，用站上的原名盖掉盘上那份 ——
+     目录名转过来时空格会被吃掉（`EVA…劇場版破Evangelion2.0分鏡集`），拿它去搜永远搜不到。 */
+  if (c.source === 'kxx' && got.kmoeName) m.kmoeName = String(got.kmoeName).trim();
+  mergeMeta(m, local);
+  if (!m.series) m.series = c.title || got.series || '';
+  preferMainDate(m, got);
+  const bid = got.bangumiId || m.bangumiId;
+  if (c.source !== 'bangumi' && !got.year && bid) preferMainDate(m, await fetchBangumiDate(bid));
+  if (c.source !== 'kxx' && m.kxxId){
+    const kn = await fetchKmoeName(m.kxxId);
+    if (kn) m.kmoeName = kn;
   }
-  if (replace) mergeMeta(META, got);
-  else mergeMetaFill(META, got);   /* 按 id 抓 = 补充：已有值不动，只填空白（非中文可被中文换掉） */
-  mergeMeta(META, local);
-  if (!META.series) META.series = c.title || got.series || '';
+  if (!isScrapeCurrent(s, rev)) return 'blocked';
+  keepFlags(m, s);
+  META = APPLIED[s.dir] = m;
+  META_DIR = s.dir;
 
   /* 单库补充：把「这一趟到底补进了什么」写成日志。
      后端只负责把条目取回来，哪些字段是空着的、哪些被换成了中文，只有这里知道。 */
@@ -3497,7 +4375,7 @@ async function fetchEntry(c, replace, onlyThis, force){
   /* 每卷 ISBN：按卷号发到每一本身上（ISBN 是单本属性，系列级一条套给 18 卷会让查询全串味） */
   const vi = applyVolumeIsbns(s, j.volumes);
   const isbnHit = vi.n;
-  if (vi.single) META.gtin = vi.single;
+  applyScrapedFileDefaults(s, META);
   /* 每卷的书号 / 单册链接是「还没落盘」的改动，重扫以后也要留着 */
   if (s) s.files.forEach(function(f){ rememberEdit(f); });
 
@@ -3517,6 +4395,8 @@ function loadExisting(){
   if (!s){ toast('先选一个系列'); return; }
   /* series.json 里可能只有外部 id（这套书还没写过 ComicInfo），那也算「现有元数据」 */
   if (!s.existing){ toast('这个系列既没有 ComicInfo.xml，也没有 series.json'); return; }
+  SELECTION_REV++;
+  discardDraft(s);
   CUR = blankMeta();
   mergeMeta(CUR, s.existing);
   META = blankMeta();
@@ -3534,7 +4414,7 @@ let DIFF_EMPTY = false;
 
 function clearPreview(){
   const s = SERIES[SEL];
-  if (s) delete APPLIED[s.dir];
+  if (s && !RESTORES[s.dir]) delete APPLIED[s.dir];
   const pre = $('scPre');
   if (pre) pre.textContent = '（预览已清空。改完表单点「生成预览」重看，或直接写入。）';
   const body = $('diffBody');
@@ -3550,42 +4430,41 @@ function clearPreview(){
 async function restoreOriginal(){
   const s = SERIES[SEL];
   if (!s){ toast('先选一个系列'); return; }
-  const j = await (await fetch('/api/scrape/original', {method:'POST',
-    headers:{'Content-Type':'application/json'}, body: JSON.stringify({dir: s.dir})})).json();
-  if (j.err){ toast(j.err, 3600); return; }
-
+  let j;
+  const rev = SELECTION_REV;
+  try { j = await api('/api/scrape/original', {dir: s.dir}); }
+  catch(e){ toast('读取原始留档失败：' + e.message, 3600); return; }
+  if (!j || j.err){ toast((j && j.err) || '读取原始留档失败', 3600); return; }
+  if (SERIES[SEL] !== s || rev !== SELECTION_REV) return;
+  const norm = p => String(p || '').replace(/\//g, '\\').toLowerCase();
+  const originals = new Map((j.files || []).map(f => [norm(f.path), f]));
+  const restorable = s.files.filter(f => originals.has(norm(f.path)));
+  if (!restorable.length){ toast('未找到与当前文件对应的原始留档'); return; }
+  const missing = s.files.length - restorable.length;
   confirmBar({
-    text: '从「' + j.file + '」里读回了刮削之前的原始元数据。要把它填回表单吗？（只改表单，确认后再点「仅应用本册 / 应用全部」）',
+    text: '从「' + j.file + '」读回原始元数据。' + (missing ? '没有留档的 ' + missing + ' 册不会被回退。' : '')
+        + '只改表单，确认后再点「仅应用本册 / 应用全部」。',
     ok: '填回表单',
     run: function(){
-      // 系列级字段
-      CUR = blankMeta(); mergeMeta(CUR, j.meta);
-      META = blankMeta(); mergeMeta(META, j.meta);
-
-      // 每本的号与标题也退回留档里的值，否则写入时还是刮削后的号
-      let n = 0;
-      /* 路径比较要归一：盘上扫出来的与留档里记的，只差一个盘符大小写或斜杠方向
-         就会匹配不上，于是「回退」看起来只回退了系列级、单册一点没动。 */
-      const norm = p => String(p || '').replace(/\//g, '\\').toLowerCase();
-      (j.files || []).forEach(function(x, xi){
-        const f = s.files.find(function(y){ return norm(y.path) === norm(x.path); })
-               || s.files[xi];
-        if (!f) return;
-        f.volume = x.volume || '';
-        f.number = x.number || '';
-        f.title = x.title || '';
-        f.format = x.format || '';
-        f.gtin = x.gtin || '';
-        rememberEdit(f);      /* 回退也是一次「还没落盘的改动」，重扫后别丢 */
-        n++;
+      if (SERIES[SEL] !== s || rev !== SELECTION_REV) return;
+      disarmWriteAll();
+      const live = readForm();
+      META = Object.assign(blankMeta(), j.meta, {locked: live.locked, multiVolume: live.multiVolume});
+      if (!META.series) META.series = s.name;
+      META_DIR = s.dir;
+      APPLIED[s.dir] = META;
+      RESTORES[s.dir] = {paths: new Set(restorable.map(f => f.path)), full: !missing};
+      restorable.forEach(f => {
+        const original = originals.get(norm(f.path));
+        FILE_KEYS.forEach(k => { f[k] = original[k] || ''; });
+        rememberEdit(f);
       });
-      renderChips();
-
       fillForm(META);
+      renderChips();
       updateEditSrc();
       DIFF_EMPTY = false;
       if (ETAB === 'diff') renderDiff();
-      toast('已回退到表单' + (n ? '（含 ' + n + ' 本的号与标题）' : '') + '，确认后再写入');
+      toast('已回退 ' + restorable.length + ' 册到表单，确认后再写入');
     }
   });
 }
@@ -3631,7 +4510,7 @@ function renameJobFor(s){
       original: m.seriesOriginal || '',
       english: m.seriesEnglish || '',
       files: s.files.map(f => ({path: f.path, label: f.label || '', volume: f.volume || '',
-                                number: f.number || '', title: f.title || ''}))
+                                number: f.number || '', title: fileTitle(s, f)}))
     }]
   };
 }
@@ -3793,7 +4672,7 @@ async function renameApply(){
 
 /* ---------- 重命名模板的变量试算（设置 → 重命名） ---------- */
 /* 前端这一份与 Rename.Render / Rename.Name 一一对应：变量只给数字本身
-   （{id}=01、{prefix}=V / SP），最后照样过一遍空格、冒号与非法字符规则。 */
+   （{id} / {seq} 只含编号，{prefix}=V / SP），最后照样过一遍空格、冒号与非法字符规则。 */
 let REN_TOK_SIG = '';
 
 function renVarValues(s){
@@ -3822,7 +4701,11 @@ function renDigits(f){
   if (v) return v;
   const n = String((f && f.number) || '').trim();
   if (n) return n;
-  const m = String((f && f.label) || '').match(/\d{1,4}/);
+  return renLabelDigits(f && f.label);
+}
+
+function renLabelDigits(label){
+  const m = String(label || '').match(/\d{1,4}/);
   return m ? m[0] : '';
 }
 
@@ -3831,6 +4714,7 @@ function renRender(tpl, ctx, label, vol, num, title){
   if (!t.trim()) return '';
   const prefix = /^SP/i.test(String(label || '').trim()) ? 'SP' : 'V';
   const digits = renDigits({ volume: vol, number: num, label: label });
+  const seq = String((prefix === 'SP' ? num : vol) ?? '').trim() || renLabelDigits(label);
   return t.replace(/\{([A-Za-z0-9_]+)(?::(\d{1,2}))?\}/g, function(all, key, pd){
     const k = String(key).toLowerCase();
     const pad = pd ? (parseInt(pd, 10) || 0) : 0;
@@ -3845,6 +4729,7 @@ function renRender(tpl, ctx, label, vol, num, title){
       case 'prefix': case 'type': return prefix;
       case 'volume': case 'vol': return renPad(vol, pad);
       case 'number': case 'num': case 'issue': return renPad(num, pad);
+      case 'seq': return renPad(seq, pad > 0 ? pad : 2);
       case 'id': return renPad(digits, pad > 0 ? pad : 2);
       case 'id2': return renPad(digits, 2);
       case 'id3': return renPad(digits, 3);
@@ -3926,15 +4811,12 @@ function renderRenTokens(){
   const label = f ? (f.label || '') : '';
   const vol = f ? (f.volume || '') : '';
   const num = f ? (f.number || '') : '';
-  const title = f ? (f.title || '') : '';
+  const title = f ? fileTitle(s, f) : '';
   const ctx = renVarValues(s);
-  const prefix = /^SP/i.test(String(label).trim()) ? 'SP' : 'V';
-  const digits = renDigits(f || {});
-
   const rows = [
     ['{series}', ctx.series], ['{zh}', ctx.zh], ['{orig}', ctx.orig],
     ['{en}', ctx.en], ['{year}', ctx.year],
-    ['{prefix}', prefix], ['{id}', renPad(digits, 2)], ['{id3}', renPad(digits, 3)],
+    ...['{prefix}', '{seq}', '{id}', '{id3}'].map(key => [key, renRender(key, ctx, label, vol, num, title)]),
     ['{vol}', vol], ['{num}', num], ['{title}', title]
   ];
   body.innerHTML = rows.map(function(r){
@@ -3971,24 +4853,46 @@ function openSelected(){
    只应用一册时就被套到被编辑的那一册上 —— 清空号后突然变 SP、还多了标题，就是这个。
    判断要用「这个系列有几本」，不是「这一批发几本」。 */
 function buildJob(s, meta, onlyFile){
-  const files = (onlyFile != null && onlyFile >= 0) ? [s.files[onlyFile]] : s.files;
+  const restoring = RESTORES[s.dir];
+  const selected = (onlyFile != null && onlyFile >= 0) ? [s.files[onlyFile]] : s.files;
+  const files = restoring ? selected.filter(f => restoring.paths.has(f.path)) : selected;
   const m = Object.assign({}, meta);
   const many = s.files.length > 1;
 
   if (many){ m.volume = ''; m.number = ''; m.title = ''; m.format = ''; m.gtin = ''; }
 
+  /* 「只有一本」的系列：系列级那份就是这一本自己的。单册字段没抓到（ISBN / 类型 / 卷号）
+     不能把空串照发下去 —— 后端按「7 段齐 = 这一段是最终值」处理，空串就会把系列级
+     的值顶掉。实测「EVA新世纪福音战士剧场版破」自动刮削写完，Bangumi 的 ISBN 被清空、
+     Format 没了、单册链接也是空的，只能手填。
+     但用户亲手清空过的字段要照空发（EDITS 记的就是「和盘上不一样」）。
+     多本系列不受影响：每本各有各的值，空就是真的没有。 */
+  const pick = (f, k) => f[k] || (!restoring && !many && !(k in fileEdits(s, f)) ? m[k] || '' : '');
+  /* 一本的系列里，「这一册自己的条目页」就是系列条目页（Bangumi 单卷 = 这本书本身），
+     单册页的「链接」不该空着；只取系列链接里第一条 Bangumi 条目页。 */
+  const soloWeb = !many ? soloWebOf(m) : '';
+
   return {
     dir: s.dir, series: m.series || s.name,
     totalIssues: parseInt(m.count) || 0,
     multi: many,
+    restore: !!restoring,
+    seriesAssets: !restoring || (restoring.full && files.length === restoring.paths.size),
     meta: m,
     /* 单册链接 / 本册简介只在「真的和系列级不一样」时才发：扫描会把包内那份读回来，
        原样回传等于把旧值钉死 —— 以后改系列简介，那些书也不会跟着变。 */
     files: files.map(f => ({
-      path: f.path, volume: f.volume || '', number: f.number || '',
-      title: f.title || '', format: f.format || '', gtin: f.gtin || '',
-      web: (f.web && f.web !== m.web) ? f.web : '',
-      summary: (f.summary && f.summary !== m.summary) ? f.summary : '',
+      path: f.path,
+      volume: pick(f, 'volume'), number: pick(f, 'number'),
+      title: fileTitle(s, f), format: pick(f, 'format'), gtin: pick(f, 'gtin'),
+      /* 单册链接照发。以前多本时要求 f.web ≠ m.web 才发 —— 多卷合一里「Bangumi 锚点 id」
+         恰好就是第一册的条目页，两串一模一样，于是 V01 的 VolumeUrl 被当成「重复」丢掉：
+         写完打开对比是「单册链接 空 → 6157」，重新扫一遍（新值也没了）就消失。
+         扫描时 SplitWebs 已经把「几本共有」的链接归到系列级了，剩下的就是这一册自己的。 */
+      web: f.web || (!restoring && !many && !('web' in fileEdits(s, f)) ? soloWeb : ''),
+      summary: restoring || f.summary !== m.summary ? (f.summary || '') : '',
+      year: f.year || '', month: f.month || '', day: f.day || '',
+      dateOverride: !!restoring || many || FILE_DATE_INPUTS.has(f.path) || hasDateEdit(fileEdits(s, f)),
       /* 这一本被用户亲手改过 卷/话/类型 → 后端关掉「程序替你改值」的规则。
          只看这三个字段：自动刮削落的 ISBN / 链接也会进 EDITS，不能把整册
          误判成手动编辑（否则番外照样不挂卷号的规则就失效了）。
@@ -4007,6 +4911,7 @@ async function applySeries(andWrite){
   const m = readForm();
   if (!m.series){ toast('系列名不能空'); return; }
   META = m;
+  META_DIR = s.dir;
   APPLIED[s.dir] = m;
   renderSeries();
   if (ETAB === 'diff') renderDiff();
@@ -4051,6 +4956,7 @@ async function writeGroup(){
   const m = readForm();
   if (!m.series){ toast('系列名不能空'); return; }
   META = m;
+  META_DIR = s.dir;
   APPLIED[s.dir] = m;
 
   /* 这一系列已经按过第一下：现在才是真写，先把按钮恢复原样再开跑 */
@@ -4062,8 +4968,10 @@ async function writeGroup(){
 
   /* 第一下：只「上膛」。把要写几册、有没有备份、号的情况一次说清，再让用户点第二下 */
   disarmWriteAll();
-  const n = s.files.length;
-  const withNum = s.files.filter(f => f.volume || f.number).length;
+  const files = buildJob(s, m, null).files;
+  const n = files.length;
+  if (!n){ toast('没有可写入的文件'); return; }
+  const withNum = files.filter(f => f.volume || f.number).length;
   const numTxt = withNum === n ? '每一册都带卷/话号'
                : (withNum === 0 ? '全部都是空号' : withNum + ' 册带号、' + (n - withNum) + ' 册是空号');
   const backup = $('stBackup').checked ? '先存 .bak' : '未开备份';
@@ -4096,6 +5004,8 @@ async function writeAll(){
 }
 
 async function writeJobs(jobs, single){
+  jobs = jobs.filter(j => j.files.length);
+  if (!jobs.length){ toast('所选文件没有可回退的留档'); return; }
   const body = {
     jobs: jobs,
     target: SC.target,
@@ -4119,11 +5029,8 @@ async function writeJobs(jobs, single){
     return;
   }
   if (!j || j.err){ toast((j && j.err) || '写入失败', 3600); return; }
-  /* 仅应用本册：模型里已经是刚发下去的值（readForm 顺手写回 s.files），
-     没必要为了这一本重扫整个列表，更不能把人从单册编辑页甩回系列页 ——
-     标记交给 pollScrape：写完只报一声。 */
-  if (single){ SC_SINGLE = true; }
-  else { SC_WROTE = true; subTab('log'); }
+  SC_WRITE = {jobs, single};
+  if (!single) subTab('log');
   pollScrape();
 }
 
@@ -4135,17 +5042,28 @@ async function doScrapeStop(){
 /* 自动刮削：对**选中的**系列逐个 搜索 → 取最佳 → 拉详情（含每卷 ISBN / 额外 id）→ 直接写入 */
 async function doAutoScrape(){
   if (BATCHING) return;
+  syncLiveMeta();            /* 表单里刚填的 id / KMOE 站名先收进 APPLIED */
   const src = curSources();
   if (!src.length){ toast('至少勾一个数据库'); return; }
   if (!SERIES.length){ toast('先扫描目录'); return; }
 
   const dirs = [...MULTI];
-  const targets = SERIES.filter(s => dirs.indexOf(s.dir) >= 0);
-  if (!targets.length){ toast('先选系列：点一个，Ctrl 加选，Shift 选一段'); return; }
+  const picked = SERIES.filter(s => dirs.indexOf(s.dir) >= 0);
+  if (!picked.length){ toast('先选系列：点一个，Ctrl 加选，Shift 选一段'); return; }
+  /* 锁定 = 不许自动刮削。锁定的系列不参与这一批（手动「刮削全部 / 仅应用本册」照旧可用） */
+  const locked = picked.filter(s => s.locked);
+  if (picked.some(s => RESTORES[s.dir])){ toast('所选系列有待写入的回退，请先写入或取消回退'); return; }
+  const targets = picked.filter(s => !s.locked);
+  if (!targets.length){
+    toast('选中的 ' + picked.length + ' 个系列都锁定了：先「解锁」再自动刮削', 5000);
+    return;
+  }
 
   confirmBar({
-    text: '将对选中的 ' + targets.length + ' 个系列逐个搜索，取匹配度最高的一条（低于 60% 跳过）'
-        + '并**直接写入**文件' + ($('stBackup').checked ? '，写前存 .bak。' : '，未开备份。'),
+    text: '将对选中的 ' + targets.length + ' 个系列逐个刮削：填了 id 的直接按 id 取（不再过分数闸门），'
+        + '没填的按名字搜、取匹配度最高的一条（低于 60% 跳过）'
+        + '并**直接写入**文件' + ($('stBackup').checked ? '，写前存 .bak。' : '，未开备份。')
+        + (locked.length ? '已锁定、本次跳过：' + locked.map(function(x){ return x.name; }).join('、') : ''),
     ok: '刮削并写入 ' + targets.length + ' 个',
     run: () => runAutoScrape(targets, src)
   });
@@ -4157,25 +5075,87 @@ async function runAutoScrape(targets, src){
   const jobs = [];
   let hit = 0, miss = 0;
 
+  /* 多卷合一的 KMOE 是主系列，但站内搜索要登录（旧 cookie 搜不到），
+     按标题搜还会撞错条目（实测「新世紀エヴァンゲリオン原画集」命中 86% 的另一条）。
+     所以这个模式只认**已经填好的 KMOE 条目 id**。表单里刚填的 id 先收进来 ——
+     以前只看盘上和 APPLIED，「刚填完就点自动刮削」等于没填。
+     单册系列不参与多卷合一（没有可合的多卷），不拿这条拦它。
+     开关看每个系列自己的 multiVolume（写在元数据里），不是全局勾选。 */
+  {
+    const noId = targets.filter(function(s){ return kbOf(s) && !kbKmoeId(s); });
+    if (noId.length){
+      BATCHING = false;
+      toast('这些系列开了多卷合一，但没填 KMOE 条目 id：'
+            + noId.map(function(x){ return x.name; }).join('、')
+            + '（KMOE 站内搜索要登录，没 id 认不出是哪个系列）', 8000);
+      return;
+    }
+  }
+
   for (let i = 0; i < targets.length; i++){
     const s = targets[i];
     $('seriesHint').textContent = '自动刮削 ' + (i + 1) + '/' + targets.length;
+    /* 锁定 = 不许自动刮削（正常入口已经过滤过一遍，这里再兜一层） */
+    if (s.locked){ miss++; continue; }
+    /* 多卷合并看这个系列自己的开关（元数据里的 multiVolume）；单册系列按普通刮削走 */
+    const kb = kbOf(s);
     try{
+      const live = (s.dir === (SERIES[SEL] || {}).dir) ? (APPLIED[s.dir] || s.existing) : s.existing;
+      const ids = idsOf(live);
+      const kid = kb ? kbKmoeId(s) : '';
+      if (kb && !kid){
+        await logLine('跳过「' + s.name + '」：多卷合一没填 KMOE 条目 id');
+        miss++;
+        continue;
+      }
+
+      /* KMOE 先取回来：它既是主系列，也是「KMOE 站名」的唯一来源 ——
+         其余库再拿中文名去搜 KMOE 是对不上的（站上是繁体原名）。 */
+      let kmoe = null;
+      if (kb){
+        try{
+          const km = await api('/api/scrape/fetch', {source:'kxx', id: kid});
+          if (km && km.meta) kmoe = km.meta;
+        }catch(e){}
+        if (!kmoe){
+          await logLine('跳过「' + s.name + '」：KMOE #' + kid + ' 取不到（Cookie 失效 / 条目下架）');
+          miss++;
+          continue;
+        }
+        if (!ids.kxx) ids.kxx = kid;
+      }
+      const kmoeName = String((kmoe && kmoe.kmoeName) || '').trim()
+                    || String((s.existing && s.existing.kmoeName) || '').trim();
+
       /* 搜索词按「搜索与匹配」里的名字顺序取：系列里存了中文名就用中文名，
          没有才退回目录名。目录名常常是「系列名 v01」这种，搜起来更容易撞偏。 */
       const term = seriesTerm(s);
-      const ids = idsOf(s.existing);
       /* 系列里记过 Bangumi 条目 id → 直接取它。
-         Bangumi 是主库，这条 id 是上次自己选定的，比再搜一次让人（或程序）重挑更可靠；
-         只有它取不到时才退回按名字搜索。 */
+         Bangumi 是主库，这条 id 是上次自己选定的，比再搜一次让人（或程序）重挑更可靠。
+         没有 Bangumi id 时，退一步用**任意一个填了 id 的库**当主库 ——
+         填了 id 却因为「按名字搜不到」被跳过，是最没道理的。 */
+      /* 系列里记过条目 id → 直接取它（不再拿名字去撞）。
+         主库顺序 = 设置里的**数据库优先级**（以前写死「有 Bangumi id 就先用 Bangumi」，
+         和可拖的优先级是两套规则）。多卷合一固定 Bangumi 当锚点：只有它给得出逐卷子条目。 */
       let c = null;
-      if (ids.bangumi && src.indexOf('bangumi') >= 0){
+      if (kb && ids.bangumi && src.indexOf('bangumi') >= 0){
         c = {source: 'bangumi', id: ids.bangumi, score: 1};
-      } else {
+      }
+      if (!c){
+        for (const k of src){
+          if (ids[k]){ c = {source: k, id: ids[k], score: 1}; break; }
+        }
+      }
+      if (!c){
         const r = await api('/api/scrape/search', {term: term, sources: src});
         c = (r.candidates || [])[0];
       }
-      if (!c || c.score < 0.6){ miss++; continue; }
+      if (!c || c.score < 0.6){
+        if (kb) await logLine('跳过「' + s.name + '」：Bangumi 没搜到 ≥60% 的锚点条目，'
+                              + '在「外部数据库 id」里填一册的 Bangumi id 再来');
+        miss++;
+        continue;
+      }
 
       const grab = (cand) => api('/api/scrape/fetch', {
         source: cand.source, id: cand.id, term: term, sources: src,
@@ -4184,7 +5164,9 @@ async function runAutoScrape(targets, src){
         looseCheck: $('stLoose').checked,
         /* 系列里记过的外部 id：有就按 id 直取，别再拿名字去撞 */
         ids: ids,
-        volumes: !!(s.files.length > 1 && cand.source === 'bangumi')
+        /* KMOE 站名：让后端在搜 KMOE 时用它，而不是拿中文名去撞 */
+        kmoeName: kmoeName,
+        volumes: !kb && s.files.length > 1
       });
 
       let d = await grab(c);
@@ -4198,16 +5180,35 @@ async function runAutoScrape(targets, src){
 
       const m = blankMeta();
       seedIdentity(m, s);          // 已知的 id / 链接先铺回来（链接只增不减）
+      keepFlags(m, s);             // 多卷合一 / 锁定 是系列属性，批量刮削也不许清掉
+      /* 多卷合一：KMOE 里的「一个系列 N 卷」在 Bangumi 上是 N 个互相关联的独立条目。
+         KMOE 那份**最后盖**（mergeMeta 有值就覆盖）= 主，Bangumi 只补它没给的项
+         （作者 / 出版社 / 简介的缺口）。 */
       if ($('stKeepOld').checked && s.hasMeta && s.existing) mergeMeta(m, s.existing);
       mergeMeta(m, d.meta);
+      /* KMOE 那份最后盖 = 主，但**日期先清掉**：年份只认 Bangumi */
+      if (kb && kmoe) mergeMeta(m, stripKmoeDate(Object.assign({}, kmoe)));
+      /* 出版时间以主库为准（KMOE 的是代理版最后出版年，不是这套书的年份） */
+      preferMainDate(m, d.meta);
+      const bid = m.bangumiId || ids.bangumi;
+      if (c.source !== 'bangumi' && !d.meta.year && bid) preferMainDate(m, await fetchBangumiDate(bid));
+      /* KMOE 站名按 id 校准（盘上那份常缺空格，站内搜不到） */
+      if (c.source !== 'kxx' && ids.kxx){
+        const kn = await fetchKmoeName(ids.kxx);
+        if (kn) m.kmoeName = kn;
+      }
       /* 本地事实不跟着来源清空 */
       ['volume','number','language','format','scanInformation'].forEach(k => {
         if (s.existing && s.existing[k]) m[k] = s.existing[k];
       });
       inferMeta(m);
-      const vi = applyVolumeIsbns(s, d.volumes);
-      if (vi.single) m.gtin = vi.single;
-
+      /* 链接按 id 现算：seedIdentity 会把盘上旧的链接铺回来，这一轮若换了某个库的 id，
+         旧那条必须在这里被顶掉 —— 只并集不清洗的话，写出去就是「新旧两条并存」。 */
+      syncWebFromIds(m);
+      if (kb) await fillRelatedVolumes(s, m);
+      else applyVolumeIsbns(s, d.volumes);
+      applyScrapedFileDefaults(s, m);
+      s.files.forEach(f => rememberEdit(f, s));
       APPLIED[s.dir] = m;
       jobs.push(buildJob(s, m, null));
       hit++;
@@ -4224,30 +5225,152 @@ async function runAutoScrape(targets, src){
   await writeJobs(jobs);
 }
 
-/* 每卷 ISBN：按卷号发到每一本；番外与正传同卷号，跳过它们。
-   返回 {n: 填了几本, single: 单本系列该写进系列字段的那条} */
-function applyVolumeIsbns(s, vols){
-  const res = {n: 0, single: '', links: 0};
-  if (!s || !vols || !vols.length) return res;
-  /* 每卷一条：ISBN 和「这一册自己的条目页」一起落到对应那本上。
-     链接是单册页的「单册链接」—— 以前只发书号，单册页永远是空的。 */
-  const map = {};
-  vols.forEach(v => {
-    const k = String(parseInt(v.volume) || 0);
-    if (!map[k]) map[k] = {};
-    if (v.gtin) map[k].gtin = v.gtin;
-    if (v.url) map[k].url = v.url;
+/* 多卷合一：按 Bangumi 的关联条目，把每一卷的标题 / ISBN / 条目页发到对应那一册。
+   只在「关联条目排出来的卷数 = 这个系列实际的册数」时动手；对不上就报一声、什么都不填，
+   免得把 3 卷的号安到 2 册上。用户已经亲手改过的字段（EDITS 里有记录）保持原样。 */
+function isScrapeCurrent(s, rev){ return rev === SELECTION_REV && SERIES[SEL] === s && !RESTORES[s.dir]; }
+
+async function fillRelatedVolumes(s, m, stillCurrent){
+  const id = String((m && m.bangumiId) || '').trim();
+  if (!id) return 0;
+  const j = await api('/api/scrape/volumes',
+    {source:'bangumi', id, name: m.kmoeName || '', series: m.series || ''});
+  if (stillCurrent && !stillCurrent()) return 0;
+  const items = (j && j.items) || [];
+  if (!j || !j.ok || !items.length){
+    toast('多卷合一：Bangumi 这条没有关联书籍，逐卷信息没填', 3200);
+    return 0;
+  }
+  if (items.length !== s.files.length){
+    toast('多卷合一：关联条目排到 ' + items.length + ' 卷，本系列 ' + s.files.length + ' 册，没有按卷填', 3600);
+    return 0;
+  }
+  const res = applyVolumeIsbns(s, items, true);
+  return res.n + res.links + res.dates + res.titles;
+}
+
+/* "2000-10-14" → f.year / f.month / f.day。只有年也给得动，缺的段留空。 */
+function setFileDate(f, d){
+  const p = /^(\d{4})(?:[-/.](\d{1,2})(?:[-/.](\d{1,2}))?)?$/.exec(String(d || '').trim());
+  if (!p || !Number(p[1])) return false;
+  f.year = p[1];
+  f.month = +p[2] >= 1 && +p[2] <= 12 ? p[2].padStart(2, '0') : '';
+  const days = f.month ? new Date(Date.UTC(+p[1], +p[2], 0)).getUTCDate() : 0;
+  f.day = +p[3] >= 1 && +p[3] <= days ? p[3].padStart(2, '0') : '';
+  return true;
+}
+
+/* 多卷合一的「一键装配」：KMOE 当主系列（字段最后盖），Bangumi 只补空，并按关联条目逐卷发。
+   单行「抓取」和点候选也必须走这一套 —— 以前只有批量入口做，手动点一条 Bangumi
+   拿到的是「Bangumi 为主 + 没有逐卷」的半成品：单册页全空，作者/出版社也变成 Bangumi 那份。 */
+async function fetchKb(s, anchorId){
+  const rev = SELECTION_REV;
+  const kid = kbKmoeId(s);
+  if (!kid){ toast('多卷合一要先在「外部数据库 id」里填 KMOE 条目 id', 6500); return 'blocked'; }
+
+  const cur = readForm() || {};
+  const bId = String(anchorId || idsOf(cur).bangumi || '').trim();
+  const local = {};
+  ['volume','number','language','format','scanInformation'].forEach(function(k){
+    if (cur[k]) local[k] = cur[k];
+  });
+
+  const kj = await api('/api/scrape/fetch', {source:'kxx', id: kid});
+  if (!kj || !kj.meta){
+    toast('KMOE #' + kid + ' 取不到（Cookie 失效 / 条目下架）', 6000);
+    return 'err';
+  }
+  let bg = null;
+  if (bId){
+    const bj = await api('/api/scrape/fetch', {source:'bangumi', id: bId});
+    if (bj && bj.meta) bg = bj.meta;
+    else toast('Bangumi #' + bId + ' 取不到：系列信息按 KMOE 填，逐卷没有锚点', 5200);
+  }
+
+  if (!isScrapeCurrent(s, rev)) return 'blocked';
+  const m = blankMeta();
+  seedIdentity(m, s);
+  if (bg) mergeMeta(m, bg);
+  mergeMeta(m, stripKmoeDate(Object.assign({}, kj.meta)));
+  preferMainDate(m, bg);
+  mergeMeta(m, local);
+  if (!m.series) m.series = s.name || '';
+  inferMeta(m);
+  const n = bId ? await fillRelatedVolumes(s, m, () => isScrapeCurrent(s, rev)) : 0;
+  if (!isScrapeCurrent(s, rev)) return 'blocked';
+  keepFlags(m, s);
+  syncWebFromIds(m);
+  applyScrapedFileDefaults(s, m);
+  s.files.forEach(f => rememberEdit(f));
+
+  META = APPLIED[s.dir] = m;
+  META_DIR = s.dir;
+  fillForm(META); renderChips(); updateEditSrc();
+  if (ETAB === 'diff') renderDiff();
+  toast('多卷合一：' + (META.series || s.name) + '（KMOE 为主'
+        + (bId ? (n ? '，逐卷 ' + n + ' 项已填' : '，逐卷已核对') : '，未填 Bangumi 锚点') + '）', 4200);
+  return 'ok';
+}
+
+/* 普通刮削和多卷合一都以卷号匹配，不按文件列表位置猜。 */
+function applyVolumeIsbns(s, vols, related = false){
+  const res = {n: 0, links: 0, dates: 0, titles: 0};
+  const volKey = v => /^\d+$/.test(String(v || '').trim()) ? Number(v) : 0;
+  const map = new Map();
+  (vols || []).forEach(v => {
+    const k = volKey(v.volume);
+    if (k) map.set(k, map.has(k) ? null : v); // 来源本身有同号冲突时不猜
   });
   s.files.forEach(f => {
-    if (isSpecialFile(f)) return;     // 番外与正传同卷号，不能借用正传的书号和链接
-    const k = String(parseInt(f.volume) || 0);
-    const hit = map[k];
+    if (isSpecialFile(f) || /^SP/i.test(f.label || '')) return;
+    const hit = map.get(volKey(f.volume || f.number));
     if (!hit) return;
-    if (hit.gtin){ f.gtin = hit.gtin; res.n++; }
-    if (hit.url && !f.web){ f.web = hit.url; res.links++; }
+    const ed = fileEdits(s, f);
+    if (hit.gtin && !('gtin' in ed)){ f.gtin = hit.gtin; res.n++; }
+    if (hit.url && !('web' in ed) && (!f.web || related)){ f.web = hit.url; res.links++; }
+    // 后端已排除系列占位。锚点可能正是第 1 册，标题相同不代表它不是单册标题。
+    if (hit.title && !FILE_TITLE_INPUTS.has(f.path)){
+      f.title = hit.title; res.titles++;
+    }
+    if (!FILE_DATE_INPUTS.has(f.path) && setFileDate(f, hit.date)) res.dates++;
   });
-  if (s.files.length === 1 && res.n) res.single = s.files[0].gtin;
   return res;
+}
+
+function volumeTitle(f){
+  if (isSpecialFile(f) || /^SP/i.test(f.label || '')) return '';
+  const vol = String(f.volume || '').trim();
+  return /^0*[1-9][0-9]*$/.test(vol) ? '卷 ' + vol.replace(/^0+/, '').padStart(2, '0') : '';
+}
+
+// 依次取手动/刮削草稿、本地标题、卷号。算出的补位不写回草稿，避免挡住刮削结果。
+function fileTitle(s, f){
+  const old = FILES0[f.path];
+  if (RESTORES[s.dir] || FILE_TITLE_INPUTS.has(f.path) || (old && (f.title || '') !== old.title))
+    return f.title || '';
+  return (f.localTitle ?? f.title) || ($('stVolumeTitle').checked ? volumeTitle(f) : '');
+}
+
+function refreshFileTitle(){
+  const f = activeFile();
+  if (f && f.path === SHOWN_FILE) $('f_title').value = ECHO.title = fileTitle(SERIES[SEL], f);
+}
+
+function applyScrapedFileDefaults(s, m){
+  if (s.files.length !== 1) return;
+  const f = s.files[0];
+  const ed = fileEdits(s, f);
+  if (!f.gtin && m.gtin && !('gtin' in ed)) f.gtin = m.gtin;
+  if (!f.web && !('web' in ed)) f.web = soloWebOf(m);
+  applySeriesDateToFiles(s, m);
+}
+
+/* 单本系列的条目就是本册；多本系列不使用系列日期补任何一册。 */
+function applySeriesDateToFiles(s, m){
+  const f = s && s.files.length === 1 && s.files[0];
+  if (!f || !m || !m.year || FILE_DATE_INPUTS.has(f.path)) return 0;
+  DATE_KEYS.forEach(k => { f[k] = m[k] || ''; });
+  return 1;
 }
 
 /* ---------- 外部数据库 id ----------
@@ -4258,24 +5381,19 @@ function applyVolumeIsbns(s, vols){
 /* 关键行：每本真正不一样的字段，汇总时只留这些 */
 const KEY_LINE = /^\s*<(Volume|Number|Title|Format|GTIN|PageCount)>/;
 
-async function previewOne(m, f, isMulti){
-  const meta = Object.assign({}, m);
-  // 和 WriteOne 同一套规则：本里有的用本里的，本里空的（多本时）就让服务器拼
-  if (f){
-    if (f.volume) meta.volume = f.volume; else if (isMulti) meta.volume = '';
-    if (f.number) meta.number = f.number; else if (isMulti) meta.number = '';
-    if (f.title) meta.title = f.title; else if (isMulti) meta.title = '';
-    if (f.format) meta.format = f.format; else if (isMulti) meta.format = '';
-    if (f.gtin) meta.gtin = f.gtin;
-    if (f.web) meta.volumeUrl = f.web;     // 这一册自己的条目页，单独一栏，不再顶掉系列链接
-    if (f.summary) meta.summary = f.summary;   // 本册简介，空着才用系列简介
-  }
-  const pages = f ? f.pages : 0;
-  const j = await api('/api/scrape/preview', {meta: meta, target: SC.target,
+async function previewOne(s, m, f){
+  const job = buildJob(s, m, s.files.indexOf(f));
+  const file = job.files[0];
+  if (!file) return {err:'这册没有留档，不在回退写入范围内'};
+  const meta = job.meta;
+  ['volume','number','title','format','gtin'].forEach(k => { meta[k] = file[k]; });
+  meta.volumeUrl = file.web;
+  if (job.restore || file.summary) meta.summary = file.summary;
+  if (file.dateOverride || DATE_KEYS.some(k => file[k]))
+    DATE_KEYS.forEach(k => { meta[k] = file[k]; });
+  return api('/api/scrape/preview', {meta, target: SC.target, restore: job.restore, manual: file.manual,
     collections: $('stCollections').checked, skipNumber: $('stSkipNum').checked,
-    spVolZero: $('stSpVolZero').checked,
-    pageCount: pages, totalIssues: parseInt(m.count) || 0});
-  return j;
+    spVolZero: $('stSpVolZero').checked, pageCount: f.pages, totalIssues: job.totalIssues});
 }
 
 async function doPreviewMeta(){
@@ -4289,11 +5407,11 @@ async function doPreviewMeta(){
   showPreText('正在渲染…');
 
   const KEEP = ['Series','SeriesOriginal','SeriesEnglish','Volume','Number','Title',
-                'Format','GTIN','Manga','LanguageISO','PageCount','SeriesGroup','Publisher'];
+                'Format','GTIN','Year','Month','Day','Manga','LanguageISO','PageCount','SeriesGroup','Publisher'];
 
   /* 分册：一张「字段 / 最终值」的表，加一份原始 XML */
   if (one){
-    const j = await previewOne(m, one, s.files.length > 1);
+    const j = await previewOne(s, m, one);
     if (j.err){ toast(j.err, 3000); return; }
 
     let h = '<div class="phead">这一册：<b>' + esc(one.name) + '</b>　（左边列的字段就是包内 XML 会变成的值）</div>';
@@ -4317,12 +5435,12 @@ async function doPreviewMeta(){
   }
 
   /* 整组：每本一行的总览表，再给第一本的完整 XML */
-  const isMulti = s.files.length > 1;
   const rows = [];
   let first = null;
-  for (let i = 0; i < s.files.length; i++){
-    const f = s.files[i];
-    const j = await previewOne(m, f, isMulti);
+  const restoring = RESTORES[s.dir];
+  for (const f of s.files){
+    if (restoring && !restoring.paths.has(f.path)) continue;
+    const j = await previewOne(s, m, f);
     if (j.err){ toast(j.err, 3000); return; }
     if (!first) first = j;
     const web = xmlField(j.xml, 'Web');
@@ -4552,8 +5670,7 @@ function layoutBind(){
 window.addEventListener('resize', function(){ if (PAGE === 'scrape') layoutApply(); });
 
 /* ---------- 刮削进度 ---------- */
-let SC_WROTE = false;      /* 这一轮写入过：跑完要重扫一次，让列表与分册跟上盘上的实际情况 */
-let SC_SINGLE = false;     /* 仅应用本册：写完不重扫、不切页，只报一声 */
+let SC_WRITE = null; // 已受理的写入；等完成后才更新磁盘基线
 
 async function pollScrape(){
   if (PAGE !== 'scrape') return;
@@ -4572,18 +5689,29 @@ async function pollScrape(){
     });
     if (!busy) syncWriteButtons();
 
-    /* 写入完成后自动重扫：写完的元数据、改过的文件都要反映到系列列表上，
-       以前得手动再点一次「扫描」才看得到 */
-    if (!busy && SC_WROTE && !BATCHING){
-      SC_WROTE = false;
+    if (!busy && SC_WRITE && !BATCHING){
+      const write = SC_WRITE;
+      SC_WRITE = null;
+      const complete = j.phase === '完成' && !j.err && j.done === write.jobs.length;
+      if (complete){
+        write.jobs.forEach(job => {
+          const restore = RESTORES[job.dir];
+          if (job.restore && restore){
+            job.files.forEach(f => restore.paths.delete(f.path));
+            if (restore.paths.size) return;
+            delete RESTORES[job.dir];
+          }
+          job.files.forEach(f => {
+            FILE_DATE_INPUTS.delete(f.path);
+            FILE_TITLE_INPUTS.delete(f.path);
+          });
+          const s = SERIES.find(s => s.dir === job.dir);
+          if (job.restore || (s && job.files.length === s.files.length)) delete APPLIED[job.dir];
+        });
+      }
       await doScan(true, true);
-      toast('写入完成，列表已同步', 1800);
-    }
-    /* 仅应用本册：只动了包内一个 XML，本地模型已经是最新的，
-       不重扫（重扫会把 FILE 归零、人被甩回系列页），日志里已有逐本结果 */
-    if (!busy && SC_SINGLE && !BATCHING){
-      SC_SINGLE = false;
-      toast('本册已写入', 1800);
+      toast(complete ? (write.single ? '本册写入完成' : '写入完成，已从文件重读')
+                     : '写入未全部完成，请查看日志', 2600);
     }
     report({phase: j.phase || '待命',
       count: '完成 ' + (j.done||0) + '/' + (j.total||0),
@@ -4651,6 +5779,11 @@ document.addEventListener('change', e => {
   if (e.target.name === 'target'){ setTargetHint(); saveCfg(); return; }
   if (e.target.name === 'starget'){ applyScrapeTarget(e.target.value); saveCfg(); return; }
   if (e.target.id === 'stSkipNum' || e.target.id === 'stSpVolZero'){ syncPerFileFields(); saveCfg(); return; }
+  if (e.target.id === 'stVolumeTitle'){
+    refreshFileTitle();
+    if (ETAB === 'diff') renderDiff();
+    saveCfg(); return;
+  }
   if (e.target.dataset && e.target.dataset.db){ syncDbDots(); saveCfg(); report(); return; }
   if (e.target.closest && e.target.closest('.form')){ META = readForm(); saveCfg(); return; }
   saveCfg();
@@ -4710,7 +5843,8 @@ function moveFileSel(dx, dy){
   const box = $('fileChips');
   const chips = [...box.querySelectorAll('.chip')];
   if (!chips.length) return;
-  const cur = FILE + 1;                            // chip 序号（0 = 整册）
+  const cur = FILE;                                // chip 与单册使用同一索引
+  if (cur < 0 || cur >= chips.length){ selectFile(0); return; }
   const rows = [];
   chips.forEach(c => { const t = c.offsetTop; if (!rows.length || rows[rows.length - 1] !== t) rows.push(t); });
   const rowOf = i => rows.indexOf(chips[i].offsetTop);
@@ -4727,15 +5861,7 @@ function moveFileSel(dx, dy){
     }
     to = best >= 0 ? best : cur;                   // 首行往上 / 末行往下：原地不动
   }
-  if (to === cur) return;
-  selectFile(to === 0 ? -1 : to - 1);
-  /* selectFile 会重建 chips；焦点本来就在 chip 上时跟到新 chip，方向键能连续按 */
-  requestAnimationFrame(() => {
-    if (document.activeElement && document.activeElement.classList.contains('chip')){
-      const nc = box.querySelectorAll('.chip')[to];
-      if (nc) nc.focus();
-    }
-  });
+  if (to !== cur) selectFile(to);
 }
 
 /* chip 上按方向键 / 回车：复用 moveFileSel，回车 / 空格等于点一下 */
@@ -4746,7 +5872,7 @@ $('fileChips').addEventListener('keydown', function(e){
 
   if (e.key === 'Enter' || e.key === ' '){
     e.preventDefault();
-    selectFile(cur === 0 ? -1 : cur - 1);
+    selectFile(cur);
     return;
   }
   const dx = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;

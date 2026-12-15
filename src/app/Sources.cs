@@ -17,6 +17,9 @@ namespace ComicManager
 
         /// <summary>这一卷（单行本子条目）自己的页面地址，写进那一本的 Web。</summary>
         public string Url = "";
+
+        /// <summary>这一卷的发售日（yyyy-MM-dd，拿不到就给空）。单册页的出版时间用它。</summary>
+        public string Date = "";
     }
 
     /// <summary>其他数据库里的同一条目：名字 + id + 链接（链接要写进 Notes 给 Kavita 认）。</summary>
@@ -243,8 +246,10 @@ namespace ComicManager
                     hit = Regex.Match(s, @"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})").Groups[1].Value;
                     return hit.Length > 0 ? hit.ToLowerInvariant() : s;
                 case Kxx:
-                    if (Regex.IsMatch(s, @"^\d+$")) return s;
-                    hit = Regex.Match(s, @"/(?:c|comic)/(\d+)\.htm", RegexOptions.IgnoreCase).Groups[1].Value;
+                    /* KMOE 的条目 id 有数字也有十六进制短码（6179bf），两种都要认；
+                       以前只认 \d+，整条网址形式会被原样当成 id 塞进 /c/…htm → 404 */
+                    if (Regex.IsMatch(s, @"^[0-9A-Za-z]+$")) return s;
+                    hit = Regex.Match(s, @"/(?:c|comic)/([0-9A-Za-z]+)\.htm", RegexOptions.IgnoreCase).Groups[1].Value;
                     return hit.Length > 0 ? hit : s;
                 case MangaUpdates:
                     if (Regex.IsMatch(s, @"^\d+$")) return s;
@@ -706,9 +711,10 @@ namespace ComicManager
             else if (host == "kzo.moe" || host == "kxx.moe" || host == KxxHostOf())
             {
                 // 详情页是 /c/<id>.htm（老的 /comic/<id>.htm 已经 404，但留着无妨，
-                // 用户可能从旧书签里粘过来）
-                var mm = Regex.Match(path, @"/(?:c|comic)/(\d+)\.htm", RegexOptions.IgnoreCase);
-                if (!mm.Success) throw new FormatException("不是 KMOE 条目链接（需要 /c/数字.htm）");
+                // 用户可能从旧书签里粘过来）。**id 不一定是纯数字**：实测 /c/6179bf.htm
+                // 就是十六进制短码，只认 \d+ 会把这一整条链接判成「不是 KMOE 条目链接」。
+                var mm = Regex.Match(path, @"/(?:c|comic)/([0-9A-Za-z]+)\.htm", RegexOptions.IgnoreCase);
+                if (!mm.Success) throw new FormatException("不是 KMOE 条目链接（需要 /c/<id>.htm）");
                 source = Kxx; id = mm.Groups[1].Value;
                 m = FetchKxx(id);
             }
@@ -974,6 +980,14 @@ namespace ComicManager
         // ------------------------------------------------------------ 详情
         public static Metadata Fetch(string source, string id, Action<string> log)
         {
+            var m = FetchDetails(source, id, log);
+            if (m != null && source != Bangumi) m.Year = m.Month = m.Day = "";
+            return m;
+        }
+
+        // 其他库的年份可供匹配校验，但不作为发布给表单的出版日期。
+        static Metadata FetchDetails(string source, string id, Action<string> log)
+        {
             try
             {
                 Metadata m = null;
@@ -1019,11 +1033,20 @@ namespace ComicManager
 
         public static Metadata FetchMerged(string source, string id, string term,
                                            List<string> sources, Action<string> log, bool strict = true,
-                                           int minScore = -1, Dictionary<string, string> known = null)
+                                           int minScore = -1, Dictionary<string, string> known = null,
+                                           string kmoeName = null)
         {
             if (minScore < 0) minScore = MatchScore;   // 调用方没传就跟着设置走
-            var m = Fetch(source, id, log);
+            var m = FetchDetails(source, id, log);
             if (m == null) return null;
+            var matchYear = m.Year;
+            if (source != Bangumi) m.Year = m.Month = m.Day = "";
+            /* 页面上那格「KMOE 站名」是用户从 KMOE 抄下来的原名（繁体、带 `:`），
+               而主库给的中文名往往对不上站内标题 —— 补空时拿中文名去搜 KMOE 基本搜不到。
+               主库自己没给站名时，用用户填的那份去搜（SearchNames 里 KMOE 站名排第一）。 */
+            var kmoeKey = Norm(kmoeName);
+            if (string.IsNullOrEmpty(m.KmoeName) && !string.IsNullOrEmpty(kmoeName))
+                m.KmoeName = kmoeName.Trim();
             if (log != null)
                 log("从 " + LabelOf(source) + " #" + id + " 取到《" + (m.Series ?? "") + "》"
                     + (BriefFields(m).Length > 0 ? "：" + BriefFields(m) : ""));
@@ -1075,9 +1098,9 @@ namespace ComicManager
                实测「CR新世紀エヴァンゲリオン パーフェクトグッズカタログ」就是这么混进来的。 */
             bool anchorOk = anchor.Length == 0 || LooksSameTitle(anchor, m);
             if (!anchorOk && log != null)
-                log("注意：主库《" + m.Series + "》与搜索词「" + anchor + "」对不上（"
-                    + Math.Round(Score(anchor, m.Series, "", "") * 100) + "%）—— 多半是条目选错了，"
-                    + "回到搜索结果重选一条；本次仍按当前条目补空，但不再用这个词认书。");
+                log("主库《" + m.Series + "》与搜索词「" + anchor + "」不同（"
+                    + Math.Round(Score(anchor, m.Series, "", "") * 100) + "%）：不会用这个词给其他库的候选放行。"
+                    + (kmoeKey.Length >= 4 ? "KMOE 单独核对完整站名。" : "请确认主库条目。"));
             var bookAnchor = anchorOk ? anchor : "";
 
             var tagPicks = new List<TagPick>();
@@ -1093,12 +1116,14 @@ namespace ComicManager
                 var g0 = m.Genre; var t0 = m.Tags;
                 tagPicks.Add(new TagPick { Source = s, Genre = other.Genre ?? "", Tags = other.Tags ?? "" });
 
+                if (s == Kxx && !string.IsNullOrEmpty(other.KmoeName)) m.KmoeName = other.KmoeName;
                 var gaps = GapFields(m);
                 /* 这里能换掉的只有一种情况：已有值不是中文、新值含中文，且不是原名/英文名这两项
                    （见 Metadata.FillFrom 的说明）。除此以外一律「有值就不动」——
                    用户明确要求：其他库是对 Bangumi 的补充，不是覆盖。 */
                 var upgraded = new List<string>();
                 m.FillFrom(other, true, upgraded);
+                if (s == Bangumi) { m.Year = other.Year; m.Month = other.Month; m.Day = other.Day; }
                 m.Genre = g0; m.Tags = t0;    // 标签/类型不在这里落，回到统一择优
                 var done = new List<string>();
                 foreach (var g in gaps)
@@ -1196,9 +1221,13 @@ namespace ComicManager
                否则换个词又搜到同系列另一条（或别的书），日志里冒出一句
                「跳过 KMOE 候选 …」，看起来像「明明选对了还跳过」。 */
             var missed = new List<string>();
+            var checkStation = kmoeKey.Length >= 4;
             foreach (var t in terms)
             {
-                var todo = queue.Where(x => !answered.Contains(x)).ToList();
+                var first = t == terms[0];
+                bool StationOnly(string src) => src == Kxx && checkStation;
+                string QueryFor(string src) => StationOnly(src) ? kmoeName.Trim() : t;
+                var todo = queue.Where(x => !answered.Contains(x) && (first || !StationOnly(x))).ToList();
                 if (todo.Count == 0) break;
                 // 各源的搜索与详情互不依赖，并发拉取；合并按 queue（= 语言优先级）同步做。
                 var found = new System.Collections.Concurrent.ConcurrentDictionary<string, Tuple<Candidate, Metadata>>();
@@ -1210,17 +1239,29 @@ namespace ComicManager
                     {
                         try
                         {
-                            var cands = Search(t, new List<string> { src }, null);
+                            var cands = StationOnly(src) ? CachedSearch(src, QueryFor(src), null)
+                                                        : Search(t, new List<string> { src }, null);
                             if (cands == null || cands.Count == 0) return;
 
                             /* 取分最高的那条。以前是 FirstOrDefault —— 站内排序和我们的评分不一定
                                一致，第一条分低就整个源放弃，而真正对的那条可能排在第二、第三。 */
                             Candidate best = null;
-                            foreach (var c in cands)
-                                if (best == null || c.Score > best.Score) best = c;
+                            if (StationOnly(src))
+                            {
+                                // 完整站名有多条同名结果时，交给用户用 ID 区分版本。
+                                var exact = cands.Where(c => Norm(c.Title) == kmoeKey).Take(2).ToList();
+                                if (exact.Count != 1) return;
+                                best = exact[0];
+                                best.Score = 1;
+                            }
+                            else
+                            {
+                                foreach (var c in cands)
+                                    if (best == null || c.Score > best.Score) best = c;
+                            }
 
                             Metadata other = null;
-                            if (best != null && best.Score >= 0.75) other = Fetch(src, best.Id, null);
+                            if (best != null && best.Score >= 0.75) other = FetchDetails(src, best.Id, null);
 
                             /* MangaUpdates 的主标题是罗马字 / 英文，拿中文名或日文原名去搜，
                                站内第一条往往就是它（用户手动搜也是这个结果），但标题分是 0 ——
@@ -1234,7 +1275,7 @@ namespace ComicManager
                                 var tops = (raw == null) ? new List<Candidate>() : raw.Take(3).ToList();
                                 foreach (var top in tops)
                                 {
-                                    var alt = Fetch(MangaUpdates, top.Id, null);
+                                    var alt = FetchDetails(MangaUpdates, top.Id, null);
                                     if (alt == null) continue;
                                     double hit = 0; string hitName = "";
                                     foreach (var n in NamesOf(alt))
@@ -1253,6 +1294,8 @@ namespace ComicManager
                             }
 
                             if (best == null || other == null) return;
+                            // 完整站名只用 KMOE 详情页核实：搜索回退到短词命中本传不算。
+                            if (StationOnly(src) && Norm(other.KmoeName) != kmoeKey) return;
                             found[src] = Tuple.Create(best, other);
                         }
                         catch { }
@@ -1268,7 +1311,11 @@ namespace ComicManager
                     Tuple<Candidate, Metadata> pair;
                     if (!found.TryGetValue(s, out pair))
                     {
-                        if (!missed.Contains(s)) missed.Add(s);
+                        if (StationOnly(s))
+                        {
+                            if (log != null) log("KMOE：站名「" + QueryFor(s) + "」没有唯一可核实的完整命中；不改用短名猜测，可确认后填写 KMOE 条目 id。");
+                        }
+                        else if (!missed.Contains(s)) missed.Add(s);
                         continue;
                     }
                     missed.Remove(s);
@@ -1277,25 +1324,29 @@ namespace ComicManager
                     // 同名不同作、同作不同卷是补空最常见的错源。先核对身份再填，
                     // 宁可这一项空着让用户手填，也别把别的书的信息写进来。
                     string why;
-                    if (!SameWork(m, best, other, strict, minScore, s == Kxx, bookAnchor, out why))
+                    var match = m.Clone();
+                    if (string.IsNullOrEmpty(match.Year)) match.Year = matchYear;
+                    if (!SameWork(match, best, other, strict, minScore, s == Kxx,
+                                  StationOnly(s) ? kmoeName : bookAnchor, out why))
                     {
                         if (log != null)
                         {
                             // 建议要跟原因对上：被年份/卷号挡下的，让人去调分数没有任何用，
                             // 真正能用的是「在外部数据库 id 里手填这个库的条目 id」。
-                            var tip = why.StartsWith("标题相似度")
+                            var tip = !StationOnly(s) && why.StartsWith("标题相似度")
                                 ? "（确认是同一本的话，可调低设置里的「同一本认定分」）"
                                 : "（确认就是这条的话，把它的条目 id 填进「外部数据库 id」那一行，再点「抓取」）";
-                            log("跳过 " + LabelOf(s) + " 候选《" + best.Title + "》（搜索「" + t + "」）：" + why
+                            log("跳过 " + LabelOf(s) + " 候选《" + best.Title + "》（搜索「" + QueryFor(s) + "」）：" + why
                                 + (strict ? tip : ""));
                         }
                         continue;
                     }
 
-                    apply(s, best, other, t, "");
+                    if (StationOnly(s) && log != null) log("KMOE：站名完整匹配，采用条目 #" + best.Id + "《" + other.KmoeName + "》");
+                    apply(s, best, other, QueryFor(s), "");
                     answered.Add(s);
                 }
-                // 关键字段齐了就不再换词重搜，别把时间花在多余的请求上
+                // 关键字段齐了就不再换词重搜。
                 if (!HasGaps(m)) break;
             }
             if (log != null && missed.Count > 0)
@@ -1424,6 +1475,7 @@ namespace ComicManager
                 foreach (var s in (cand.Aliases ?? "").Split('|')) AddName(bn, s);
             }
             foreach (var s in NamesOf(b)) AddName(bn, s);
+            if (editionYear) AddName(bn, b.KmoeName);
 
             /* ts 只能是「像不像」，不能证明「是不是同一部」。
                真实事故：某本书的英文名被上一版从别名里抓成了残缺的 "Evangelion"，
@@ -1611,22 +1663,28 @@ namespace ComicManager
             new System.Collections.Concurrent.ConcurrentDictionary<string, List<VolumeIsbn>>();
 
         /// <summary>API 的关联条目里挑「单行本」：卷号取标题里的 (01)，没有卷号的先跳过。</summary>
-        static List<KeyValuePair<string, string>> VolumesFromApi(string id)
+        static List<(string Volume, string Id, string Name)> VolumesFromApi(string id, out string parentId)
         {
-            var vols = new List<KeyValuePair<string, string>>();
+            parentId = "";
+            var parents = new HashSet<string>();
+            var vols = new List<(string Volume, string Id, string Name)>();
             var txt = BangumiJson(ApiUrl("/v0/subjects/" + id + "/subjects"));
             if (string.IsNullOrEmpty(txt)) return vols;
 
             foreach (var it in Objs(MiniJson.Parse(txt)))
             {
                 var relation = S(it, "relation");
-                if (S(it, "type") != "1" || relation.IndexOf("单行本", StringComparison.Ordinal) < 0) continue;
-
-                var v = VolumeFromName(S(it, "name"));
+                if (S(it, "type") != "1") continue;
                 var sid = S(it, "id");
+                if (relation == "系列" && sid.Length > 0 && sid != id) parents.Add(sid);
+                if (relation.IndexOf("单行本", StringComparison.Ordinal) < 0) continue;
+
+                var name = S(it, "name");
+                var v = VolumeFromName(name);
                 if (v.Length == 0 || sid.Length == 0) continue;
-                if (!vols.Any(x => x.Key == v)) vols.Add(new KeyValuePair<string, string>(v, sid));
+                if (!vols.Any(x => x.Volume == v)) vols.Add((v, sid, name));
             }
+            if (parents.Count == 1) parentId = parents.First();
             return vols;
         }
 
@@ -1634,31 +1692,32 @@ namespace ComicManager
         /// 网页的「单行本」页。条目名可能每卷都一模一样（没有 (01) 这种号），这时按页面
         /// 顺序当卷号 —— 页面就是按卷排的，只要数量对得上（expect）就用顺序号。
         /// </summary>
-        static List<KeyValuePair<string, string>> VolumesFromWeb(string id, int expect)
+        static List<(string Volume, string Id, string Name)> VolumesFromWeb(string id, int expect)
         {
-            var vols = new List<KeyValuePair<string, string>>();
+            var vols = new List<(string Volume, string Id, string Name)>();
             var html = Net.GetText(WebUrl("/subject/" + id + "/offprints"), 15000);
             if (string.IsNullOrEmpty(html)) return vols;
 
-            var raw = new List<KeyValuePair<string, string>>();   // 名字里的卷号（可能为空）→ id
+            var raw = new List<(string Volume, string Id, string Name)>();
             foreach (Match m in Regex.Matches(html, "<li id=\"item_(\\d+)\"[^>]*>(.*?)</li>", RegexOptions.Singleline))
             {
                 var sid = m.Groups[1].Value;
                 var body = m.Groups[2].Value;
                 var nm = Regex.Match(body, "<a href=\"/subject/" + sid + "\" class=\"l\">(.*?)</a>", RegexOptions.Singleline);
                 var name = WebText(nm.Success ? nm.Groups[1].Value : "");
-                raw.Add(new KeyValuePair<string, string>(VolumeFromName(name), sid));
+                raw.Add((VolumeFromName(name), sid, name));
             }
             if (raw.Count == 0) return vols;
 
-            bool useIndex = raw.Any(x => x.Key.Length == 0)
+            bool useIndex = raw.Any(x => x.Volume.Length == 0)
                          && (expect <= 0 || expect == raw.Count);
             for (int i = 0; i < raw.Count; i++)
             {
-                var v = raw[i].Key;
+                var row = raw[i];
+                var v = row.Volume;
                 if (v.Length == 0 && useIndex) v = (i + 1).ToString(CultureInfo.InvariantCulture);
                 if (v.Length == 0) continue;
-                if (!vols.Any(x => x.Key == v)) vols.Add(new KeyValuePair<string, string>(v, raw[i].Value));
+                if (!vols.Any(x => x.Volume == v)) vols.Add((v, row.Id, row.Name));
             }
             return vols;
         }
@@ -1678,17 +1737,24 @@ namespace ComicManager
             List<VolumeIsbn> cached;
             if (VolIsbnCache.TryGetValue(id, out cached)) return cached;
 
-            var vols = VolumesFromApi(id);
+            var vols = VolumesFromApi(id, out var parentId);
+            var seriesId = id;
+            if (vols.Count == 0 && parentId.Length > 0)
+            {
+                // 单行本锚点只沿唯一的「系列」关系查卷表。
+                seriesId = parentId;
+                vols = VolumesFromApi(seriesId, out _);
+            }
 
             // API 的那条关联接口对部分老条目整段 502（比如 EVANGELION 四格新世纪），
             // 或者只回了部分单行本 —— 这时去网页的「单行本」页补，链接和 ISBN 都在那里。
             int want;
             int.TryParse(expectCount ?? "", out want);
-            if (vols.Count == 0 || (want > vols.Count && vols.Count > 0) || vols.Any(x => x.Key.Length == 0))
+            if (vols.Count == 0 || want > vols.Count)
             {
-                var web = VolumesFromWeb(id, vols.Count == 0 ? want : 0);
+                var web = VolumesFromWeb(seriesId, want);
                 foreach (var w in web)
-                    if (!vols.Any(x => x.Value == w.Value)) vols.Add(w);
+                    if (!vols.Any(x => x.Volume == w.Volume || x.Id == w.Id)) vols.Add(w);
             }
             if (vols.Count == 0)
             {
@@ -1708,18 +1774,20 @@ namespace ComicManager
                     {
                         int i = Interlocked.Increment(ref idx);
                         if (i >= vols.Count) break;
-                        var gtin = FetchOneIsbn(vols[i].Value);
+                        var row = vols[i];
+                        var gtin = FetchOneIsbn(row.Id, out var vdate);
                         // 网页偶尔超时：换一次重试，因为一册漏掉就意味着库里缺一个 ISBN
-                        if (gtin.Length == 0) gtin = FetchOneIsbn(vols[i].Value);
-                        // 就算这一卷没有 ISBN，链接也有用：单册页要能跳到它自己的条目
+                        if (gtin.Length == 0 && vdate.Length == 0)
+                            gtin = FetchOneIsbn(row.Id, out vdate);
                         var one = new VolumeIsbn
                         {
-                            Volume = vols[i].Key,
+                            Volume = row.Volume,
+                            Title = row.Name,
                             Gtin = gtin,
-                            Url = WebUrl("/subject/" + vols[i].Value)
+                            Url = WebUrl("/subject/" + row.Id),
+                            Date = vdate
                         };
-                        if (one.Gtin.Length == 0 && one.Url.Length == 0) continue;
-                        lock (got) got[vols[i].Key] = one;
+                        lock (got) got[row.Volume] = one;
                     }
                 });
                 th.IsBackground = true;
@@ -1746,17 +1814,156 @@ namespace ComicManager
             }
             // 抓到一部分也缓存：重复点同一个系列时不该再把已经成功的卷重抓一遍；
             // 但一条都没有就不缓存，网络恢复后还能补。
-            if (res.Count > 0) VolIsbnCache[id] = res;
+            if (res.Count > 0 && res.All(x => x.Date.Length == 10) && (want <= 0 || res.Count >= want))
+                VolIsbnCache[id] = res;
             return res;
         }
 
-        static string FetchOneIsbn(string subjectId)
+        /// <summary>
+        /// 「KMOE 一个系列 N 卷、Bangumi 上却是 N 个独立条目」用的逐卷表：
+        /// 拿一条 Bangumi 条目的「关联条目」里所有书籍（不限 relation —— 这类书在站上
+        /// 写的是「系列 / 续集」而不是「单行本」），连同它自己，排好编成 1..N 卷。
+        /// 普通系列不用这个（那边只认 relation=单行本 且名字里带卷号的，见 VolumesFromApi）。
+        /// 排序：每条名字里都带卷号时按卷号；否则按关联顺序，日志会写明，单册页可改。
+        /// </summary>
+        public static List<VolumeIsbn> RelatedVolumes(string bangumiId, string selfName, int take, Action<string> log,
+                                                     string seriesName = "")
         {
+            var res = new List<VolumeIsbn>();
+            if (string.IsNullOrEmpty(bangumiId)) return res;
+
+            /* 从这一条出发，沿「前传 / 续集（以及系列 / 单行本）」把整串走一遍：
+               实测 6157 只挂了「续集 6153」，6158 只挂了「前传 6153」—— 只看直接关联会漏卷，
+               必须 6157 → 6153 → 6158 这样一条条串下去。最多 16 跳，防关联环把请求拖死。 */
+            var rows = new List<KeyValuePair<string, VolumeIsbn>>();
+            var dates = new Dictionary<string, string>();
+            var originalNames = new Dictionary<string, string>();
+            var seen = new HashSet<string>();
+            var queue = new Queue<string>();
+            queue.Enqueue(bangumiId);
+            seen.Add(bangumiId);
+            var parents = new HashSet<string>();
+
+            int guard = 0;
+            while (queue.Count > 0 && guard++ < 16)
+            {
+                var sid0 = queue.Dequeue();
+
+                var title = "";
+                var date = "";
+                var oneTxt = BangumiJson(ApiUrl("/v0/subjects/" + sid0));
+                if (!string.IsNullOrEmpty(oneTxt))
+                {
+                    var d = MiniJson.Parse(oneTxt) as Dictionary<string, object>;
+                    if (d != null)
+                    {
+                        date = VolumeDate(S(d, "date"));
+                        var original = S(d, "name");
+                        originalNames[sid0] = original;
+                        var cn = S(d, "name_cn");
+                        title = (cn.Length > 0 ? cn : original).Trim();
+                    }
+                }
+                if (sid0 == bangumiId && title.Length == 0) title = (selfName ?? "").Trim();
+                dates[sid0] = date;
+                rows.Add(new KeyValuePair<string, VolumeIsbn>(sid0, new VolumeIsbn
+                {
+                    Title = title,
+                    Volume = VolumeFromName(title),
+                    Url = WebUrl("/subject/" + sid0)
+                }));
+
+                var relTxt = BangumiJson(ApiUrl("/v0/subjects/" + sid0 + "/subjects"));
+                if (string.IsNullOrEmpty(relTxt)) continue;
+                foreach (var it in Objs(MiniJson.Parse(relTxt)))
+                {
+                    if (S(it, "type") != "1") continue;        // 只要书籍：动画 / 角色 / 现实人物都别混进来
+                    var sid = S(it, "id");
+                    if (sid.Length == 0) continue;
+                    var rel = S(it, "relation");
+                    if (rel.IndexOf("单行本", StringComparison.Ordinal) >= 0) parents.Add(sid0);
+                    /* 只沿「同一套书」的关联走：前传 / 续集 / 系列 / 单行本。
+                       别的（同一世界观、动画、画集…）不进来，否则几十条关联会把卷表撑爆。 */
+                    if (rel.IndexOf("前传", StringComparison.Ordinal) < 0
+                        && rel.IndexOf("续集", StringComparison.Ordinal) < 0
+                        && rel.IndexOf("系列", StringComparison.Ordinal) < 0
+                        && rel.IndexOf("单行本", StringComparison.Ordinal) < 0) continue;
+                    if (seen.Add(sid)) queue.Enqueue(sid);
+                }
+            }
+
+            // 父系列名用来识别占位标题，但父条目本身不参与逐卷配对。
+            var names = rows.Where(x => parents.Contains(x.Key)).Select(x => x.Value.Title)
+                            .Concat(originalNames.Where(x => parents.Contains(x.Key)).Select(x => x.Value))
+                            .Concat(new[] { selfName, seriesName }).ToArray();
+            rows.RemoveAll(x => parents.Contains(x.Key));
+
+            if (rows.Count == 0)
+            {
+                if (log != null) log("Bangumi #" + bangumiId + " 没有可用的关联书籍条目");
+                return res;
+            }
+
+            bool numbered = rows.All(x => x.Value.Volume.Length > 0)
+                         && rows.Select(x => x.Value.Volume).Distinct().Count() == rows.Count;
+            /* 排序：名字里的卷号（最可信）→ 发售日（每条都有且互不相同，同年同月会排成随机序）→ 关联顺序 */
+            var allDates = rows.Select(x => dates[x.Key]).ToList();
+            bool byDate = !numbered
+                       && rows.All(x => !string.IsNullOrEmpty(dates[x.Key]) && dates[x.Key] != "0000-00-00")
+                       && allDates.Distinct().Count() == allDates.Count;
+
+            if (numbered)
+                rows = rows.OrderBy(x => int.Parse(x.Value.Volume, CultureInfo.InvariantCulture)).ToList();
+            else if (byDate)
+                rows = rows.OrderBy(x => dates[x.Key], StringComparer.Ordinal).ToList();
+
+            if (!numbered)
+                for (int i = 0; i < rows.Count; i++)
+                    rows[i].Value.Volume = (i + 1).ToString(CultureInfo.InvariantCulture);
+
+            int n = take > 0 ? Math.Min(take, rows.Count) : rows.Count;
+            for (int i = 0; i < n; i++)
+            {
+                var one = rows[i].Value;
+                one.Gtin = FetchOneIsbn(rows[i].Key, out var date, dates[rows[i].Key]);
+                one.Date = date;
+                one.Title = Scrape.CleanRelatedTitle(one.Title, one.Volume, names);
+                res.Add(one);
+            }
+
+            if (log != null)
+                log("Bangumi 关联条目按" + (numbered ? "名字里的卷号" : (byDate ? "发售日" : "关联顺序"))
+                    + "排成 " + n + " 卷：" + string.Join(" / ", res.Select(x => x.Volume + "." + x.Title).ToArray())
+                    + (take > 0 && rows.Count != n ? "（共 " + rows.Count + " 条，只取前 " + n + "）" : "")
+                    + (numbered || byDate ? "" : "　顺序不对可在「单册」页改"));
+            return res;
+        }
+
+        static string VolumeDate(string value)
+        {
+            SplitDate(value, out var y, out var m, out var d);
+            return y + (m.Length == 0 ? "" : "-" + m) + (d.Length == 0 ? "" : "-" + d);
+        }
+
+        /// <summary>
+        /// 取一个单行本条目的 ISBN，顺带把发售日带回来（同一个页面就有，不多发请求）。
+        /// 日期用于单册页的「出版时间」；拿不到就留空，不编造。
+        /// </summary>
+        static string FetchOneIsbn(string subjectId, out string date, string knownDate = "")
+        {
+            date = knownDate;
             // 网页条目页 0.3 秒就能拿到 ISBN，v0 API 同一请求要 5 秒以上；
             // 18 卷逐本查时这个差距会放大到半分钟。网页没有时才退回 API。
             var page = Net.GetText(WebUrl("/subject/" + subjectId), 12000);
+            string isbn = "";
             if (!string.IsNullOrEmpty(page))
             {
+                // 日期与 ISBN 是独立信息；不能在读发售日之前因找到书号而返回。
+                var dm = Regex.Match(page,
+                    "<span class=\"tip\">\\s*(?:发[售行]日|發[售行]日|発売日|出版日|上市日)\\s*[:：]?\\s*</span>\\s*([^<]+)",
+                    RegexOptions.IgnoreCase);
+                var webDate = dm.Success ? VolumeDate(WebText(dm.Groups[1].Value)) : "";
+                if (webDate.Length > date.Length) date = webDate;
                 var isbn10v = "";
                 // 页面结构是 <span class="tip">ISBN: </span>9784...，冒号写法不一定统一，
                 // 而且可能同时列 ISBN-13 与 ISBN-10，两种都要认。
@@ -1766,23 +1973,35 @@ namespace ComicManager
                 {
                     var label = m.Groups[1].Value.ToLowerInvariant();
                     var digits = FirstDigits(m.Groups[2].Value);
-                    if (digits.Length == 13) return digits;
+                    if (digits.Length == 13) { isbn = digits; break; }
                     if (digits.Length == 10)
                     {
                         if (label.IndexOf("10") >= 0) { if (isbn10v.Length == 0) isbn10v = digits; }
-                        else return Isbn10To13(digits);
+                        else { isbn = Isbn10To13(digits); break; }
                     }
                 }
-                if (isbn10v.Length == 10) return Isbn10To13(isbn10v);
+                if (isbn.Length == 0 && isbn10v.Length == 10) isbn = Isbn10To13(isbn10v);
+                if (isbn.Length > 0 && date.Length == 10) return isbn;
             }
 
             var txt = BangumiJson(ApiUrl("/v0/subjects/" + subjectId));
-            if (string.IsNullOrEmpty(txt)) return "";
+            if (string.IsNullOrEmpty(txt)) return isbn;
             var d = MiniJson.Parse(txt) as Dictionary<string, object>;
-            if (d == null) return "";
+            if (d == null) return isbn;
+
+            var boxes = Objs(Get(d, "infobox"));
+            var dt = VolumeDate(S(d, "date"));
+            if (dt.Length > date.Length) date = dt;
+            foreach (var box in boxes)
+            {
+                if (S(box, "key").TrimEnd(':', '：', ' ') != "发售日") continue;
+                dt = VolumeDate(InfoboxValue(Get(box, "value")));
+                if (dt.Length > date.Length) date = dt;
+            }
+            if (isbn.Length > 0) return isbn;
 
             string isbn10 = "";
-            foreach (var box in Objs(Get(d, "infobox")))
+            foreach (var box in boxes)
             {
                 var key = S(box, "key");
                 var val = InfoboxValue(Get(box, "value"));
@@ -2175,10 +2394,11 @@ namespace ComicManager
             return token;
         }
 
-        /// <summary>凭据变化时把短时缓存作废，避免继续用未认证的旧响应。</summary>
+        /// <summary>地址或凭据变化时作废 Bangumi 请求和逐卷缓存。</summary>
         public static void ClearBangumiCache()
         {
             BgmJsonCache.Clear();
+            VolIsbnCache.Clear();
             _bangumiApiRetryAt = DateTime.MinValue;
         }
 
@@ -2432,7 +2652,10 @@ namespace ComicManager
             var name = S(d, "name");
             SetNames(m, nameCn, name, "", name);
             m.Summary = Clean(S(d, "summary"));
-            m.Year = YearOf(S(d, "date"));
+            /* Bangumi 的 date 本来就是完整日期（2010-06-26），以前只取年份，
+               月和日直接丢掉 —— 单册页的「出版时间」永远只剩一个年。
+               用户的硬要求是「年份以 Bangumi 为准」，这里连月日一起拿。 */
+            SetDate(m, S(d, "date"));
             m.CoverUrl = S(Get(d, "images"), "large");
             m.Web = WebUrl("/subject/" + id);
             m.SourceUrl = m.Web;
@@ -2452,10 +2675,13 @@ namespace ComicManager
                 if (key == "作者" || key == "漫画家" || key == "漫画" || key == "作画"
                     || key == "イラスト" || key == "画")
                 {
-                    // 画的人：ComicInfo 里 Writer 是「主要创作者」，Penciller 是「作画」，
-                    // 单作者漫画两者都填，服务器显示的「作者」才是对的
-                    m.Writer = Join(m.Writer, val);
-                    m.Penciller = Join(m.Penciller, val);
+                    /* ComicInfo 里 Writer 是「主要创作者」，Penciller 是「作画」。
+                       以前这两栏都填同一个值 —— 对单作者漫画没错，但画集的「作者」往往是
+                       制作公司（实测 6157：作者=出版社=ガイナックス），于是「画师」栏
+                       凭空出现一个出版社名。现在只把明确表示「画」的字段写进 Penciller。 */
+                    var isArtist = key == "作画" || key == "イラスト" || key == "画";
+                    if (isArtist) m.Penciller = Join(m.Penciller, val);
+                    else m.Writer = Join(m.Writer, val);
                     noise.AddRange(SplitWords(val));
                 }
                 else if (key == "原作" || key == "脚本" || key == "原作・脚本" || key == "シナリオ")
@@ -2488,7 +2714,12 @@ namespace ComicManager
                 {
                     m.GTIN = FirstDigits(val);
                 }
-                else if (key == "发售日" || key == "连载开始") { if (string.IsNullOrEmpty(m.Year)) m.Year = YearOf(val); }
+                /* 发售日 / 连载开始：只有 date 为空时才用它兜底（date 是条目级的权威日期）。
+                   这两个字段常写完整日期（2000年10月14日），以前只取年份，月日丢了。 */
+                else if (key == "发售日" || key == "连载开始")
+                {
+                    if (string.IsNullOrEmpty(m.Year)) SetDate(m, val);
+                }
                 else if (key == "英文名" || key == "英文" || key == "English")
                 {
                     // Bangumi 的 infobox 里本来就有专门的「英文名」字段，而且它是唯一有明确语义的英文名来源。
@@ -3345,7 +3576,18 @@ namespace ComicManager
             if (string.IsNullOrEmpty(m.SeriesRomaji)) SetLatinName(m, S(title, "romaji"));
 
             m.Summary = Clean(S(it, "description"));
-            m.Year = S(Get(it, "startDate"), "year");
+            /* AniList 的 startDate 是 {year,month,day} 三段，以前只取 year。 */
+            {
+                var sd = Get(it, "startDate");
+                var ay = S(sd, "year");
+                if (ay.Length > 0)
+                {
+                    m.Year = ay;
+                    string amo = FirstInt(S(sd, "month")), ady = FirstInt(S(sd, "day"));
+                    if (amo.Length > 0 && int.Parse(amo) >= 1 && int.Parse(amo) <= 12) m.Month = amo.PadLeft(2, '0');
+                    if (ady.Length > 0 && int.Parse(ady) >= 1 && int.Parse(ady) <= 31) m.Day = ady.PadLeft(2, '0');
+                }
+            }
             m.Status = AniListStatus(S(it, "status"));
             m.Count = S(it, "volumes");
             var cover = Get(it, "coverImage");
@@ -3453,7 +3695,8 @@ namespace ComicManager
             SetNames(m, "", FirstStr(alt, "ja"), FirstStr(alt, "en"), S(it, "title"));
 
             m.Summary = Clean(S(it, "synopsis"));
-            m.Year = YearOf(S(it, "start_date"));
+            /* MAL 的 start_date 是 "2000-10-14"，以前只取年份。 */
+            SetDate(m, S(it, "start_date"));
             m.Status = MalStatus(S(it, "status"));
             m.Count = S(it, "num_volumes");
             m.CoverUrl = S(Get(it, "main_picture"), "large");
@@ -3511,7 +3754,14 @@ namespace ComicManager
                 if (log != null) log("KMOE 需要在设置里粘贴浏览器 Cookie 才能搜索（站内搜索必须登录）");
                 return null;
             }
-            var url = KxxBase + "/list.php?s=" + Uri.EscapeDataString(term);
+            /* 复制来的书名里常夹着不换行空格（&nbsp; / U+00A0）：屏幕上和空格一样，
+               站内搜索却当成另一个字符，一条都搜不到。统一成普通空格。 */
+            term = (term ?? "").Replace('\u00A0', ' ').Replace('\u3000', ' ').Trim();
+            /* 站内搜索认 `+` 不认 `%20`：实测同一个书名，`%20` 返回的是一个「没有结果」的
+               空壳页（disp_divinfo 里连一条都没有），换成 `+` 才出结果。
+               以前用 EscapeDataString 把空格编成 %20，只要站名里有空格就搜不到 ——
+               而 KMOE 的书名恰恰全是空格分隔的。 */
+            var url = KxxBase + "/list.php?s=" + Uri.EscapeDataString(term).Replace("%20", "+");
             var html = Net.GetHtml(url, 20000, KxxCookie, KxxBase + "/");
             if (string.IsNullOrEmpty(html))
             {
@@ -3536,7 +3786,10 @@ namespace ComicManager
                 var args = SplitJsArgs(m.Groups[1].Value);
                 if (args.Count < 11) continue;                 // 函数定义本身，不是调用
                 var link = args[1].Trim().Trim('\'', '"');
-                var mm = Regex.Match(link, "/c/(\\d+)\\.htm", RegexOptions.IgnoreCase);
+                /* 条目 id 不一定是纯数字：实测 /c/6179bf.htm（十六进制）就有；
+                   只认 \d+ 会把这条结果整条丢掉，于是「搜到了却匹配到别的书」。
+                   同一批数据里数字 id 也照样用，两种都收。 */
+                var mm = Regex.Match(link, "/c/([0-9A-Za-z]+)\\.htm", RegexOptions.IgnoreCase);
                 if (!mm.Success) continue;
                 var id = mm.Groups[1].Value;
                 if (!seen.Add(id)) continue;
@@ -3557,8 +3810,82 @@ namespace ComicManager
                 });
                 if (list.Count >= 20) break;
             }
-            if (list.Count == 0 && log != null) log("KMOE 没有匹配的条目（或 Cookie 已失效）");
+            /* 一条都没有时不再逐个搜索词喊一句「没有匹配的条目」：
+               Search 会拿好几个变体挨个来问，前面几次空手很正常，
+               日志里刷出来的只会是「明明最后搜到了，却先说没找到」。真正的结论由
+               FetchMerged 统一写一行「没有匹配到：…」。 */
+            if (list.Count == 0)
+            {
+                /* 站内搜索是「按词命中」，空格是分隔符。站名一旦**缺空格**就会死死搜不到：
+                   实测 `…劇場版 破 Evangelion 2.0 分鏡集`（带空格）→ 1 条精准命中；
+                   同一个书名去掉空格 → 0 条。而转换来的 KMOEName 常常是 OPF 那版
+                   （OPF 里空格已丢），早期写下的也可能是目录名合法化后的样子。
+                   所以空手时退一步：按「最长的一段」重搜 —— 截到最后一个拉丁词之前，
+                   或者按空格切段取最长那块。命中后再靠标题分筛，不会乱认。 */
+                var alt = ShortenForSearch(term);
+                if (alt.Length > 0 && alt != term)
+                {
+                    var html2 = Net.GetHtml(KxxBase + "/list.php?s="
+                                            + Uri.EscapeDataString(alt).Replace("%20", "+"),
+                                            20000, KxxCookie, KxxBase + "/");
+                    if (!string.IsNullOrEmpty(html2))
+                    {
+                        foreach (Match m in Regex.Matches(html2, "disp_divinfo\\s*\\(([^;]*?)\\)\\s*;",
+                                                          RegexOptions.Singleline))
+                        {
+                            var args = SplitJsArgs(m.Groups[1].Value);
+                            if (args.Count < 11) continue;
+                            var link = args[1].Trim().Trim('\'', '"');
+                            var mm = Regex.Match(link, "/c/([0-9A-Za-z]+)\\.htm", RegexOptions.IgnoreCase);
+                            if (!mm.Success) continue;
+                            var id2 = mm.Groups[1].Value;
+                            if (!seen.Add(id2)) continue;
+                            var title2 = CleanName(args[args.Count - 4]);
+                            if (title2.Length == 0) continue;
+                            list.Add(new Candidate
+                            {
+                                Source = Kxx, Id = id2, Title = title2, Aliases = title2, Type = "",
+                                CoverUrl = args[2].Trim().Trim('\'', '"'),
+                                Summary = CleanName(args[args.Count - 3])
+                            });
+                            if (list.Count >= 20) break;
+                        }
+                        if (list.Count > 0 && log != null)
+                            log("KMOE：按「" + term + "」没命中，退一步用「" + alt + "」搜到 "
+                                + list.Count + " 条");
+                    }
+                }
+            }
             return list;
+        }
+
+        /// <summary>
+        /// 给 KMOE 的退一步搜索算一个更短的关键词。
+        /// 站内按词命中、空格是分隔符，所以**缺空格的长书名**必死：
+        /// 唯一能搜到的是「截到最后一个拉丁词之前」的那一段（实测
+        /// `EVA新世紀福音戰士劇場版破` → 1 条命中，而 `…破Evangelion` → 0 条）。
+        /// 有空格时取最长的一段；一段都不够长就返回空（宁可不搜，也不乱认）。
+        /// </summary>
+        static string ShortenForSearch(string term)
+        {
+            var t = (term ?? "").Trim();
+            if (t.Length == 0) return "";
+            /* 1) 拉丁词之前的部分：`…分鏡集 Evangelion 2.0 …` 这类全名，
+                  截到第一个「紧贴汉字」的拉丁字母之前 */
+            var m = Regex.Match(t, @"^(?<head>.*?[\u3000-\u9fff\uff00-\uffef])[A-Za-z]");
+            if (m.Success)
+            {
+                var head = m.Groups["head"].Value.Trim();
+                if (head.Length >= 4) return head;
+            }
+            /* 2) 有空格：取最长的一段（站内是分词匹配，长词比整串更宽松也更准） */
+            var parts = t.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length > 1)
+            {
+                var best = parts.OrderByDescending(x => x.Length).FirstOrDefault() ?? "";
+                if (best.Length >= 4) return best;
+            }
+            return "";
         }
 
         /// <summary>
@@ -3571,7 +3898,13 @@ namespace ComicManager
         /// </summary>
         static string CleanName(string raw)
         {
-            var s = WebText((raw ?? "").Trim().Trim('\'', '"'));
+            /* 站内搜索命中片段带 <b></b> 高亮（`新世紀<b>福音</b>戰士`）。
+               通用去标签会把每个标签换成空格，于是书名里凭空多出空格，
+               之后拿它去比对、去搜索全对不上；高亮标签要**原样删掉**再加空格规则。 */
+            var pre = Regex.Replace(raw ?? "", "</?b>|</?em>|</?strong>", "",
+                                    RegexOptions.IgnoreCase);
+            var s = WebText(pre.Trim().Trim('\'', '"'));
+            s = s.Replace('\u00A0', ' ');      /* 不换行空格 = 普通空格，别让它跟着书名走 */
             s = s.Trim().Trim('"', '\'', '「', '」', '《', '》', '\u201c', '\u201d', '\u3000', ' ');
             return Chinese.ToSimplified(s, true);
         }
@@ -3637,6 +3970,14 @@ namespace ComicManager
                     name = Regex.Split(WebText(t.Groups[1].Value), @"\s+[:：]\s+|\s*[|｜]\s*")[0].Trim();
             }
 
+            /* 站名里的空格是真空格，别把 &nbsp; 那个「看不见的空格」写进元数据 ——
+               抄进搜索框后站内搜索认不出来，表现就是「明明照着站名填的却搜不到」。 */
+            name = Regex.Replace(name.Replace('\u00A0', ' '), @"[ \t]{2,}", " ").Trim();
+            /* 站点原名（繁体、原样冒号与空格）单独留一份：**它才是站内搜索的关键词**。
+               以前这里直接拿转简体后的 name 当 KMOEName，于是「EVA:碇真嗣偵探日記」
+               变成「EVA：碇真嗣侦探日记」，拿去搜零命中。 */
+            var kmoeName = name;
+
             // 站点全繁体，元数据统一写简体（需求就是这么定的）
             name = Chinese.ToSimplified(name, true);
 
@@ -3645,11 +3986,18 @@ namespace ComicManager
             m.Genre = KxxTags(html);
             m.Summary = Chinese.ToSimplified(KxxSummary(html), true);
 
-            // 作者、年份、版本：之前完全没读，于是「只有 Kxx 有的字段」永远补不进来
+            // 作者、版本：以前完全没读，于是「只有 Kxx 有的字段」永远补不进来
             var author = KxxField(html, "作者");
             if (author.Length > 0) m.Writer = Chinese.ToSimplified(author, true);
-            var year = KxxField(html, "最後出版", "最后出版");
-            if (year.Length > 0) m.Year = year;
+
+            /* 年份：**KMOE 一律不给**，这个字段整个不读。
+               站上的「最後出版」是台/港代理版日期（实测 2023 vs 日版 2017、
+               KMOE 2023 vs Bangumi 2010），而且这格经常空着，空着时正则会把
+               紧跟的「更新：2023-09」当成出版年抓进来（那是记录更新时间，更没关系）。
+               用户的硬要求：年份只认 Bangumi 的 date，不管单册还是多卷合一。
+               所以这里不是「有条件地用」，而是根本不用 —— 宁可 Year 空着，
+               让刮削阶段去 Bangumi 取。 */
+
             /* 站点的「版本」是版次 / 版本说明，不是品牌书系 —— 实测值只有三种写法：
                「網絡」（网络版）、「臺灣角川」（这一版的版权方）、「未知」。
                以前直接写进 Imprint，于是「品牌/书系」栏出现「网络」「台湾角川」这种明显错的抓取。
@@ -3666,8 +4014,8 @@ namespace ComicManager
 
             m.Series = name;
             /* KMOE 站名单独留一份：站上是繁体、带 `:` 这类字符，转换后的目录名里已经没有它了。
-               搜索时优先拿它去搜（见 SearchNames）——只用目录名搜，`_` 会掺进关键词里。 */
-            m.KmoeName = name;
+               搜索时优先拿它去搜（见 SearchNames）—— 用简体名搜，站内根本对不上。 */
+            m.KmoeName = kmoeName;
             if (Chinese.IsJapanese(name)) m.SeriesOriginal = name;
             else m.SeriesChinese = name;
             m.SeriesSort = name;
@@ -3818,10 +4166,28 @@ namespace ComicManager
             {
                 var m = Regex.Match(text, Regex.Escape(label) + @"\s*[:：]?\s*([^\s:：][^\r\n]{0,39})");
                 if (!m.Success) continue;
+                /* 字段空着时，`\s*` 会吃掉「：」后面那串全角空格，直接从下一个标签开始捕获 ——
+                   实测 `最後出版：  　更新：2023-09` 抓出来是「更新：2023-09」。
+                   这种「值其实是个标签」的一律当空，别拿去当值用。 */
+                if (LooksLikeLabel(m.Groups[1].Value)) continue;
                 var v = KxxValue(m.Groups[1].Value);
                 if (v.Length > 0 && !v.StartsWith("：") && v != "全部") return v;
             }
             return "";
+        }
+
+        /// <summary>
+        /// 这个字段是不是**空着**、抓到的其实是下一个字段的标签。
+        ///
+        /// 站点上一行塞好几个字段，空着的那个后面直接接下一个标签：
+        /// 实测 `最後出版：  　更新：2023-09　版本：東販`，`\s*` 把全角空格吃掉以后，
+        /// 捕获组正好从「更新」开始 —— 于是 Year 变成「更新：2023-09」，
+        /// 界面上就成了「KMOE 给的年份是 2023」（其实是更新日期，不是出版年）。
+        /// 判据：值本身以「不超过 8 个字 + 冒号」开头，就是别人的标签，不是值。
+        /// </summary>
+        static bool LooksLikeLabel(string v)
+        {
+            return Regex.IsMatch(v ?? "", @"^[^\s\u00a0：:]{1,8}\s*[：:]");
         }
 
         /// <summary>
@@ -4060,6 +4426,40 @@ namespace ComicManager
             if (string.IsNullOrEmpty(date)) return "";
             var m = Regex.Match(date, "(19|20)\\d{2}");
             return m.Success ? m.Value : "";
+        }
+
+        /// <summary>
+        /// 把 "2010-06-26" / "2010/6/26" / "2010年6月26日" 拆成 年、月、日 三段。
+        /// 缺失的段给空串；月和日统一补成两位（ComicInfo 的 Moon/Day 就是两位）。
+        /// 遇到 "0000-00-00" 这种占位日期，缺的段自然落空。
+        /// </summary>
+        static void SplitDate(string date, out string year, out string month, out string day)
+        {
+            year = month = day = "";
+            if (string.IsNullOrEmpty(date)) return;
+            var m = Regex.Match(date, @"(?<!\d)((?:1[89]|20)\d{2})(?!\d)(?:\s*[-/.年]\s*(\d{1,2})(?!\d)(?:\s*[-/.月]\s*(\d{1,2})(?!\d))?)?");
+            if (!m.Success) return;
+            year = m.Groups[1].Value;
+            if (m.Groups[2].Success)
+            {
+                var mo = int.Parse(m.Groups[2].Value);
+                if (mo >= 1 && mo <= 12) month = mo.ToString("00");
+            }
+            if (month.Length > 0 && m.Groups[3].Success)
+            {
+                var dy = int.Parse(m.Groups[3].Value);
+                if (dy >= 1 && dy <= DateTime.DaysInMonth(int.Parse(year), int.Parse(month))) day = dy.ToString("00");
+            }
+        }
+
+        /// <summary>把完整日期写进 Metadata 的年/月/日三段（年为空时三段都不写）。</summary>
+        static void SetDate(Metadata m, string date)
+        {
+            if (m == null) return;
+            string y, mo, dy;
+            SplitDate(date, out y, out mo, out dy);
+            if (y.Length == 0) return;
+            m.Year = y; m.Month = mo; m.Day = dy;
         }
 
         static string FirstInt(string s)

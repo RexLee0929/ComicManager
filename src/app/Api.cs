@@ -21,6 +21,7 @@ namespace ComicManager
         static Thread _worker;
         static volatile bool _stop;
         static readonly object Sync = new object();
+        static readonly object StartGate = new object();
 
         static readonly List<Dictionary<string, object>> Logs = new List<Dictionary<string, object>>();
         static bool _running;
@@ -242,6 +243,7 @@ namespace ComicManager
                 {"special_suffix", "番外"},
                 {"name_template", "{series} v{vol:02d}"},
                 {"name_template_komga", "{series} #{vol3}"},
+                {"volume_title_fallback", false},
                 {"jobs", 6},
                 {"overwrite", false},
                 {"drop_junk", true},
@@ -253,6 +255,11 @@ namespace ComicManager
                 // 刮削页的设置与转换页分开存：两页各自的参数互不干扰
                 {"page", "home"},
                 {"scrape_sources", new object[] { MetaSources.Bangumi, MetaSources.MangaUpdates }},
+                // 数据库优先级：设置里拖动排序的结果。顺序就是「刮削全部 / 自动刮削」挑主库的次序，
+                // 也是「外部数据库 id」那排与系列链接的先后（多卷合一时 KMOE 固定排第一）
+                {"scrape_db_order", new object[] { MetaSources.Bangumi, MetaSources.MangaUpdates,
+                                                   MetaSources.MangaDex, MetaSources.MangaBaka,
+                                                   MetaSources.AniList, MetaSources.Mal, MetaSources.Kxx }},
                 {"scrape_dirs", new object[0]},
                 {"scrape_target", "kavitacustom"},
                 {"scrape_backup", false},
@@ -505,6 +512,11 @@ namespace ComicManager
             }
         }
 
+        static bool ArchiveTaskRunning()
+        {
+            lock (Sync) return _running || Scrape.Running;
+        }
+
         static void ResetState()
         {
             lock (Sync)
@@ -551,7 +563,6 @@ namespace ComicManager
         {
             try
             {
-                ResetState();
                 Log("扫描源目录…", "i");
                 var errors = new List<string>();
                 var items = Core.ScanSources(cfg, errors, delegate(string m) { Log(m, "i"); });
@@ -614,7 +625,6 @@ namespace ComicManager
         {
             try
             {
-                ResetState();
                 var files = new List<string>();
                 foreach (var s in Core.GetList(cfg, "sources"))
                     if (Directory.Exists(s))
@@ -644,7 +654,7 @@ namespace ComicManager
                 int ok, er, sk;
                 lock (Sync) { ok = _ok; er = _err; sk = _skip; }
                 Log("完成：成功 " + ok + "，跳过 " + sk + "，失败 " + er, er == 0 ? "s" : "w");
-                Finish("完成");
+                Finish(_stop ? "已停止" : "完成");
             }
             catch (Exception ex)
             {
@@ -1021,14 +1031,23 @@ namespace ComicManager
                 }
                 if (req.Path == "/api/start")
                 {
-                    if (_running) { code = 409; body = "{\"err\":\"已有任务在跑\"}"; return; }
-                    _stop = false;
-                    SaveConfig(data);
-                    var cfgCopy = data;
-                    var mode = Core.GetStr(data, "mode", "convert");
-                    _worker = new Thread(delegate() { if (mode == "repack") RunRepack(cfgCopy); else RunConvert(cfgCopy); });
-                    _worker.IsBackground = true;
-                    _worker.Start();
+                    lock (StartGate)
+                    {
+                        if (ArchiveTaskRunning()) { code = 409; body = "{\"err\":\"已有转换或刮削写入任务在跑\"}"; return; }
+                        var cfg = LoadConfig();
+                        foreach (var kv in data) cfg[kv.Key] = kv.Value;
+                        SaveConfig(cfg);
+                        var mode = Core.GetStr(cfg, "mode", "convert");
+                        _stop = false;
+                        ResetState();
+                        try
+                        {
+                            _worker = new Thread(delegate() { if (mode == "repack") RunRepack(cfg); else RunConvert(cfg); });
+                            _worker.IsBackground = true;
+                            _worker.Start();
+                        }
+                        catch { Finish("出错"); throw; }
+                    }
                     body = "{\"ok\":true}";
                     return;
                 }
@@ -1136,6 +1155,70 @@ namespace ComicManager
                     body = "{\"ok\":true}";
                     return;
                 }
+                /* 锁定 / 解锁：只写系列目录里的 .locked 标记，不动书。
+                   锁定的含义见 ScrapeSeries.Locked —— 只禁止「自动刮削」，手动写入照旧。 */
+                if (req.Path == "/api/scrape/lock")
+                {
+                    body = MiniJson.Serialize(Guard(delegate
+                    {
+                        var dirs = new List<string>();
+                        var arr = data.ContainsKey("dirs") ? data["dirs"] as object[] : null;
+                        if (arr != null)
+                            foreach (var o in arr)
+                            {
+                                var one = (o as string ?? "").Trim();
+                                if (one.Length > 0) dirs.Add(one);
+                            }
+                        var single = (Core.GetStr(data, "dir", "") ?? "").Trim();
+                        if (dirs.Count == 0 && single.Length > 0) dirs.Add(single);
+                        var locked = Core.GetBool(data, "locked", false);
+                        var n = Scrape.SetLocked(dirs, locked, delegate(string m) { Scrape.Log(m, "w"); });
+                        return new Dictionary<string, object>
+                        {
+                            {"ok", true}, {"locked", locked}, {"count", n},
+                            {"dirs", dirs.ToArray()}
+                        };
+                    }));
+                    return;
+                }
+
+                /* 多卷合一：只把这个开关写进系列目录的 series.json，不动包（不用重打包）。
+                   ComicInfo 里的 <MultiVolume> 要等下一次「应用」才落盘，但侧车优先级更高，
+                   所以开关从这一下起就生效 —— 换系列、重启、重扫都还在。 */
+                if (req.Path == "/api/scrape/multi")
+                {
+                    body = MiniJson.Serialize(Guard(delegate
+                    {
+                        var dir = (Core.GetStr(data, "dir", "") ?? "").Trim();
+                        var on = Core.GetBool(data, "on", false);
+                        if (dir.Length == 0 || !Directory.Exists(dir))
+                            return new Dictionary<string, object> { { "ok", false }, { "err", "目录不存在" } };
+                        var path = Path.Combine(dir, SeriesJson.FileName);
+                        var o = new Dictionary<string, object>();
+                        try
+                        {
+                            if (File.Exists(path))
+                            {
+                                var old = MiniJson.Parse(File.ReadAllText(path, Encoding.UTF8)) as Dictionary<string, object>;
+                                if (old != null) o = old;
+                            }
+                        }
+                        catch { }
+                        if (on) o["multiVolume"] = "true";
+                        else o.Remove("multiVolume");
+                        try
+                        {
+                            File.WriteAllText(path, MiniJson.Serialize(o), new UTF8Encoding(false));
+                        }
+                        catch (Exception ex)
+                        {
+                            return new Dictionary<string, object> { { "ok", false }, { "err", ex.Message } };
+                        }
+                        return new Dictionary<string, object> { { "ok", true }, { "on", on }, { "path", path } };
+                    }));
+                    return;
+                }
+
                 if (req.Path == "/api/scrape/search")
                 {
                     body = MiniJson.Serialize(Guard(delegate
@@ -1212,6 +1295,36 @@ namespace ComicManager
                     return;
                 }
 
+                /* 多卷合一（KMOE 为主）用：从一个 Bangumi 条目出发，把「关联条目」里的书籍
+                   连同它自己排成 1..N 卷，带标题 / 条目页 / ISBN。只读，不写任何东西。 */
+                if (req.Path == "/api/scrape/volumes")
+                {
+                    body = MiniJson.Serialize(Guard(delegate
+                    {
+                        var src = Core.GetStr(data, "source", "bangumi");
+                        var id = MetaSources.NormalizeId(src, Core.GetStr(data, "id", ""));
+                        var name = Core.GetStr(data, "name", "");
+                        var take = Core.GetInt(data, "take", 0);
+                        if (src != MetaSources.Bangumi || id.Length == 0)
+                            return new Dictionary<string, object> { { "ok", false }, { "msg", "只支持 Bangumi 条目 id" } };
+
+                        var vols = MetaSources.RelatedVolumes(id, name, take,
+                            delegate(string m) { Scrape.Log(m, "i"); }, Core.GetStr(data, "series", ""));
+                        var rows = new List<object>();
+                        foreach (var v in vols)
+                            rows.Add(new Dictionary<string, object>
+                            {
+                                { "volume", v.Volume }, { "title", v.Title },
+                                { "url", v.Url }, { "gtin", v.Gtin }, { "date", v.Date }
+                            });
+                        return new Dictionary<string, object>
+                        {
+                            { "ok", rows.Count > 0 }, { "items", rows.ToArray() }, { "count", rows.Count }
+                        };
+                    }));
+                    return;
+                }
+
                 if (req.Path == "/api/scrape/fetch")
                 {
                     body = MiniJson.Serialize(Guard(delegate
@@ -1244,7 +1357,8 @@ namespace ComicManager
                             meta = MetaSources.FetchMerged(src, id, term, srcs, log,
                                                            !Core.GetBool(data, "looseCheck", false),
                                                            Core.GetInt(data, "minScore", MetaSources.MatchScore),
-                                                           known);
+                                                           known,
+                                                           Core.GetStr(data, "kmoeName", ""));
                         else
                             meta = MetaSources.Fetch(src, id, log);
 
@@ -1281,17 +1395,19 @@ namespace ComicManager
 
                         var res = new Dictionary<string, object> { { "meta", Scrape.MetaToJson(meta) } };
 
-                        // 每卷 ISBN：只有来源是 Bangumi 才有，而且是按「单行本」子条目查的，
-                        // 数量可能比库里的册数少（缺卷不给），前端按卷号对上才算数
                         if (Core.GetBool(data, "volumes", false))
                         {
-                            // 期望卷数一并传进去：API 只回了一部分单行本时，靠它决定要不要去网页补
-                            var vols = MetaSources.FetchVolumeIsbns(src, id, log, meta.Count);
+                            var bid = src == MetaSources.Bangumi ? id : meta.BangumiId;
+                            if (string.IsNullOrEmpty(bid)) known.TryGetValue(MetaSources.Bangumi, out bid);
+                            bid = MetaSources.NormalizeId(MetaSources.Bangumi, bid);
+                            var vols = MetaSources.FetchVolumeIsbns(MetaSources.Bangumi, bid, log, meta.Count);
                             var list = new List<object>();
                             foreach (var v in vols)
                                 list.Add(new Dictionary<string, object>
                                 {
-                                    {"volume", v.Volume}, {"gtin", v.Gtin}, {"url", v.Url}
+                                    {"volume", v.Volume}, {"gtin", v.Gtin}, {"url", v.Url}, {"date", v.Date},
+                                    {"title", Scrape.CleanTitle(v.Title, meta.Series, meta.SeriesOriginal,
+                                        meta.SeriesChinese, meta.SeriesEnglish, meta.KmoeName, meta.LocalizedSeries)}
                                 });
                             res["volumes"] = list.ToArray();
                         }
@@ -1450,12 +1566,18 @@ namespace ComicManager
                         opt.SkipNumber = Core.GetBool(data, "skipNumber", false);
                         // 「番外卷号占 0」：独立开关，Custom 档默认开；关掉则番外卷号清空
                         opt.SpecialVolumeZero = Core.GetBool(data, "spVolZero", false);
+                        opt.PreserveValues = Core.GetBool(data, "restore", false);
+                        if (Core.GetBool(data, "manual", false))
+                        {
+                            opt.FillMissingNumbers = false;
+                            opt.ManualEdit = true;
+                        }
                         int pages = Core.GetInt(data, "pageCount", 0);
                         int total = Core.GetInt(data, "totalIssues", 0);
                         // 回传的号 / 系列名用按档位收拾过的：界面拿它对齐表单与预览，
                         // 不能给原始值（否则「不写 Number」开着时表单和 XML 对不上）
                         var shown = meta.Clone();
-                        ComicInfo.Normalize(shown, opt);
+                        if (!opt.PreserveValues) ComicInfo.Normalize(shown, opt);
                         return new Dictionary<string, object>
                         {
                             {"xml", Scrape.PreviewXml(meta, opt, pages)},
@@ -1468,8 +1590,7 @@ namespace ComicManager
                 }
                 if (req.Path == "/api/scrape/write")
                 {
-                    if (Scrape.Running) { code = 409; body = "{\"err\":\"刮削任务还在跑\"}"; return; }
-                    if (_running) { code = 409; body = "{\"err\":\"转换任务还在跑\"}"; return; }
+                    if (ArchiveTaskRunning()) { code = 409; body = "{\"err\":\"已有转换或刮削写入任务在跑\"}"; return; }
 
                     body = MiniJson.Serialize(Guard(delegate
                     {
@@ -1510,8 +1631,8 @@ namespace ComicManager
                                     Dir = Core.GetStr(d, "dir", ""),
                                     Series = Core.GetStr(d, "series", ""),
                                     TotalIssues = Core.GetInt(d, "totalIssues", 0),
-                                    // 一本一册的系列：即便这次只发一本，系列级那几项也不能套下来
-                                    MultiSeries = Core.GetBool(d, "multi", false),
+                                    Restore = Core.GetBool(d, "restore", false),
+                                    SeriesAssets = Core.GetBool(d, "seriesAssets", true),
                                     Meta = Scrape.MetaFromJson(d.ContainsKey("meta")
                                         ? d["meta"] as Dictionary<string, object> : null)
                                 };
@@ -1524,18 +1645,18 @@ namespace ComicManager
                                         if (fd == null) continue;
                                         var path = Core.GetStr(fd, "path", "");
                                         if (path.Length == 0) continue;
-                                        // 每本自己的号、标题、特殊类型、ISBN：同一系列里番外和正传能分别标；
-                                        // 后两项是单册专属的链接与本册简介（留空就用系列级那个）
-                                        var pair = Core.GetStr(fd, "volume", "") + "|"
-                                                 + Core.GetStr(fd, "number", "") + "|"
-                                                 + Core.GetStr(fd, "title", "") + "|"
-                                                 + Core.GetStr(fd, "format", "") + "|"
-                                                 + Core.GetStr(fd, "gtin", "") + "|"
-                                                 + Core.GetStr(fd, "web", "") + "|"
-                                                 + Core.GetStr(fd, "summary", "");
-                                        job.Files.Add(new KeyValuePair<string, string>(path, pair));
-                                        // 用户亲手改过的册：后端按这个决定要不要关掉番外清卷号等规则
-                                        if (Core.GetBool(fd, "manual", false)) job.ManualFiles.Add(path);
+                                        job.Files.Add(new ScrapeWriteFile
+                                        {
+                                            Path = path,
+                                            Volume = Core.GetStr(fd, "volume", ""), Number = Core.GetStr(fd, "number", ""),
+                                            Title = Core.GetStr(fd, "title", ""), Format = Core.GetStr(fd, "format", ""),
+                                            Gtin = Core.GetStr(fd, "gtin", ""), Web = Core.GetStr(fd, "web", "").Trim(),
+                                            Summary = Core.GetStr(fd, "summary", "").Trim(),
+                                            Year = Core.GetStr(fd, "year", "").Trim(), Month = Core.GetStr(fd, "month", "").Trim(),
+                                            Day = Core.GetStr(fd, "day", "").Trim(),
+                                            DateOverride = Core.GetBool(fd, "dateOverride", false),
+                                            Manual = Core.GetBool(fd, "manual", false)
+                                        });
                                     }
                                 }
                                 if (job.Files.Count > 0)
@@ -1550,7 +1671,11 @@ namespace ComicManager
 
                         if (jobs.Count == 0) return new Dictionary<string, object> { { "err", "没有可写入的系列" } };
                         int threads = Math.Max(1, Math.Min(8, Core.GetInt(data, "threads", 3)));
-                        Scrape.StartWrite(jobs, opt, threads);
+                        lock (StartGate)
+                        {
+                            if (ArchiveTaskRunning()) return new Dictionary<string, object> { { "err", "已有转换或刮削写入任务在跑" } };
+                            Scrape.StartWrite(jobs, opt, threads);
+                        }
                         return new Dictionary<string, object> { { "ok", true }, { "count", jobs.Count } };
                     }));
                     return;

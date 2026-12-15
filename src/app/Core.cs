@@ -14,6 +14,10 @@ namespace ComicManager
     {
         public string Src;
         public string Series = "";
+        /* 系列名原样（不做繁转简）：只给 <KMOEName> 用。
+           KMOE 站上是繁体、带全角/半角冒号和空格，拿简体名去站内搜是搜不到的
+           （实测「EVA:碇真嗣偵探日記」被写成简体后，搜索零命中）。 */
+        public string RawSeries = "";
         public int? Vol;
         public string Label = "";
         public bool IsSpecial;
@@ -139,6 +143,19 @@ namespace ComicManager
             series = (head.Length > 0 ? head : s).Trim(' ', '-', '_');
         }
 
+        /// <summary>
+        /// 系列名比对用的键：转简体、去空白与标点、小写。
+        /// 只用来判断「两个写法是不是同一个系列名的长短版本」，不参与任何命名。
+        /// </summary>
+        internal static string SeriesKey(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            var sb = new StringBuilder(s.Length);
+            foreach (var c in Chinese.ToSimplified(s, true).ToLowerInvariant())
+                if (char.IsLetterOrDigit(c)) sb.Append(c);
+            return sb.ToString();
+        }
+
         public static List<int> NaturalKey(string s)
         {
             var res = new List<int>();
@@ -214,6 +231,12 @@ namespace ComicManager
                     else if (ln == "description" && v.Length > 0) meta["summary"] = v;
                     else if (ln == "subject" && v.Length > 0)
                         meta["subject"] = meta.ContainsKey("subject") ? meta["subject"] + ", " + v : v;
+                    /* dc:series：Mox/Kox 的电子书里这就是「这一套在站上的名字」。
+                       文件名里的方括号经常是截短版（实测
+                       `[Kox][EVA新世紀福音戰士劇場版破]Vol.01` 比 dc:series 少了
+                       后半截 `Evangelion2.0分鏡集`），只认文件名就会把系列名截断。 */
+                    else if (ln == "series" && v.Length > 0 && !meta.ContainsKey("series"))
+                        meta["series"] = v;
                     else if (ln == "rights" && v.Length > 0) meta["rights"] = v;
                     else if (ln == "identifier")
                     {
@@ -343,13 +366,18 @@ namespace ComicManager
             var sb = new StringBuilder();
             sb.Append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
             sb.Append("<ComicInfo xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\n");
-            sb.Append("  <Title>").Append(Esc(it.Title.Length > 0 ? it.Title : it.Series)).Append("</Title>\n");
+            var title = it.Title;
+            if (title.Length == 0 && vol > 0 && !it.IsSpecial && GetBool(cfg, "volume_title_fallback", false))
+                title = "卷 " + vol.ToString("D2", System.Globalization.CultureInfo.InvariantCulture);
+            if (title.Length > 0) sb.Append("  <Title>").Append(Esc(title)).Append("</Title>\n");
             sb.Append("  <Series>").Append(Esc(it.Series)).Append("</Series>\n");
             /* KMOE Name：这一套书在 KMOE（原 Kxx.Moe）站上的名字。
                转换时先把「原名」存进来 —— 目录名为了合法会变成 `EVA_…`，原名只在这里还留着。
-               刮削时若拿到站点书名，会优先用它搜索，省得再被下划线、冒号这些替换字符带偏。 */
-            if (!string.IsNullOrEmpty(it.Series))
-                sb.Append("  <KMOEName>").Append(Esc(it.Series)).Append("</KMOEName>\n");
+               注意用 RawSeries（未转简体）：站内搜索只认站上的繁体写法，
+               写简体等于把这条线索废掉。刮削时若拿到站点书名，会用站点名覆盖。 */
+            var kmoeName = string.IsNullOrEmpty(it.RawSeries) ? it.Series : it.RawSeries;
+            if (!string.IsNullOrEmpty(kmoeName))
+                sb.Append("  <KMOEName>").Append(Esc(kmoeName)).Append("</KMOEName>\n");
             sb.Append("  <Number>").Append(number).Append("</Number>\n");
             sb.Append("  <Volume>").Append(vol).Append("</Volume>\n");
             sb.Append("  <PageCount>").Append(pageCount).Append("</PageCount>\n");
@@ -362,12 +390,13 @@ namespace ComicManager
             AppendTag(sb, "Summary", it.Meta, "summary");
             AppendTag(sb, "Genre", it.Meta, "subject");
 
-            string date;
-            if (it.Meta.TryGetValue("date", out date))
-            {
-                var m = Regex.Match(date, "(\\d{4})");
-                if (m.Success) sb.Append("  <Year>").Append(m.Groups[1].Value).Append("</Year>\n");
-            }
+            /* 出版年份**不在转换时写**。
+               EPUB 里的 dc:date 是压制站（Mox.moe）的**制作日期**，不是这本书的出版年：
+               实测 EVA 原画集 OPF 写 2022，而它 2000 年就出了 —— 差 22 年。
+               写进去以后，刮削端「每册日期优先」的规则会拿这个假年把 Bangumi 的真年份顶回去，
+               于是写完再看还是 2022。用户的要求是「年份一律以 Bangumi 为准」，
+               所以这里宁可不写：让刮削阶段用来源的日期填。
+               有 `<Year>` 的书才叫「有日期」，转换产出的包一律算「还没日期」。 */
 
             if (it.IsSpecial) sb.Append("  <Format>Special</Format>\n");
 
@@ -434,12 +463,67 @@ namespace ComicManager
                         var stem = Regex.Replace(Path.GetFileName(f), @"\.(kepub\.)?epub$", "", RegexOptions.IgnoreCase);
                         string series, label; int? vol; bool special;
                         SplitStem(stem, out series, out vol, out label, out special);
+                        var fileSeries = series;
+                        /* 文件名里的方括号常是站上截短的版本：`[Kox][EVA新世紀福音戰士劇場版破]Vol.01`
+                           比 OPF 的 dc:series 少了后半截 `Evangelion2.0分鏡集`。截短版是完整版的
+                           前缀时改用完整版 —— 只认前缀，别的来源（dc:series 跟文件名没关系）不动，
+                           否则会凭空改写本来正确的系列名。 */
+                        string opfSeries;
+                        if (meta.TryGetValue("series", out opfSeries))
+                        {
+                            var full = (opfSeries ?? "").Trim();
+                            var shortKey = SeriesKey(series);
+                            var fullKey = SeriesKey(full);
+                            if (full.Length > 0 && fullKey.Length > shortKey.Length &&
+                                fullKey.StartsWith(shortKey, StringComparison.Ordinal))
+                                series = full;
+                        }
                         if (string.IsNullOrEmpty(series))
                         {
                             string cs;
                             series = meta.TryGetValue("calibre_series", out cs) && cs.Length > 0 ? cs :
                                      meta.TryGetValue("title", out cs) ? cs : stem;
                         }
+
+                        /* 站名（KMOEName）的候选：文件名里的方括号常是**站上截短版**，
+                           空格还被压掉了 —— 实测 `[Kox][EVA新世紀福音戰士劇場版破]Vol.01`
+                           搜 KMOE 只出 2 条、一条都不对；带空格的全名才精确命中。
+                           所以按「opf 的 dc:series → 目录名（同一系列但更完整 / 带空格）→ 文件名」取。
+
+                           注意「更完整」有两种：**长出来的**（截短版 → 全名）和**等长但带空格的**
+                           （OPF 把空格全吃掉：`…劇場版破Evangelion2.0分鏡集`，而目录名是
+                           `…劇場版 破 Evangelion 2.0 分鏡集`）。以前只认前者，
+                           于是这类书写出去的 KMOEName 中间缺空格，站内搜索一条都搜不到
+                           （实测缺空格 0 条、带空格 1 条精准命中）。 */
+                        string rawSeries = (series ?? "").Trim();
+                        string opfName;
+                        if (meta.TryGetValue("series", out opfName) && !string.IsNullOrEmpty(opfName))
+                            rawSeries = opfName.Trim();
+                        var dirName = Path.GetFileName(Path.GetDirectoryName(f));
+                        if (!string.IsNullOrEmpty(dirName))
+                        {
+                            var dn = Regex.Replace(dirName.Trim(), @"[\s\-_]*[vV](?:ol)?\.?\s*\d+$", "").Trim();
+                            var sk = SeriesKey(rawSeries);
+                            var dk = SeriesKey(dn);
+                            /* 不该拿目录名覆盖的情况只有一个：两者根本不是同一个系列。
+                               key 相同 = 同一串字，只差空格/冒号这类合法化字符 —— 这时
+                               **谁带空格就留谁**（带空格的那份才是站上的写法）。 */
+                            var sameKey = sk.Length > 0 && sk == dk;
+                            var grows = sk.Length > 0 && dk.Length > sk.Length
+                                        && dk.StartsWith(sk, StringComparison.Ordinal);
+                            if (dn.Length > 0 && ((sameKey && dn.Length > rawSeries.Length) || grows))
+                            {
+                                rawSeries = dn;
+                                /* 系列名（显示/写入 <Series> 的那个）也一起用站上写法：
+                                   它是 OPF/文件名那版，空格同样被吃掉
+                                   （`EVA新世纪福音战士剧场版破Evangelion2.0分镜集`）。
+                                   两个 key 相同 = 同一串字，换成带空格的不改变「是哪本书」，
+                                   只是把显示和侧车写得好读、也好再拿去搜。 */
+                                if (sameKey) series = dn;
+                            }
+                        }
+                        /* 全角冒号转半角：KMOE 站名是 `EVA:碇真嗣偵探日記`，全角那版搜出来是别的条目 */
+                        rawSeries = rawSeries.Replace('：', ':').Trim();
 
                         string title;
                         var it = new Item
@@ -455,10 +539,19 @@ namespace ComicManager
                            目录名与文件名该合法化，那里各自还有一次 SafeName。 */
                         it.Series = useT2s ? Chinese.ToSimplified(series ?? "", true).Trim()
                                            : (series ?? "").Trim();
+                        /* 全角冒号同样要转半角：`EVA：碇真嗣侦探日记` 的「：」是文件名合法化
+                           留下的痕迹（当年 `:` 在文件名里不合法），元数据里没这个限制。
+                           RawSeries 上面已经转过，这里漏掉的话就变成「站名是半角、
+                           系列名是全角」，同一个系列在库里两个写法。 */
+                        it.Series = it.Series.Replace('：', ':').Trim();
+                        /* 站名留原样（繁体 + 原有空格/冒号）：KMOE 只认自己站上的写法，
+                           简体名或截短名搜不到。刮削时拿到站点书名会覆盖它。 */
+                        it.RawSeries = rawSeries;
                         if (it.Series.Length == 0) it.Series = "Unknown";
                         it.Label = (useT2s && t2sLabel) ? Chinese.ToSimplified(label, true) : label;
-                        it.Title = useT2s ? Chinese.ToSimplified(meta.TryGetValue("title", out title) && title.Length > 0 ? title : series, true)
-                                          : (meta.TryGetValue("title", out title) && title.Length > 0 ? title : series);
+                        meta.TryGetValue("title", out title);
+                        it.Title = Scrape.CleanTitle(title, it.Series, rawSeries, opfSeries, fileSeries);
+                        if (useT2s) it.Title = Chinese.ToSimplified(it.Title, true);
 
                         foreach (var k in new[] { "writer", "publisher", "summary", "subject" })
                         {
@@ -538,6 +631,7 @@ namespace ComicManager
 
             if (File.Exists(dst) && !GetBool(cfg, "overwrite", false)) { res.Skip = true; return res; }
 
+            var tmp = dst + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 Directory.CreateDirectory(folder);
@@ -550,13 +644,13 @@ namespace ComicManager
                     var spine = new List<string>();
                     ParseOpf(ReadText(opfEntry), meta, manifest, spine);
                     var pages = LoadPages(src, manifest, spine, opfEntry.FullName, GetBool(cfg, "drop_junk", true));
+                    if (pages.Count == 0) throw new InvalidDataException("没有找到可转换的图片");
                     res.Pages = pages.Count;
 
                     var level = GetStr(cfg, "compress", "store") == "deflate"
                                 ? CompressionLevel.Optimal : CompressionLevel.NoCompression;
 
-                    if (File.Exists(dst)) File.Delete(dst);
-                    using (var fs = File.Create(dst))
+                    using (var fs = File.Create(tmp))
                     using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
                     {
                         for (int i = 0; i < pages.Count; i++)
@@ -574,13 +668,32 @@ namespace ComicManager
                         }
                     }
                 }
+                if (!CommitArchive(tmp, dst, GetBool(cfg, "overwrite", false))) { res.Skip = true; return res; }
                 res.Mb = Math.Round(new FileInfo(dst).Length / 1048576.0, 1);
             }
             catch (Exception ex)
             {
                 res.Err = ex.Message;
             }
+            finally { RemoveTemp(tmp); }
             return res;
+        }
+
+        internal static bool CommitArchive(string tmp, string path, bool overwrite = true)
+        {
+            if (!overwrite)
+            {
+                try { File.Move(tmp, path); }
+                catch (IOException) when (File.Exists(path)) { return false; }
+            }
+            else if (File.Exists(path)) File.Replace(tmp, path, null, true);
+            else File.Move(tmp, path);
+            return true;
+        }
+
+        internal static void RemoveTemp(string path)
+        {
+            try { File.Delete(path); } catch { }
         }
     }
 }

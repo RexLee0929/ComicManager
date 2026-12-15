@@ -335,6 +335,13 @@ namespace ComicManager
             // 配置可能在别的盘（设置页可改）：先读程序目录的 config.path 指针
             Api.InitConfigPath(AppDomain.CurrentDomain.BaseDirectory);
 
+            /* 启动时就把配置灌进静态字段里。
+               以前只有页面加载后调一次 /api/config 才会应用 —— 在此之前
+               MetaSources.KxxCookie / KxxBase / Bangumi token 全是空的。
+               表现就是「冷启动后第一次搜索 / 刮削，KMOE 一律取不到、日志说没登录」，
+               要等页面刷过一次配置才恢复正常。这里显式读一遍，别依赖前端先开口。 */
+            try { Api.LoadConfig(); } catch { }
+
             if (!Api.Start())
             {
                 TxtSplash.Text = "本地服务启动失败（端口 8765-8804 全被占用）。\n请关闭占用端口的程序后重试。";
@@ -351,7 +358,8 @@ namespace ComicManager
 
             try
             {
-                var udf = Path.Combine(CacheDir, "WebView2");
+                var udf = Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER");
+                if (string.IsNullOrWhiteSpace(udf)) udf = Path.Combine(CacheDir, "WebView2");
                 Directory.CreateDirectory(udf);
 
                 var env = await CoreWebView2Environment.CreateAsync(null, udf);

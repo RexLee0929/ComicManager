@@ -26,7 +26,7 @@ namespace ComicManager
         /// <summary>模板里能用的变量，界面上直接列给用户看（变量名不分大小写）。</summary>
         public static readonly string[] Vars =
         {
-            "{series}", "{zh}", "{orig}", "{en}", "{prefix}", "{id}", "{id3}",
+            "{series}", "{zh}", "{orig}", "{en}", "{prefix}", "{seq}", "{id}", "{id3}",
             "{vol}", "{num}", "{title}", "{year}"
         };
 
@@ -61,7 +61,7 @@ namespace ComicManager
 
         /// <summary>
         /// 渲染**一段**名字（不分路径）。变量值只给「数字本身」：{id} = 01、{id3} = 001、
-        /// {prefix} = V / SP，想拼成 V01 就写 `{prefix}{id}`。
+        /// {prefix} = V / SP；{seq} 按类型选取正传卷号或番外编号。
         /// </summary>
         public static string Render(string template, Ctx ctx, string label, string volume,
                                     string number, string title)
@@ -94,6 +94,7 @@ namespace ComicManager
                     case "prefix": case "type": return prefix;
                     case "volume": case "vol": return Pad(volume, pad);
                     case "number": case "num": case "issue": return Pad(number, pad);
+                    case "seq": return Pad(Sequence(prefix, label, volume, number), pad > 0 ? pad : 2);
                     case "id": return Pad(digits, pad > 0 ? pad : 2);   // 默认两位：01
                     case "id3": return Pad(digits, 3);                 // 三位：001
                     case "id2": return Pad(digits, 2);
@@ -109,7 +110,18 @@ namespace ComicManager
         {
             if (!string.IsNullOrEmpty(volume)) return volume.Trim();
             if (!string.IsNullOrEmpty(number)) return number.Trim();
+            return LabelDigits(label);
+        }
 
+        static string Sequence(string prefix, string label, string volume, string number)
+        {
+            // 番外卷号可能是 0，不能拿它顶替番外自身的编号。
+            var value = prefix == "SP" ? number : volume;
+            return string.IsNullOrWhiteSpace(value) ? LabelDigits(label) : value.Trim();
+        }
+
+        static string LabelDigits(string label)
+        {
             var m = Regex.Match(label ?? "", @"\d{1,4}");
             return m.Success ? m.Value : "";
         }

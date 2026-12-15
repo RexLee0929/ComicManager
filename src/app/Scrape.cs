@@ -16,11 +16,23 @@ namespace ComicManager
         public string Name = "";
         public string Volume = "";
         public string Number = "";
-        public string Title = "";      // 单册标题：包内有就用包内的，没有从文件名括号里取
+        public string Title = "";      // 保留盘上原值用于对比及回退
+        public string LocalTitle = "";  // 整理后的本地候选，与磁盘原值分开
         public string Format = "";     // Special / Annual…：番外的标记，决定它算不算正传
         public string GTIN = "";       // ISBN：每本一个，系列级没有
         public string Web = "";        // 这一本自己的条目页（回读时带上，避免重写把单册链接冲掉）
+        /// <summary>
+        /// 包里 &lt;VolumeUrl&gt; 原样那一份。Web 是「VolumeUrl + Web」合并后的串，
+        /// 分不清哪条是这一册专属的；判断单册链接时必须认这一份（见 SplitWebs）。
+        /// </summary>
+        public string VolumeUrl = "";
         public string Summary = "";    // 本册简介：留空就用系列简介
+        /* 出版时间：每本一个（ComicInfo 的 Year / Month / Day 本来就是每包一份）。
+           以前只在系列级留一份，多卷合一逐卷抓到的发售日全丢了 —— 三卷共用系列年份，
+           单册页也看不到这一册是哪年出的。 */
+        public string Year = "";
+        public string Month = "";
+        public string Day = "";
         public string Label = "";      // 展示与命名用的册号：V01 / SP01
         public int Pages;
         public bool HasMeta;
@@ -32,9 +44,11 @@ namespace ComicManager
             {
                 {"path", Path}, {"name", Name},
                 {"volume", Volume}, {"number", Number},
-                {"title", Title}, {"format", Format}, {"gtin", GTIN}, {"label", Label},
+                {"title", Title}, {"localTitle", LocalTitle},
+                {"format", Format}, {"gtin", GTIN}, {"label", Label},
                 {"pages", Pages}, {"hasMeta", HasMeta}, {"err", Err},
-                {"web", Web}, {"summary", Summary}
+                {"web", Web}, {"summary", Summary},
+                {"year", Year}, {"month", Month}, {"day", Day}
             };
         }
     }
@@ -48,6 +62,12 @@ namespace ComicManager
         public bool HasMeta;
         /// <summary>这个系列刮过没有（看 &lt;ScrapedAt&gt; / 外部 id / 来源留痕，见 LooksScraped）。</summary>
         public bool Scraped;
+        /// <summary>
+        /// 锁定：系列目录里有 `.locked` 标记。锁定只表达一件事 —— **不允许自动刮削**；
+        /// 「仅应用本册 / 应用全部」这些手动写入照旧。标记放在目录里（不是 ComicInfo）：
+        /// 它管的是这一组书怎么用，不是书本身的元数据，也不该为了改它去重打包几十 MB。
+        /// </summary>
+        public bool Locked;
         public Metadata Existing;      // 第一个文件的既有元数据，给「读回现有」用
 
         public Dictionary<string, object> ToJson()
@@ -58,6 +78,7 @@ namespace ComicManager
             {
                 {"dir", Dir}, {"name", Name},
                 {"hasMeta", HasMeta}, {"scraped", Scraped}, {"files", files.ToArray()},
+                {"locked", Locked},
                 /* 封面在不在、什么时候的版本：页面靠它决定要不要显示预览图，
                    顺带用时间戳破缓存（同一个目录换了封面不会立刻生效） */
                 {"cover", CoverStamp()},
@@ -89,16 +110,26 @@ namespace ComicManager
         public string Series = "";
         public Metadata Meta = new Metadata();
         public int TotalIssues;
-        /// <summary>
-        /// 这个系列是不是「一本一册」的多本系列。写入时决定系列级的号 / 标题 / 特殊类型 / 书号
-        /// 要不要清掉 —— 只挑一本写（仅应用本册）时，这个标志必须还是 true，
-        /// 否则会把「系列级那份（往往来自第一本，也就是番外）的 Special 和标题」套到这一本上。
-        /// </summary>
-        public bool MultiSeries;
-        public readonly List<KeyValuePair<string, string>> Files = new List<KeyValuePair<string, string>>();  // path → "vol|num|title|format|gtin|web|summary"
-        /// <summary>用户在界面上亲手改过的文件（和盘上原值不同）。写入时这些册关掉「程序替你改值」的规则。</summary>
-        public readonly List<string> ManualFiles = new List<string>();
-        public string Err = "";
+        public bool Restore;
+        public bool SeriesAssets = true;
+        public readonly List<ScrapeWriteFile> Files = new List<ScrapeWriteFile>();
+    }
+
+    public sealed class ScrapeWriteFile
+    {
+        public string Path, Volume, Number, Title, Format, Gtin, Web, Summary, Year, Month, Day;
+        public bool DateOverride, Manual;
+
+        public void ApplyTo(Metadata m, bool restore)
+        {
+            m.Volume = Volume; m.Number = Number; m.Title = Title; m.Format = Format; m.GTIN = Gtin;
+            m.VolumeUrl = Web;
+            if (restore || Summary.Length > 0) m.Summary = Summary;
+            if (restore || DateOverride || Year.Length > 0 || Month.Length > 0 || Day.Length > 0)
+            {
+                m.Year = Year; m.Month = Month; m.Day = Day;
+            }
+        }
     }
 
     /// <summary>
@@ -154,14 +185,63 @@ namespace ComicManager
             lock (Sync) Logs.Clear();
         }
 
+        // ------------------------------------------------------------ 锁定
+        /* 锁定管的是「这一组书怎么用」，不是书本身的元数据 —— 但它也该跟着书走。
+           2.2.1 起写在元数据里：series.json 的 `locked`（点开关时立刻写，不重打包）
+           + 每本 ComicInfo 的 <Locked>（下次「应用」时落盘）。
+           老版本往系列目录里丢过 `.locked` 标记文件：扫到了就搬进 series.json 并删掉，
+           用户的书目录里不该有程序留下的杂物。 */
+        public const string LockFile = ".locked";
+
+        /// <summary>老版本的标记文件还在不在（只为迁移用）。</summary>
+        public static bool HasLockFile(string dir)
+        {
+            try { return !string.IsNullOrEmpty(dir) && File.Exists(Path.Combine(dir, LockFile)); }
+            catch { return false; }
+        }
+
+        /// <summary>批量上锁 / 解锁。只改 series.json 里的一个键，返回实际改动的系列数。</summary>
+        public static int SetLocked(IEnumerable<string> dirs, bool locked, Action<string> log)
+        {
+            int n = 0;
+            foreach (var d in dirs)
+            {
+                if (string.IsNullOrEmpty(d) || !Directory.Exists(d)) continue;
+                try
+                {
+                    var path = Path.Combine(d, SeriesJson.FileName);
+                    var o = new Dictionary<string, object>();
+                    if (File.Exists(path))
+                    {
+                        var old = MiniJson.Parse(File.ReadAllText(path, Encoding.UTF8)) as Dictionary<string, object>;
+                        if (old != null) o = old;
+                    }
+                    object raw;
+                    var was = o.TryGetValue("locked", out raw) && Metadata.IsOn(Convert.ToString(raw));
+                    var marker = Path.Combine(d, LockFile);
+                    if (was == locked && !File.Exists(marker)) continue;   // 状态没变，别白写一遍
+
+                    if (locked) o["locked"] = "true";
+                    else o.Remove("locked");
+                    File.WriteAllText(path, MiniJson.Serialize(o), new UTF8Encoding(false));
+                    if (File.Exists(marker)) File.Delete(marker);          // 老标记顺手清掉
+                    n++;
+                }
+                catch (Exception ex)
+                {
+                    if (log != null) log("锁定状态写不进 series.json：" + d + "（" + ex.Message + "）");
+                }
+            }
+            return n;
+        }
+
         // ------------------------------------------------------------ 扫描
         /// <summary>
         /// 扫源目录，按「父文件夹 = 系列」分组。只收 .cbz：CBR 写不回去（RAR 不支持写入），
         /// 列出来也只是让人误点，不如在提示里说清楚。
         /// </summary>
         public static List<ScrapeSeries> Scan(List<string> sources, Action<string> log)
-        {
-            var map = new Dictionary<string, ScrapeSeries>(StringComparer.OrdinalIgnoreCase);
+        {            var map = new Dictionary<string, ScrapeSeries>(StringComparer.OrdinalIgnoreCase);
             var files = new List<string>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -180,13 +260,15 @@ namespace ComicManager
             files.Sort(StringComparer.Ordinal);
             if (log != null) log("找到 " + files.Count + " 个 CBZ");
 
+            var titleAliases = new Dictionary<ScrapeFile, string[]>();
             foreach (var f in files)
             {
                 var dir = Path.GetDirectoryName(f) ?? "";
                 ScrapeSeries series;
                 if (!map.TryGetValue(dir, out series))
                 {
-                    series = new ScrapeSeries { Dir = dir, Name = Path.GetFileName(dir) };
+                    series = new ScrapeSeries { Dir = dir, Name = Path.GetFileName(dir),
+                                                Locked = HasLockFile(dir) };
                     map[dir] = series;
                 }
 
@@ -202,14 +284,19 @@ namespace ComicManager
                             sf.HasMeta = true;
                             sf.Volume = meta.Volume;
                             sf.Number = meta.Number;
-                            sf.Title = CleanTitle(meta.Title, meta.Series);
+                            sf.Title = meta.Title;
+                            if (!string.IsNullOrWhiteSpace(sf.Title))
+                                titleAliases[sf] = new[] { meta.Series, meta.KmoeName, meta.SeriesChinese,
+                                    meta.SeriesOriginal, meta.SeriesEnglish, meta.LocalizedSeries, Path.GetFileName(dir) };
                             sf.Format = meta.Format;
                             sf.GTIN = meta.GTIN;
                             // ReadFromArchive 已经把外部 id 链接拆成字段，这里拿到的是干净的主链接；
                             // 单册条目页在 <VolumeUrl> 里，两样先合并到一起，等下按「几本共有」再拆开
                             sf.Web = string.Join(" ", ComicInfo.SplitWebLinks(
                                 ((meta.VolumeUrl ?? "").Trim() + " " + (meta.Web ?? "")).Trim()).ToArray());
+                            sf.VolumeUrl = (meta.VolumeUrl ?? "").Trim();
                             sf.Summary = meta.Summary;
+                            sf.Year = meta.Year; sf.Month = meta.Month; sf.Day = meta.Day;
                             int pc;
                             if (int.TryParse(meta.PageCount, out pc)) sf.Pages = pc;
                             if (series.Existing == null) series.Existing = meta;
@@ -224,8 +311,7 @@ namespace ComicManager
                     sf.Err = ex.Message;
                 }
 
-                // 文件名解析：号从这来，单册标题和「这是番外」也从这来。
-                // 包内没有 Title / Format 时才用文件名补 —— 文件里已经写明的更可信。
+                // 只有没有 ComicInfo 的文件才从文件名取号、标题和类型。
                 string stem = Path.GetFileNameWithoutExtension(f);
                 string pname, plabel; int? pvol; bool pspecial;
                 Core.SplitStem(stem, out pname, out pvol, out plabel, out pspecial);
@@ -233,16 +319,12 @@ namespace ComicManager
                 // 包里已经有 ComicInfo 就是「准的」：里面没有号，说明用户就是要它空着。
                 // 只有压根没有元数据的老文件，才从文件名里补 —— 否则在界面上把「话/号」
                 // 删掉、应用之后扫一遍又原样长回来，看着像根本没写进去。
-                if (!sf.HasMeta && string.IsNullOrEmpty(sf.Volume) && string.IsNullOrEmpty(sf.Number)
-                    && pvol.HasValue)
+                if (!sf.HasMeta)
                 {
-                    sf.Volume = pvol.Value.ToString();
-                    sf.Number = pvol.Value.ToString();
+                    if (pvol.HasValue) sf.Volume = sf.Number = pvol.Value.ToString();
+                    sf.LocalTitle = CleanTitle(GuessTitle(stem, plabel), pname, Path.GetFileName(dir));
+                    if (pspecial) sf.Format = "Special";
                 }
-                if (string.IsNullOrEmpty(sf.Title)) sf.Title = GuessTitle(stem, plabel);
-                if (string.IsNullOrEmpty(sf.Format) && pspecial) sf.Format = "Special";
-                if (sf.Volume.Length == 0) sf.Volume = sf.Number;
-                if (sf.Number.Length == 0) sf.Number = sf.Volume;
 
                 if (sf.HasMeta) series.HasMeta = true;
                 series.Files.Add(sf);
@@ -275,6 +357,27 @@ namespace ComicManager
                 var got = SeriesJson.ReadExternalIds(s.Dir, s.Existing);
                 if (got > 0 && log != null)
                     log("系列 id（series.json）：" + Path.GetFileName(s.Dir) + " 读到 " + got + " 项");
+
+                // 侧车的多卷合一设置优先于包内 XML，等系列设置确定后再清理标题。
+                bool combined = s.Files.Count > 1 && Metadata.IsOn(s.Existing.MultiVolume);
+                foreach (var f in s.Files)
+                    if (titleAliases.TryGetValue(f, out var aliases))
+                        f.LocalTitle = combined ? CleanRelatedTitle(f.Title, f.Volume, aliases) : CleanTitle(f.Title, aliases);
+
+                /* 锁定的权威来源是元数据（series.json 的 locked / 包内 <Locked>）。
+                   老版本用 `.locked` 标记文件：读到就迁进 series.json 并删掉那个文件 ——
+                   迁移失败（只读目录）也照样算锁定，只是文件先留着。 */
+                if (Metadata.IsOn(s.Existing.Locked)) s.Locked = true;
+                if (HasLockFile(s.Dir))
+                {
+                    s.Locked = true;
+                    if (SetLocked(new[] { s.Dir }, true, log) > 0)
+                    {
+                        s.Existing.Locked = "true";
+                        if (log != null) log("锁定标记已并入元数据：" + Path.GetFileName(s.Dir)
+                                             + "（删掉了旧的 .locked 文件）");
+                    }
+                }
                 s.Scraped = LooksScraped(s.Existing);
             }
 
@@ -347,11 +450,11 @@ namespace ComicManager
             var maps = new Dictionary<ScrapeFile, List<string>>();
             foreach (var f in s.Files) maps[f] = ComicInfo.SplitWebLinks(f.Web);
 
-            // 只有一本：「这一本的链接」就是系列链接，分开只会两头空
+            // 只有一本：系列链接照旧收全部；这一册自己的 &lt;VolumeUrl&gt; 留着（它是这一本的条目页）
             if (s.Files.Count == 1)
             {
                 s.Existing.Web = string.Join(" ", maps[s.Files[0]].ToArray());
-                s.Files[0].Web = "";
+                s.Files[0].Web = IsVolumeLink(s.Files[0].VolumeUrl) ? s.Files[0].VolumeUrl : "";
                 return;
             }
 
@@ -367,14 +470,23 @@ namespace ComicManager
 
             /* 只在一本里出现的链接：Bangumi 的单卷页 → 这一册的 &lt;VolumeUrl&gt;；
                其余（MangaUpdates / MangaDex / KMOE …）不管出现在几本，一律算系列级 ——
-               它们给不出单册，落进单册栏会让「系列链接」少一条、单册多一条假条目页。 */
+               它们给不出单册，落进单册栏会让「系列链接」少一条、单册多一条假条目页。
+
+               但 &lt;VolumeUrl&gt; 是写入时专门放进来的「这一册的条目页」，不能只按出现次数判：
+               多卷合一的 Bangumi 锚点 id 正好等于第一册的条目页，于是 6157 同时出现在
+               系列链接和每一本的 Web 里 → 被判成「系列共用」，V01 的单册链接直接消失。
+               所以：每个文件自己 VolumeUrl 里的那一条，无条件留在单册这边。 */
             var perFile = new Dictionary<ScrapeFile, List<string>>();
             foreach (var f in s.Files)
             {
                 var solo = maps[f].Where(l => !common.Contains(l)).ToList();
                 foreach (var l in solo)
                     if (!IsVolumeLink(l) && !common.Contains(l)) common.Add(l);
-                perFile[f] = solo.Where(IsVolumeLink).ToList();
+                var keep = solo.Where(IsVolumeLink).ToList();
+                if (IsVolumeLink(f.VolumeUrl)
+                    && !keep.Any(l => string.Equals(l, f.VolumeUrl, StringComparison.OrdinalIgnoreCase)))
+                    keep.Insert(0, f.VolumeUrl);
+                perFile[f] = keep;
             }
 
             s.Existing.Web = string.Join(" ", common.ToArray());
@@ -414,52 +526,55 @@ namespace ComicManager
             }
         }
 
-        static readonly System.Text.RegularExpressions.Regex NumOnlyRe =
-            new System.Text.RegularExpressions.Regex(
-                @"^(卷|第)?\s*0*\d{1,4}\s*(卷|话|話|册|冊)?$|^v0*\d{1,4}$|^#\d{1,4}$",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase |
-                System.Text.RegularExpressions.RegexOptions.Compiled);
+        static readonly Regex BookNumberSuffix = new Regex(
+            @"(?:[卷巻册冊]\s*\d{1,4}|第?\s*\d{1,4}\s*[卷巻册冊话話]|\bvol\.?\s*\d{1,4}|\bv\s*\d{1,4}|#\s*\d{1,4}|[（(]\s*\d{1,4}\s*[）)]|(?:^第?|[\s\-–—_:：]+)\d{1,4})$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-        /// <summary>
-        /// 单册标题只应该有「这一本独有的东西」。源文件常写成「系列名 - 卷01」，
-        /// 系列名在 Series 里已经有了；「卷01」这种纯号也没信息，交给服务器拼「系列名 + 号」。
-        /// 但「系列名 - 增刊+番外+序章」的后半截是有用的，要留住。
-        /// </summary>
-        public static string CleanTitle(string title, string series)
+        static readonly Regex TitleSeparator = new Regex(@"\s+[-–—]\s+|[–—:：]\s*", RegexOptions.Compiled);
+
+        static readonly Regex NamedVolumeSuffix = new Regex(
+            @"(?:第\s*([0-9]{1,4})\s*[巻卷冊册]|\bvol\.?\s*([0-9]{1,4}))\s*$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        // 多卷合一的正式单册书名可以是「系列原名 第1巻」。写回后即使锚点别名变成了
+        // 不带卷号的系列原名，也不能把整条书名清掉。纯卷号和「系列 - 卷号」仍按占位处理。
+        internal static string CleanRelatedTitle(string title, string volume, params string[] seriesNames)
         {
-            var t = (title ?? "").Trim();
-            if (t.Length == 0) return "";
-
-            var sr = Squash(series);
-            if (sr.Length > 0)
+            var text = (title ?? "").Trim();
+            if (int.TryParse(volume, out var number) && number > 0)
             {
-                foreach (var sep in new[] { " - ", " – ", " — ", "：", ": ", "-", "_" })
+                var match = NamedVolumeSuffix.Match(text);
+                if (match.Success && int.TryParse(match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value,
+                    out var namedVolume) && namedVolume == number)
                 {
-                    int i = t.IndexOf(sep, StringComparison.Ordinal);
-                    if (i <= 0) continue;
-                    if (Squash(t.Substring(0, i)) != sr) continue;
-                    t = t.Substring(i + sep.Length).Trim();
-                    break;
+                    var head = text.Substring(0, match.Index).TrimEnd();
+                    if (Core.SeriesKey(head).Length > 0 && "-–—:：_".IndexOf(head[head.Length - 1]) < 0)
+                        return text;
                 }
             }
-
-            if (t.Length == 0 || NumOnlyRe.IsMatch(t)) return "";
-            return t;
+            return CleanTitle(text, seriesNames);
         }
 
-        /// <summary>
-        /// 只留字母数字，用来比「这一截是不是系列名」。
-        /// 必须先繁转简：包里的 Series 常是繁体（EVANGELION四格新世紀），
-        /// 而 Title 前缀是简体（EVANGELION四格新世纪）—— 不归一就比不中，
-        /// 「系列名 - 卷01」整串留下来，服务器上就多出一个莫名其妙的单册标题。
-        /// </summary>
-        static string Squash(string s)
+        // 系列名和纯卷号不是单册标题；带明确分隔符时，只去掉确认属于系列名的前缀。
+        internal static string CleanTitle(string title, params string[] seriesNames)
         {
-            if (string.IsNullOrEmpty(s)) return "";
-            var sb = new StringBuilder(s.Length);
-            foreach (var c in Chinese.ToSimplified(s, true).ToLowerInvariant())
-                if (char.IsLetterOrDigit(c)) sb.Append(c);
-            return sb.ToString();
+            var text = (title ?? "").Trim();
+            if (text.Length == 0) return "";
+            var seriesKeys = new HashSet<string>(seriesNames.Select(Core.SeriesKey));
+            seriesKeys.Remove("");
+            if (seriesKeys.Contains(Core.SeriesKey(text))) return "";
+
+            // 倒序以优先匹配较长的系列别名，例如「EVA:碇真嗣育成计划」，而非「EVA」。
+            foreach (var sep in TitleSeparator.Matches(text).Cast<Match>().Reverse())
+            {
+                if (!seriesKeys.Contains(Core.SeriesKey(text.Substring(0, sep.Index)))) continue;
+                text = text.Substring(sep.Index + sep.Length).Trim();
+                break;
+            }
+            var suffix = BookNumberSuffix.Match(text);
+            if (suffix.Success && (suffix.Index == 0 || seriesKeys.Contains(Core.SeriesKey(text.Substring(0, suffix.Index)))))
+                return "";
+            return text;
         }
 
         /// <summary>
@@ -585,11 +700,13 @@ namespace ComicManager
                         var m = ComicInfo.Parse(orig);
                         if (m == null) continue;
 
-                        // 逐本回滚：每本自己留档里的号与标题
+                        // 逐本回滚：每本自己留档里的号、标题、书号、单册页、本册简介
                         perFile.Add(new Dictionary<string, object>
                         {
                             {"path", f}, {"volume", m.Volume}, {"number", m.Number},
-                            {"title", m.Title}, {"format", m.Format}, {"gtin", m.GTIN}
+                            {"title", m.Title}, {"format", m.Format}, {"gtin", m.GTIN},
+                            {"web", m.VolumeUrl}, {"summary", m.Summary},
+                            {"year", m.Year}, {"month", m.Month}, {"day", m.Day}
                         });
 
                         if (series == null)
@@ -686,18 +803,13 @@ namespace ComicManager
             {
                 if (!Directory.Exists(job.Dir)) throw new Exception("系列目录不存在");
 
-                // 系列级的那几项（号 / 标题 / 特殊类型 / 书号）是「每本自己的」，
-                // 这里必须按**系列**判断是不是多本，而不是按这一批次发了几本：
-                // 只应用一本时，若当成单本系列，就会把系列级那份（来自第一本 = 番外）的
-                // Format=Special 和它的标题一起写进这一册，看起来就是「清空号以后变 SP、还多了标题」。
-                var multi = job.MultiSeries;
                 int changed = 0, skipped = 0, failed = 0;
                 var stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");   // 这一次刮削写入的时间
 
                 // 外部 id 自动补齐（2.1.3）：写这个系列之前先反查一次 AniList / MangaBaka，
                 // 命中的 id 直接进这一批的元数据，随 ComicInfo 与 series.json 一起落盘。
                 // 只查「还缺 id」的系列，且一个系列只查一次 —— 每本查一遍会白跑几十次请求。
-                if (opt.WriteExternalIds &&
+                if (!job.Restore && opt.WriteExternalIds &&
                     (string.IsNullOrEmpty(job.Meta.AniListId) || string.IsNullOrEmpty(job.Meta.MangaBakaId)))
                 {
                     try
@@ -724,47 +836,13 @@ namespace ComicManager
                 foreach (var f in job.Files)
                 {
                     var m = job.Meta.Clone();
-                    // pair 是 "卷|话|单册标题|特殊类型|ISBN|单册链接|本册简介"，前端固定发满 7 段。
-                    // 7 段都在，就说明「这一段发的就是最终值」：空串代表用户特意清空了它，
-                    // 必须覆盖系列级那份。以前用 Length>0 做守卫，清空会被系列级顶回来 ——
-                    // 单本系列最明显（系列级就是这一本，删了号等于没删）。
-                    var parts = (f.Value ?? "").Split('|');
-                    var full = parts.Length >= 7;
-                    if (parts.Length >= 2)
-                    {
-                        if (full || parts[0].Length > 0) m.Volume = parts[0];
-                        if (full || parts[1].Length > 0) m.Number = parts[1];
-                    }
-                    if (parts.Length >= 3 && (full || parts[2].Length > 0)) m.Title = parts[2];
-                    else if (multi) m.Title = "";   // 多本系列不共用同一个书名，让服务器用「系列名 + 号」
-
-                    // 番外标记是本级的：同一系列里正传和番外混放时，
-                    // 不能把系列级的 Special 套到每一本上，也不能让番外的标记漏掉。
-                    if (parts.Length >= 4 && (full || parts[3].Length > 0)) m.Format = parts[3];
-                    else if (multi) m.Format = "";
-
-                    // ISBN 是每本一条：多本系列里，系列级那条（来源一般只给首卷或根本没有）
-                    // 不能套到每一本上 —— 否则 18 卷共用一个 ISBN，查书全串味。
-                    if (parts.Length >= 5 && (full || parts[4].Length > 0)) m.GTIN = parts[4];
-                    else if (multi) m.GTIN = "";
-
-                    // 单册链接：这一本自己的商品页/条目页，单独写 <VolumeUrl>。
-                    // 以前直接塞进 m.Web，等于把系列链接整个换成本册那一条 ——
-                    // 写出去就变成「系列链接 + 本册链接」混在一个字段里，读回来再也分不清。
-                    if (parts.Length >= 6) m.VolumeUrl = parts[5].Trim();
-
-                    // 本册简介：只有显式填了才覆盖系列简介（简介里可能有 '|'，后面整段拼回去）
-                    if (parts.Length >= 7)
-                    {
-                        var own = string.Join("|", parts.Skip(6).ToArray()).Trim();
-                        if (own.Length > 0) m.Summary = own;
-                    }
+                    f.ApplyTo(m, job.Restore);
 
                     int pages = 0;
                     string hadStamp = "";
                     try
                     {
-                        using (var fs = File.OpenRead(f.Key))
+                        using (var fs = File.OpenRead(f.Path))
                         using (var zip = new ZipArchive(fs, ZipArchiveMode.Read))
                         {
                             var old = ComicInfo.ReadFromArchive(zip);
@@ -780,12 +858,17 @@ namespace ComicManager
                     /* 「已刮削」的凭据：第一次写这个文件时打上时间戳，之后一直沿用。
                        不能每次写入都刷新时间 —— 那样每次「应用」都会因为时间戳不同
                        判定为「内容有变」，把每个包重新打包一遍（几十 MB 的书很贵）。 */
-                    m.ScrapedAt = hadStamp.Trim().Length > 0 ? hadStamp.Trim() : stamp;
+                    if (!job.Restore) m.ScrapedAt = hadStamp.Trim().Length > 0 ? hadStamp.Trim() : stamp;
 
                     // 用户明确发满了 7 段 → 这一段发的就是最终值，缺号互补必须关掉。
                     // 否则「清空话、留着卷」会被互补抄回来，渲染和磁盘一模一样 → 判定未变化 → 不写盘。
                     var oneOpt = opt;
-                    if (full)
+                    if (job.Restore)
+                    {
+                        oneOpt = opt.Clone();
+                        oneOpt.Meta.PreserveValues = true;
+                    }
+                    else if (f.Manual)
                     {
                         oneOpt = opt.Clone();
                         // 只有用户亲手改过的册才完全按「发的值就是最终值」处理：
@@ -794,14 +877,11 @@ namespace ComicManager
                         // 例外：「不写 Number」是写入时的明确开关，对手动册同样生效
                         //（Normalize 5b 不受 ManualEdit 门控）—— 开关开着，
                         // 表单里填的 Number 也不落盘。
-                        if (job.ManualFiles.Contains(f.Key))
-                        {
-                            oneOpt.Meta.FillMissingNumbers = false;
-                            oneOpt.Meta.ManualEdit = true;
-                        }
+                        oneOpt.Meta.FillMissingNumbers = false;
+                        oneOpt.Meta.ManualEdit = true;
                     }
 
-                    var r = MetaWriter.WriteCbz(f.Key, m, oneOpt, pages);
+                    var r = MetaWriter.WriteCbz(f.Path, m, oneOpt, pages);
                     // 每本一行：把「实际写进去的卷 / 话」摊在日志里。
                     // 界面上看不出来到底发了什么，只报「成功 N 本」时，
                     // 清空号没清掉根本无从判断是没发出去还是没写进去。
@@ -818,14 +898,13 @@ namespace ComicManager
                     else { changed++; Log(shown + tail, "i"); }
                 }
 
-                MetaWriter.WriteSeriesAssets(job.Dir, job.Meta, job.TotalIssues, opt);
-
                 if (failed > 0)
                 {
                     lock (Sync) { _err++; _done++; }
                     Log("部分失败 " + name + "：" + failed + " 本没写成功", "e");
                     return;
                 }
+                if (job.SeriesAssets) MetaWriter.WriteSeriesAssets(job.Dir, job.Meta, job.TotalIssues, opt);
                 if (changed == 0)
                 {
                     lock (Sync) { _skip++; _done++; }
@@ -860,7 +939,7 @@ namespace ComicManager
             "kmoeName",
             "seriesGroup", "storyArc", "storyArcNumber", "alternateSeries", "alternateNumber",
             "coverUrl", "coverUrlZh", "coverUrlOriginal", "coverUrls", "sourceName", "sourceId", "sourceUrl",
-            "scrapedAt"
+            "scrapedAt", "multiVolume", "locked"
         };
 
         public static Metadata MetaFromJson(Dictionary<string, object> d)
@@ -908,6 +987,8 @@ namespace ComicManager
             m.CoverUrlOriginal = g("coverUrlOriginal"); m.CoverUrls = g("coverUrls");
             m.SourceName = g("sourceName");
             m.SourceId = g("sourceId"); m.SourceUrl = g("sourceUrl"); m.ScrapedAt = g("scrapedAt");
+            m.MultiVolume = Metadata.IsOn(g("multiVolume")) ? "true" : "";
+            m.Locked = Metadata.IsOn(g("locked")) ? "true" : "";
             return m;
         }
 
@@ -949,6 +1030,8 @@ namespace ComicManager
             d["coverUrlOriginal"] = m.CoverUrlOriginal; d["coverUrls"] = m.CoverUrls;
             d["sourceName"] = m.SourceName;
             d["sourceId"] = m.SourceId; d["sourceUrl"] = m.SourceUrl; d["scrapedAt"] = m.ScrapedAt;
+            d["multiVolume"] = m.MultiVolume;
+            d["locked"] = m.Locked;
             return d;
         }
 

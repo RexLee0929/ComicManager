@@ -126,6 +126,26 @@ namespace ComicManager
         /// </summary>
         public string KmoeName = "";
 
+        /// <summary>
+        /// 多卷合一：KMOE 把一个系列算成 N 卷，Bangumi 却是 N 个互相关联的独立条目。
+        ///
+        /// 它是**这套书自己的属性**，不是一次刮削动作的开关 —— 所以写在元数据里
+        /// （ComicInfo 的 &lt;MultiVolume&gt;、series.json 的 multiVolume），
+        /// 换系列、重启程序、重扫以后都还在；以前放在搜索框上面，
+        /// 换一次系列就丢一次，逐卷信息也就跟着停摆。
+        /// 空串 = 关，"true" = 开（字符串存，跟 KmoeName 一样直接进 JSON）。
+        /// </summary>
+        public string MultiVolume = "";
+
+        /// <summary>
+        /// 锁定：这套书只能手动改，「自动刮削」跳过它。
+        ///
+        /// 和 MultiVolume 一样写在元数据里（ComicInfo 的 &lt;Locked&gt;、series.json 的 locked），
+        /// 不再往系列目录里丢 `.locked` 标记文件 —— 用户的书目录里该只有书。
+        /// 空串 = 没锁，"true" = 锁了。
+        /// </summary>
+        public string Locked = "";
+
         public string AniListId = "";
         public string MalId = "";
         public string MangaBakaId = "";
@@ -187,7 +207,7 @@ namespace ComicManager
             Fill(ref Volume, other.Volume); Fill(ref Number, other.Number); Fill(ref Count, other.Count);
             Zh(ref Title, other.Title, "单册标题", upgradeNonChinese, upgraded);
             Zh(ref Summary, other.Summary, "简介", upgradeNonChinese, upgraded);
-            Fill(ref Year, other.Year); Fill(ref Month, other.Month); Fill(ref Day, other.Day);
+            // 出版日期是一个整体，不能从不同来源拼出年月日。
             Zh(ref Publisher, other.Publisher, "出版社", upgradeNonChinese, upgraded);
             Zh(ref Imprint, other.Imprint, "品牌", upgradeNonChinese, upgraded);
             Zh(ref Region, other.Region, "地区", upgradeNonChinese, upgraded);
@@ -249,6 +269,13 @@ namespace ComicManager
         /// 「未知 / 不明 / N/A」这类占位词。来源站缺这一项时常直接这么写，
         /// 写进文件在服务器上显示的也是「未知」，跟留空一样没用 —— 还会把下次真抓到的值挡住。
         /// </summary>
+        /// <summary>布尔型标记的读法：true / 1 / yes / on / 是 都算开，其余（含空串）算关。</summary>
+        public static bool IsOn(string v)
+        {
+            var t = (v ?? "").Trim().ToLowerInvariant();
+            return t == "true" || t == "1" || t == "yes" || t == "on" || t == "是";
+        }
+
         public static bool IsPlaceholderValue(string v)
         {
             var t = (v ?? "").Trim();
@@ -384,6 +411,7 @@ namespace ComicManager
         /// 否则改完永远和盘上一致，第二次写入就是「跳过：元数据没有变化」。
         /// </summary>
         public bool ManualEdit;
+        public bool PreserveValues;
 
         public MetaOptions Clone()
         {
@@ -594,7 +622,7 @@ namespace ComicManager
         public static string Render(Metadata m, MetaOptions opt)
         {
             var data = m.Clone();
-            Normalize(data, opt);
+            if (!opt.PreserveValues) Normalize(data, opt);
 
             var sb = new StringBuilder();
             sb.Append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
@@ -667,6 +695,11 @@ namespace ComicManager
                为什么不看「有没有元数据」——转换出来的包也有 Series / Publisher，
                那是转换时写的，不代表刮过。这个标签只在真写入元数据时才会出现。
                没有外部 id 的系列（比如只刮到简介）也照样打，所以它比「有没有 id」更可靠。 */
+            /* 多卷合一：这套书的属性，不是刮削结果。只在打开时写，免得每本标准书都多一行。
+               服务器会忽略不认识的标签；本程序回读时靠它恢复开关（换系列/重启都还在）。 */
+            if (Metadata.IsOn(data.MultiVolume)) Tag(sb, "MultiVolume", "true");
+            /* 锁定同理：这套书的属性，只在锁着时写一行 */
+            if (Metadata.IsOn(data.Locked)) Tag(sb, "Locked", "true");
             Tag(sb, "ScrapedAt", data.ScrapedAt);
             Tag(sb, "Notes", BuildNotes(data));
 
@@ -694,27 +727,82 @@ namespace ComicManager
                 if (!parts.Contains(kv.Value)) parts.Add(kv.Value);
             /* 库条目页只由 id 决定：用户把某个库的 id 删了，那条链接就该跟着消失。
                这里把「没有 id 支撑的库链接」丢掉 —— 否则删了 id 之后旧链接还赖在 <Web> 里，
-               看上去像没删干净；而手动贴的站外链接（豆瓣、出版社页面…）照样保留。 */
-            foreach (var one in SplitWebLinks(m.Web))
+               看上去像没删干净；而手动贴的站外链接（豆瓣、出版社页面…）照样保留。
+
+               **但「没有 id 字段」不等于「用户删了 id」**：手填一条 bgm.tv 链接、
+               或者老包里只写了链接没写 <BangumiId>，id 字段本来就是空的。
+               以前一律按「删了」处理，写完打开对比就是「链接少了一条」。
+               所以丢弃之前先从链接本身把 id 认回来（ScanExternalLinks）：
+               认得出 = id 只是「没解析出来」，不是「被删掉」。 */
+            var webLinks = SplitWebLinks(m.Web);
+            var backfill = new Metadata();
+            ScanExternalLinks(string.Join(" ", webLinks.ToArray()), backfill);
+            var backfillLinks = ExternalLinks(backfill);
+            foreach (var one in webLinks)
             {
-                if (IsDbEntryLink(one) && !parts.Contains(one)) continue;
+                if (IsDbEntryLink(one) && !parts.Contains(one))
+                {
+                    bool known = false;
+                    foreach (var kv in backfillLinks)
+                        if (SameDbLink(kv.Value, one)) { known = true; break; }
+                    if (!known) continue;      // 真的是没有 id 也没有对应链接可复原：老规矩，丢掉
+                }
                 if (!parts.Contains(one)) parts.Add(one);
             }
             return string.Join(string.IsNullOrEmpty(sep) ? " " : sep, parts.ToArray());
         }
 
+        /// <summary>
+        /// 两条链接是不是「同一个库的同一个条目」。
+        /// 不能逐字比：KMOE 的域名是可配置的（用户配 kzo.moe，默认 kxx.moe），
+        /// 同一条目写出来就是两个不同字符串 —— 逐字比会判成「不相干」再删掉。
+        /// </summary>
+        static bool SameDbLink(string a, string b)
+        {
+            var x = (a ?? "").Trim();
+            var y = (b ?? "").Trim();
+            if (x.Length == 0 || y.Length == 0) return false;
+            if (string.Equals(x, y, StringComparison.OrdinalIgnoreCase)) return true;
+            var ex = EntryKeyOf(x);
+            return ex.Length > 0 && ex == EntryKeyOf(y);
+        }
+
+        /// <summary>「库 + 条目号」组成的键；认不出就返回空串。</summary>
+        static string EntryKeyOf(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return "";
+            var m = Regex.Match(url, @"(?:bgm|bangumi)\.tv/subject/(\d+)", RegexOptions.IgnoreCase);
+            if (m.Success) return "bangumi:" + m.Groups[1].Value;
+            m = Regex.Match(url, @"mangadex\.org/title/([0-9a-fA-F\-]{36})", RegexOptions.IgnoreCase);
+            if (m.Success) return "mangadex:" + m.Groups[1].Value.ToLowerInvariant();
+            m = Regex.Match(url, @"mangaupdates\.com/series/([^/\s,?#]+)", RegexOptions.IgnoreCase);
+            if (m.Success) return "mangaupdates:" + m.Groups[1].Value.ToLowerInvariant();
+            m = Regex.Match(url, @"anilist\.co/manga/(\d+)", RegexOptions.IgnoreCase);
+            if (m.Success) return "anilist:" + m.Groups[1].Value;
+            m = Regex.Match(url, @"myanimelist\.net/manga/(\d+)", RegexOptions.IgnoreCase);
+            if (m.Success) return "mal:" + m.Groups[1].Value;
+            m = Regex.Match(url, @"mangabaka\.(?:org|dev)/manga/(\d+)", RegexOptions.IgnoreCase);
+            if (m.Success) return "mangabaka:" + m.Groups[1].Value;
+            m = Regex.Match(url, @"\.moe/c/([0-9A-Za-z]+)\.htm", RegexOptions.IgnoreCase);
+            if (m.Success) return "kxx:" + m.Groups[1].Value.ToLowerInvariant();
+            return "";
+        }
+
         /// <summary>这条链接是不是某个外部库的条目页（由 id 生成，id 删了就不该留在 Web 里）。</summary>
-        static bool IsDbEntryLink(string url)
+        public static bool IsDbEntryLink(string url)
         {
             if (string.IsNullOrEmpty(url)) return false;
             if (IsExternalLink(url)) return true;
             foreach (var p in new[]
             {
                 "bgm.tv/subject/", "bangumi.tv/subject/", "mangaupdates.com/series/",
-                "mangadex.org/title/", "kzo.moe/c/", "kxx.moe/c/"
+                "mangadex.org/title/"
             })
                 if (url.IndexOf(p, StringComparison.OrdinalIgnoreCase) >= 0) return true;
-            return false;
+            /* KMOE 的域名换过好几个（kzo / kxx / kzz / koz / kox.moe，用户配置里是哪个都有可能），
+               按「*.moe/c/<id>.htm」认，不写死域名 —— 写死 kzo/kxx 时，用户配的是 kzz.moe，
+               旧那条就认不出来，换了 id 也只会多一条、删不掉。 */
+            return Regex.IsMatch(url, @"\.moe/c/[^/\s]+\.htm", RegexOptions.IgnoreCase);
         }
 
         /// <summary>
@@ -881,7 +969,12 @@ namespace ComicManager
             Grab(text, @"mangaupdates\.com/series/([^/\s""'<>,]+)", ref m.MangaUpdatesId);
             Grab(text, @"mangaupdates\.com/series/[^/\s""'<>,]+/([^/\s""'<>,?#]+)", ref m.MangaUpdatesSlug);
             Grab(text, @"mangadex\.org/title/([0-9a-fA-F\-]{36})", ref m.MangaDexId);
-            Grab(text, @"(?:kzo|kxx)\.moe/c/(\d+)\.htm", ref m.KxxId);
+            /* 条目 id 不一定是纯数字：实测 `/c/6179bf.htm`（十六进制短码）就有。
+               这里原来只认 `\d+`，于是这类链接读回来 KxxId 永远是空 ——
+               接着 BuildWeb 的「库链接只由 id 决定」把它当成没有 id 支撑的残链删掉，
+               表现就是「写入之后这条链接丢了」。域名同理不能写死 kzo|kxx：
+               用户配的可能是 kzz.moe / koz.moe。 */
+            Grab(text, @"[a-z0-9-]+\.moe/c/([0-9A-Za-z]+)\.htm", ref m.KxxId);
             Grab(text, @"anilist\.co/manga/(\d+)", ref m.AniListId);
             Grab(text, @"myanimelist\.net/manga/(\d+)", ref m.MalId);
             Grab(text, @"mangabaka\.(?:org|dev)/manga/(\d+)", ref m.MangaBakaId);
@@ -1169,14 +1262,9 @@ namespace ComicManager
                     var ci = dst.CreateEntry(EntryName, CompressionLevel.Optimal);
                     using (var os = ci.Open()) os.Write(xmlBytes, 0, xmlBytes.Length);
                 }
-                try { File.Replace(tmp, path, null, true); }
-                catch
-                {
-                    File.Delete(path);
-                    File.Move(tmp, path);
-                }
+                Core.CommitArchive(tmp, path);
             }
-            finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
+            finally { Core.RemoveTemp(tmp); }
         }
 
         /// <summary>原样读出包内 XML 的文本（不解析），用于写入前的留档。</summary>
@@ -1215,7 +1303,6 @@ namespace ComicManager
             if (old != null) return xml.TrimEnd() + "\r\n" + old + "\r\n";
 
             var body = oldRaw.Trim().Replace("--", "- -");
-            if (body.Length > 8000) body = body.Substring(0, 8000) + "\r\n…（原文过长，后面省略）";
 
             var sb = new StringBuilder();
             sb.Append(xml.TrimEnd());
@@ -1240,11 +1327,12 @@ namespace ComicManager
             var blk = ExistingBlock(archiveXml);
             if (blk == null) return "";
 
-            int a = blk.IndexOf("<?xml", StringComparison.Ordinal);
-            int b = blk.LastIndexOf("</ComicInfo>", StringComparison.Ordinal);
-            if (a < 0 || b < a) return "";
-
-            var body = blk.Substring(a, b - a + "</ComicInfo>".Length);
+            // 留档正文在两行标记之间，原始 XML 不一定有声明。
+            var start = blk.IndexOf('\n');
+            if (start >= 0) start = blk.IndexOf('\n', start + 1);
+            var end = blk.LastIndexOf("===== 留档结束", StringComparison.Ordinal);
+            if (start < 0 || end <= start) return "";
+            var body = blk.Substring(start + 1, end - start - 1);
             var lines = body.Replace("\r\n", "\n").Split('\n');
             for (int i = 0; i < lines.Length; i++)
             {
@@ -1361,6 +1449,8 @@ namespace ComicManager
                     case "KxxId": m.KxxId = v; break;
                     case "KMOEName": case "KmoéName": case "KmoeName": m.KmoeName = v; break;
                     case "VolumeUrl": m.VolumeUrl = v; break;
+                    case "MultiVolume": m.MultiVolume = Metadata.IsOn(v) ? "true" : ""; break;
+                    case "Locked": m.Locked = Metadata.IsOn(v) ? "true" : ""; break;
                     case "ScrapedAt": m.ScrapedAt = v; break;
                     case "MalId": case "MALId": m.MalId = v; break;
                     case "MangaBakaId": m.MangaBakaId = v; break;
@@ -1447,6 +1537,8 @@ namespace ComicManager
             if (ids.Count > 0) o["externalIds"] = ids;
             // KMOE 站名：Komga 不认这个键，留着只给我们自己读回（搜索时优先用它）
             Put(o, "kmoeName", m.KmoeName);
+            if (Metadata.IsOn(m.MultiVolume)) Put(o, "multiVolume", "true");
+            if (Metadata.IsOn(m.Locked)) Put(o, "locked", "true");
             return MiniJson.Serialize(o);
         }
 
@@ -1484,6 +1576,10 @@ namespace ComicManager
             // KMOE 站名（原名）：目录名为了合法会被改成下划线，原名只在这里还留着；
             // 刮削时会优先拿它去搜 KMOE
             Put(o, "kmoeName", m.KmoeName);
+
+            // 多卷合一：Kavita 不认这个键，留着只给我们自己读回（换系列/重扫以后开关还在）
+            if (Metadata.IsOn(m.MultiVolume)) Put(o, "multiVolume", "true");
+            if (Metadata.IsOn(m.Locked)) Put(o, "locked", "true");
 
             var total = TotalBooks(m, totalIssues);
             if (total > 0) o["totalBookCount"] = total;
@@ -1584,6 +1680,18 @@ namespace ComicManager
                         m.KmoeName = kn;
                 }
 
+                /* 多卷合一是这套书的属性，存在侧车里（ComicInfo 里也有一份）。
+                   侧车比包内 XML 新：**有这个文件就以它为准**，键不在 = 关。
+                   否则关掉开关后，某本包的旧 XML 还会把开关顶回来。 */
+                var mvRaw = root.ContainsKey("multiVolume") ? Convert.ToString(root["multiVolume"]) : "";
+                if (overwrite) m.MultiVolume = Metadata.IsOn(mvRaw) ? "true" : "";
+                else if (Metadata.IsOn(mvRaw)) m.MultiVolume = "true";
+
+                /* 锁定：同样以侧车为准（删掉这个键 = 解锁，哪怕某本包的旧 XML 还写着 true） */
+                var lkRaw = root.ContainsKey("locked") ? Convert.ToString(root["locked"]) : "";
+                if (overwrite) m.Locked = Metadata.IsOn(lkRaw) ? "true" : "";
+                else if (Metadata.IsOn(lkRaw)) m.Locked = "true";
+
                 if (!root.TryGetValue("externalIds", out raw)) return 0;
                 var ids = raw as Dictionary<string, object>;
                 if (ids == null) return 0;
@@ -1642,7 +1750,13 @@ namespace ComicManager
             foreach (var kv in ComicInfo.ExternalLinks(m))
                 if (!list.Contains(kv.Value)) list.Add(kv.Value);
             foreach (var one in ComicInfo.SplitWebLinks(m.Web))
+            {
+                /* 和 <Web> 同一条规矩：库条目页只由 id 决定。
+                   换了 id 之后旧那条既不是新 id 生成的、又认得出是库链接 → 丢掉，
+                   否则 series.json 的 webLinks 会一直留着上一个条目的地址。 */
+                if (ComicInfo.IsDbEntryLink(one) && !list.Contains(one)) continue;
                 if (!list.Contains(one)) list.Add(one);
+            }
             var src = (m.SourceUrl ?? "").Trim();
             if (src.Length > 0 && !list.Contains(src)) list.Add(src);
             return list;
@@ -1818,7 +1932,7 @@ namespace ComicManager
 
             var xml = ComicInfo.Render(data, opt.Meta);
 
-            string tmp = path + ".tmp";
+            string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 using (var src = ZipFile.OpenRead(path))
@@ -1839,13 +1953,7 @@ namespace ComicManager
                     if (old != null)
                     {
                         var strict = opt.Meta.Clone();
-                        strict.FillMissingNumbers = false;
-                        strict.ManualEdit = true;
-                        // 「不写 Number」这类写入时的明确开关也要关：
-                        // 它对新值无条件生效（手动编辑的册也清），若严格渲染也清，
-                        // 磁盘残留的 Number=5 会被渲染成空，和新值一样 → 永远「跳过」。
-                        // 严格渲染要的是磁盘原值，开关一律按关闭渲染。
-                        strict.SkipNumber = false;
+                        strict.PreserveValues = true;
                         var oldXml = ComicInfo.Render(old, strict);
                         if (oldXml == xml && ComicInfo.SameWebText(oldRaw, xml))
                         {
@@ -1858,8 +1966,7 @@ namespace ComicManager
                     var finalXml = ComicInfo.KeepOriginal(xml, oldRaw);
                     var xmlBytes = new UTF8Encoding(false).GetBytes(finalXml);
 
-                    if (File.Exists(tmp)) File.Delete(tmp);
-                    using (var fs = File.Create(tmp))
+                    using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write))
                     using (var dst = new ZipArchive(fs, ZipArchiveMode.Create))
                     {
                         foreach (var e in src.Entries)
@@ -1897,16 +2004,7 @@ namespace ComicManager
                     catch (Exception ex) { App.Dump("备份失败 " + path + "：" + ex.Message); }
                 }
 
-                // 同目录内替换：先 File.Replace（会带上时间戳），失败再退到删除+改名
-                try
-                {
-                    File.Replace(tmp, path, null, true);
-                }
-                catch
-                {
-                    File.Delete(path);
-                    File.Move(tmp, path);
-                }
+                Core.CommitArchive(tmp, path);
                 res.Changed = true;
             }
             catch (Exception ex)
@@ -1917,7 +2015,7 @@ namespace ComicManager
             return res;
         }
 
-        /// <summary>写系列级文件（series.json、cover.jpg）。失败只记日志，不算整次刮削失败。</summary>
+        /// <summary>系列元数据写入失败须报错；封面是可选资源。</summary>
         public static void WriteSeriesAssets(string seriesDir, Metadata meta, int totalIssues, Options opt)
         {
             if (opt.WriteSeriesJson)
@@ -1929,9 +2027,17 @@ namespace ComicManager
                         opt.Meta == null ? "both" : opt.Meta.Target);
                     // 内容相同就不落盘，避免每次都刷新 mtime 触发服务器重扫
                     if (!File.Exists(path) || File.ReadAllText(path, Encoding.UTF8) != json)
-                        File.WriteAllText(path, json, new UTF8Encoding(false));
+                    {
+                        var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                        try
+                        {
+                            File.WriteAllText(tmp, json, new UTF8Encoding(false));
+                            Core.CommitArchive(tmp, path);
+                        }
+                        finally { Core.RemoveTemp(tmp); }
+                    }
                 }
-                catch (Exception ex) { App.Dump("series.json 写入失败 " + seriesDir + "：" + ex.Message); }
+                catch (Exception ex) { throw new IOException("series.json 写入失败：" + ex.Message, ex); }
             }
 
             if (opt.WriteCover)
