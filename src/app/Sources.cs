@@ -14,6 +14,8 @@ namespace ComicManager
         public string Volume = "";
         public string Title = "";
         public string Gtin = "";
+        public string Summary = "";
+        internal bool DetailsComplete;
 
         /// <summary>这一卷（单行本子条目）自己的页面地址，写进那一本的 Web。</summary>
         public string Url = "";
@@ -1014,7 +1016,7 @@ namespace ComicManager
         /// 不该让用户手填。只在字段为空时补，已有值一律不动（标签/类型做并集）。
         /// strict=false 是用户明确确认过的宽松模式：忽略年份/卷号/ISBN 冲突，但仍要求身份有关联。
         /// </summary>
-        /// <summary>这条详情里有哪些关键项（日志用，最多列 6 个）。</summary>
+        /// <summary>这条详情里有哪些关键项（日志用）。</summary>
         public static string BriefFields(Metadata m)
         {
             if (m == null) return "";
@@ -1028,7 +1030,16 @@ namespace ComicManager
                 new[] { "简介", m.Summary }, new[] { "类型", m.Genre }
             })
                 if (!string.IsNullOrEmpty((kv[1] ?? "").Trim())) got.Add(kv[0]);
-            return got.Count == 0 ? "" : string.Join("、", got.Take(6).ToArray());
+            return string.Join("、", got);
+        }
+
+        internal static void LogScrapeSource(Action<string> log, string source, string id, Metadata m, string how)
+        {
+            if (log == null) return;
+            var label = LabelOf(source);
+            log("命中\t" + label + " #" + id + "《" + m.Series + "》（" + how + "）");
+            var fields = BriefFields(m);
+            if (fields.Length > 0) log("获取\t" + label + "：" + fields);
         }
 
         public static Metadata FetchMerged(string source, string id, string term,
@@ -1047,9 +1058,7 @@ namespace ComicManager
             var kmoeKey = Norm(kmoeName);
             if (string.IsNullOrEmpty(m.KmoeName) && !string.IsNullOrEmpty(kmoeName))
                 m.KmoeName = kmoeName.Trim();
-            if (log != null)
-                log("从 " + LabelOf(source) + " #" + id + " 取到《" + (m.Series ?? "") + "》"
-                    + (BriefFields(m).Length > 0 ? "：" + BriefFields(m) : ""));
+            LogScrapeSource(log, source, id, m, "主库");
             if (sources == null || sources.Count == 0) return m;
 
             // 补空队列按「语言优先级」排，而不是按用户勾选顺序：
@@ -1061,7 +1070,7 @@ namespace ComicManager
                 if (s == source) continue;
                 if (!LangAllowed(s))
                 {
-                    if (log != null) log("跳过 " + LabelOf(s) + "：语言（" + LangLabel(LangOf(s))
+                    if (log != null) log("跳过\t" + LabelOf(s) + "：语言（" + LangLabel(LangOf(s))
                                        + "）不在优先级列表内，且未允许其他语言补全");
                     continue;
                 }
@@ -1128,35 +1137,17 @@ namespace ComicManager
                 var done = new List<string>();
                 foreach (var g in gaps)
                     if (g.Value(m) != null && g.Value(m).Trim().Length > 0) done.Add(g.Key);
-                if (done.Count == 0 && upgraded.Count == 0) return;
                 if (log == null) return;
-                if (done.Count == 0)
-                {
-                    log("用 " + LabelOf(s) + "《" + best.Title + "》把 " + upgraded.Count
-                        + " 项非中文内容换成了中文：" + string.Join("、", upgraded.ToArray()));
-                    return;
-                }
-
-                // 带上「用哪一条、按什么方式认定的」：错源时只看「补了 5 项」根本无从判断
-                // 是哪个库的哪一条、凭什么过的（EVA 混进来的那次就是完全静默）。
-                var how = pinned.Length > 0 ? "（按" + pinned + "，跳过自动匹配）"
-                                 : "（搜索「" + t + "」，匹配 " + Math.Round(best.Score * 100) + "%）";
-                log("用 " + LabelOf(s) + "《" + best.Title + "》补了 " + done.Count + " 项："
-                    + string.Join("、", done.ToArray()) + how);
+                var how = pinned.Length > 0 ? pinned : s == Kxx && kmoeKey.Length >= 4 ? "站名完整匹配"
+                    : "搜索「" + t + "」，匹配 " + Math.Round(best.Score * 100) + "%";
+                log("命中\t" + LabelOf(s) + " #" + best.Id + "《" + best.Title + "》（" + how + "）");
+                if (done.Count > 0)
+                    log("补充\t" + LabelOf(s) + "：" + string.Join("、", done.Select(k => {
+                        var value = NameByKey(m, k);
+                        return value.Length > 0 ? k + "=" + value : k;
+                    })));
                 if (upgraded.Count > 0)
-                    log("　另有 " + upgraded.Count + " 项把非中文换成了中文：" + string.Join("、", upgraded.ToArray())
-                        + "（原标题、英文名不动）");
-
-                // 名字是最容易被污染的一项：别的库匹配到「同名但另一部」的作品时，
-                // 简介、年份可能都对不上而被拦下，名字却因为这一轮通过就写进去了，
-                // 事后完全看不出是从哪一条来的。补到名字时单独留一行，带条目 id 和它自己的标题 —— 对不对一眼就能核。
-                var bits = new List<string>();
-                foreach (var k in new[] { "中文名", "原名", "英文名", "系列名" })
-                    if (done.Contains(k)) bits.Add(k + "=" + NameByKey(m, k));
-                if (bits.Count > 0)
-                    log("　名字取自 " + LabelOf(s) + " #" + best.Id + "《" + best.Title + "》（"
-                        + (pinned.Length > 0 ? pinned : "标题匹配 " + Math.Round(best.Score * 100) + "%")
-                        + "）：" + string.Join("　", bits.ToArray()));
+                    log("替换\t" + LabelOf(s) + "：" + string.Join("、", upgraded) + "（中文优先）");
             };
 
             /* 有系列里记下的 id 的源先落地：直接按 id 取，不再搜索。
@@ -1196,8 +1187,6 @@ namespace ComicManager
                     Title = string.IsNullOrEmpty(locked.Series) ? pin : locked.Series,
                     Score = 1
                 };
-                if (fromSeries && log != null)
-                    log("按系列里记下的 " + LabelOf(s) + " id #" + pin + " 补空（不再搜索）");
                 /* 记下的 id 是上一轮的结论，程序不再复核 —— 这正是它的用途，
                    但也意味着一旦存错（上次匹配错还写进了 XML / series.json），之后每次都错，
                    而日志里只写「补了 N 项」，看不出错在哪。名字和搜索词对不上时提一句。 */
@@ -1220,7 +1209,7 @@ namespace ComicManager
             /* 一个源一旦认下了条目，后面的搜索词就别再拿它去搜第二遍 ——
                否则换个词又搜到同系列另一条（或别的书），日志里冒出一句
                「跳过 KMOE 候选 …」，看起来像「明明选对了还跳过」。 */
-            var missed = new List<string>();
+            var rejected = new Dictionary<string, string>();
             var checkStation = kmoeKey.Length >= 4;
             foreach (var t in terms)
             {
@@ -1311,14 +1300,11 @@ namespace ComicManager
                     Tuple<Candidate, Metadata> pair;
                     if (!found.TryGetValue(s, out pair))
                     {
-                        if (StationOnly(s))
-                        {
-                            if (log != null) log("KMOE：站名「" + QueryFor(s) + "」没有唯一可核实的完整命中；不改用短名猜测，可确认后填写 KMOE 条目 id。");
-                        }
-                        else if (!missed.Contains(s)) missed.Add(s);
+                        if (!rejected.ContainsKey(s)) rejected[s] = StationOnly(s)
+                            ? "站名「" + QueryFor(s) + "」没有唯一可核实的完整命中"
+                            : "没有可核实的条目";
                         continue;
                     }
-                    missed.Remove(s);
                     var best = pair.Item1; var other = pair.Item2;
 
                     // 同名不同作、同作不同卷是补空最常见的错源。先核对身份再填，
@@ -1329,31 +1315,21 @@ namespace ComicManager
                     if (!SameWork(match, best, other, strict, minScore, s == Kxx,
                                   StationOnly(s) ? kmoeName : bookAnchor, out why))
                     {
-                        if (log != null)
-                        {
-                            // 建议要跟原因对上：被年份/卷号挡下的，让人去调分数没有任何用，
-                            // 真正能用的是「在外部数据库 id 里手填这个库的条目 id」。
-                            var tip = !StationOnly(s) && why.StartsWith("标题相似度")
-                                ? "（确认是同一本的话，可调低设置里的「同一本认定分」）"
-                                : "（确认就是这条的话，把它的条目 id 填进「外部数据库 id」那一行，再点「抓取」）";
-                            log("跳过 " + LabelOf(s) + " 候选《" + best.Title + "》（搜索「" + QueryFor(s) + "」）：" + why
-                                + (strict ? tip : ""));
-                        }
+                        rejected[s] = "候选《" + best.Title + "》未采用：" + why;
                         continue;
                     }
 
-                    if (StationOnly(s) && log != null) log("KMOE：站名完整匹配，采用条目 #" + best.Id + "《" + other.KmoeName + "》");
                     apply(s, best, other, QueryFor(s), "");
                     answered.Add(s);
                 }
                 // 关键字段齐了就不再换词重搜。
                 if (!HasGaps(m)) break;
             }
-            if (log != null && missed.Count > 0)
-                log("没有匹配到："
-                    + string.Join("、", missed.Select(LabelOf).ToArray())
-                    + "（按标题试过：" + string.Join(" / ", terms.Take(3).ToArray())
-                    + "；若确认站里有这本，把它的条目 id 填进「外部数据库 id」对应那行）");
+            if (log != null)
+                foreach (var s in queue.Where(x => !answered.Contains(x)))
+                    log(rejected.TryGetValue(s, out var reason)
+                        ? "未命中\t" + LabelOf(s) + "：" + reason
+                        : "跳过\t" + LabelOf(s) + "：未继续搜索（关键字段已齐）");
 
             ApplyTagPicks(m, tagPicks, log);
             Finalize(m);   // 合并后语言可能才补上，这时才能正确推阅读方向
@@ -1382,15 +1358,15 @@ namespace ComicManager
             var genre = PickTagValue(m.Genre, picks, true, out from);
             if (genre.Length > 0)
             {
+                if (log != null && m.Genre != genre) log((string.IsNullOrWhiteSpace(m.Genre) ? "补充" : "替换") + "\t" + LabelOf(from) + "：类型（中文优先）");
                 m.Genre = genre;
-                if (log != null) log("类型取自 " + LabelOf(from) + "（中文优先）");
             }
 
             var tags = PickTagValue(m.Tags, picks, false, out from);
             if (tags.Length > 0)
             {
+                if (log != null && m.Tags != tags) log((string.IsNullOrWhiteSpace(m.Tags) ? "补充" : "替换") + "\t" + LabelOf(from) + "：标签（中文优先）");
                 m.Tags = tags;
-                if (log != null) log("标签取自 " + LabelOf(from) + "（中文优先）");
             }
         }
 
@@ -1682,7 +1658,8 @@ namespace ComicManager
                 var name = S(it, "name");
                 var v = VolumeFromName(name);
                 if (v.Length == 0 || sid.Length == 0) continue;
-                if (!vols.Any(x => x.Volume == v)) vols.Add((v, sid, name));
+                var translated = S(it, "name_cn").Trim();
+                if (!vols.Any(x => x.Volume == v)) vols.Add((v, sid, translated.Length > 0 ? translated : name));
             }
             if (parents.Count == 1) parentId = parents.First();
             return vols;
@@ -1735,7 +1712,11 @@ namespace ComicManager
             if (source != Bangumi) return res;      // 只有 Bangumi 给单行本级 ISBN
 
             List<VolumeIsbn> cached;
-            if (VolIsbnCache.TryGetValue(id, out cached)) return cached;
+            if (VolIsbnCache.TryGetValue(id, out cached))
+            {
+                LogVolumeFields(cached, log);
+                return cached;
+            }
 
             var vols = VolumesFromApi(id, out var parentId);
             var seriesId = id;
@@ -1758,7 +1739,7 @@ namespace ComicManager
             }
             if (vols.Count == 0)
             {
-                if (log != null) log("Bangumi 没找到这个系列的单行本条目");
+                if (log != null) log("单册\tBangumi：未找到系列的单行本条目");
                 return res;      // 不缓存空结果：网络恢复后还应该能补上
             }
 
@@ -1775,17 +1756,16 @@ namespace ComicManager
                         int i = Interlocked.Increment(ref idx);
                         if (i >= vols.Count) break;
                         var row = vols[i];
-                        var gtin = FetchOneIsbn(row.Id, out var vdate);
-                        // 网页偶尔超时：换一次重试，因为一册漏掉就意味着库里缺一个 ISBN
-                        if (gtin.Length == 0 && vdate.Length == 0)
-                            gtin = FetchOneIsbn(row.Id, out vdate);
+                        var gtin = FetchOneIsbn(row.Id, out var vdate, out var summary, out var complete);
                         var one = new VolumeIsbn
                         {
                             Volume = row.Volume,
                             Title = row.Name,
                             Gtin = gtin,
                             Url = WebUrl("/subject/" + row.Id),
-                            Date = vdate
+                            Date = vdate,
+                            Summary = summary,
+                            DetailsComplete = complete
                         };
                         lock (got) got[row.Volume] = one;
                     }
@@ -1804,17 +1784,9 @@ namespace ComicManager
                 return x.CompareTo(y);
             });
 
-            if (log != null)
-            {
-                int withIsbn = res.Count(x => x.Gtin.Length > 0);
-                log("Bangumi 单行本里查到 " + withIsbn + " 条 ISBN、" + res.Count
-                    + " 条单册链接（共 " + vols.Count + " 卷）");
-                if (withIsbn < res.Count)
-                    log("有 " + (res.Count - withIsbn) + " 卷没写 ISBN，可在「单册」页手动补");
-            }
-            // 抓到一部分也缓存：重复点同一个系列时不该再把已经成功的卷重抓一遍；
-            // 但一条都没有就不缓存，网络恢复后还能补。
-            if (res.Count > 0 && res.All(x => x.Date.Length == 10) && (want <= 0 || res.Count >= want))
+            // 请求失败的详情不作为完整结果缓存，重试时还有机会补回简介。
+            LogVolumeFields(res, log);
+            if (res.Count > 0 && res.All(x => x.DetailsComplete) && (want <= 0 || res.Count >= want))
                 VolIsbnCache[id] = res;
             return res;
         }
@@ -1925,18 +1897,28 @@ namespace ComicManager
             for (int i = 0; i < n; i++)
             {
                 var one = rows[i].Value;
-                one.Gtin = FetchOneIsbn(rows[i].Key, out var date, dates[rows[i].Key]);
+                one.Gtin = FetchOneIsbn(rows[i].Key, out var date, out var summary, out _, dates[rows[i].Key]);
                 one.Date = date;
+                one.Summary = summary;
                 one.Title = Scrape.CleanRelatedTitle(one.Title, one.Volume, names);
                 res.Add(one);
             }
 
+            LogVolumeFields(res, log);
             if (log != null)
-                log("Bangumi 关联条目按" + (numbered ? "名字里的卷号" : (byDate ? "发售日" : "关联顺序"))
+                log("单册\tBangumi 关联条目按" + (numbered ? "名字里的卷号" : (byDate ? "发售日" : "关联顺序"))
                     + "排成 " + n + " 卷：" + string.Join(" / ", res.Select(x => x.Volume + "." + x.Title).ToArray())
                     + (take > 0 && rows.Count != n ? "（共 " + rows.Count + " 条，只取前 " + n + "）" : "")
                     + (numbered || byDate ? "" : "　顺序不对可在「单册」页改"));
             return res;
+        }
+
+        static void LogVolumeFields(List<VolumeIsbn> rows, Action<string> log)
+        {
+            if (log == null || rows.Count == 0) return;
+            log("单册\tBangumi：" + rows.Count + " 条单册链接；ISBN " + rows.Count(x => x.Gtin.Length > 0)
+                + "、出版日期 " + rows.Count(x => x.Date.Length > 0) + "、简介 " + rows.Count(x => x.Summary.Length > 0)
+                + "（各项均按来源条目统计）");
         }
 
         static string VolumeDate(string value)
@@ -1949,9 +1931,11 @@ namespace ComicManager
         /// 取一个单行本条目的 ISBN，顺带把发售日带回来（同一个页面就有，不多发请求）。
         /// 日期用于单册页的「出版时间」；拿不到就留空，不编造。
         /// </summary>
-        static string FetchOneIsbn(string subjectId, out string date, string knownDate = "")
+        static string FetchOneIsbn(string subjectId, out string date, out string summary, out bool complete, string knownDate = "")
         {
             date = knownDate;
+            summary = "";
+            complete = false;
             // 网页条目页 0.3 秒就能拿到 ISBN，v0 API 同一请求要 5 秒以上；
             // 18 卷逐本查时这个差距会放大到半分钟。网页没有时才退回 API。
             var page = Net.GetText(WebUrl("/subject/" + subjectId), 12000);
@@ -1981,7 +1965,14 @@ namespace ComicManager
                     }
                 }
                 if (isbn.Length == 0 && isbn10v.Length == 10) isbn = Isbn10To13(isbn10v);
-                if (isbn.Length > 0 && date.Length == 10) return isbn;
+                var synopsis = Regex.Match(page, "<div\\b[^>]*\\bid=[\"']subject_summary[\"'][^>]*>(.*?)</div>",
+                    RegexOptions.IgnoreCase | RegexOptions.Singleline);
+                if (synopsis.Success) summary = Clean(synopsis.Groups[1].Value);
+                if (isbn.Length > 0 && date.Length == 10 && summary.Length > 0)
+                {
+                    complete = true;
+                    return isbn;
+                }
             }
 
             var txt = BangumiJson(ApiUrl("/v0/subjects/" + subjectId));
@@ -1989,6 +1980,8 @@ namespace ComicManager
             var d = MiniJson.Parse(txt) as Dictionary<string, object>;
             if (d == null) return isbn;
 
+            complete = true;
+            if (summary.Length == 0) summary = Clean(S(d, "summary"));
             var boxes = Objs(Get(d, "infobox"));
             var dt = VolumeDate(S(d, "date"));
             if (dt.Length > date.Length) date = dt;

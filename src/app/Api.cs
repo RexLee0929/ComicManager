@@ -1308,18 +1308,18 @@ namespace ComicManager
                         if (src != MetaSources.Bangumi || id.Length == 0)
                             return new Dictionary<string, object> { { "ok", false }, { "msg", "只支持 Bangumi 条目 id" } };
 
-                        var vols = MetaSources.RelatedVolumes(id, name, take,
-                            delegate(string m) { Scrape.Log(m, "i"); }, Core.GetStr(data, "series", ""));
+                        var trace = new List<string>();
+                        var vols = MetaSources.RelatedVolumes(id, name, take, trace.Add, Core.GetStr(data, "series", ""));
                         var rows = new List<object>();
                         foreach (var v in vols)
                             rows.Add(new Dictionary<string, object>
                             {
                                 { "volume", v.Volume }, { "title", v.Title },
-                                { "url", v.Url }, { "gtin", v.Gtin }, { "date", v.Date }
+                                { "url", v.Url }, { "gtin", v.Gtin }, { "date", v.Date }, { "summary", v.Summary }
                             });
                         return new Dictionary<string, object>
                         {
-                            { "ok", rows.Count > 0 }, { "items", rows.ToArray() }, { "count", rows.Count }
+                            { "ok", rows.Count > 0 }, { "items", rows.ToArray() }, { "count", rows.Count }, { "trace", trace.ToArray() }
                         };
                     }));
                     return;
@@ -1335,7 +1335,8 @@ namespace ComicManager
                         id = MetaSources.NormalizeId(src, id);
                         var term = Core.GetStr(data, "term", "");
                         var srcs = Core.GetList(data, "sources");
-                        var log = new Action<string>(delegate(string m) { Scrape.Log(m, "i"); });
+                        var trace = new List<string>();
+                        var log = new Action<string>(m => { lock (trace) trace.Add(m); });
 
                         // 页面把「系列里已记下的外部 id」一起送过来：有 id 的源直接按 id 取，
                         // 不再拿标题去搜（标题搜不到 / 撞名时才需要人工锁定）
@@ -1362,15 +1363,11 @@ namespace ComicManager
                         else
                             meta = MetaSources.Fetch(src, id, log);
 
-                        if (meta == null) return new Dictionary<string, object> { { "err", "这个来源没有返回详情" } };
-
-                        /* 单库抓取没人替它写这行；合并抓取的由 FetchMerged 在最前面写
-                           （排在 Api 这里会跑到所有补充日志后面，顺序就反了）。 */
-                        if (log != null && !Core.GetBool(data, "fillMissing", false))
-                            log("从 " + MetaSources.LabelOf(src) + " #" + id + " 取到《"
-                                + (meta.Series ?? "") + "》"
-                                + (MetaSources.BriefFields(meta).Length > 0
-                                   ? "：" + MetaSources.BriefFields(meta) : ""));
+                        if (meta == null)
+                        {
+                            log("未命中\t" + MetaSources.LabelOf(src) + " #" + id + "：未返回详情");
+                            return new Dictionary<string, object> { { "err", "这个来源没有返回详情" }, { "trace", trace.ToArray() } };
+                        }
 
                         /* 手填 id 的最后一道检查：这个 id 取回来的书名，和系列名是不是同一本。
                            实测把 EVA 本体的 MangaDex id 填进「四格新世紀」，数据照样被抓了进来 ——
@@ -1393,6 +1390,8 @@ namespace ComicManager
                                 };
                         }
 
+                        if (!Core.GetBool(data, "fillMissing", false))
+                            MetaSources.LogScrapeSource(log, src, id, meta, "按条目 ID 读取");
                         var res = new Dictionary<string, object> { { "meta", Scrape.MetaToJson(meta) } };
 
                         if (Core.GetBool(data, "volumes", false))
@@ -1405,12 +1404,13 @@ namespace ComicManager
                             foreach (var v in vols)
                                 list.Add(new Dictionary<string, object>
                                 {
-                                    {"volume", v.Volume}, {"gtin", v.Gtin}, {"url", v.Url}, {"date", v.Date},
+                                    {"volume", v.Volume}, {"gtin", v.Gtin}, {"url", v.Url}, {"date", v.Date}, {"summary", v.Summary},
                                     {"title", Scrape.CleanTitle(v.Title, meta.Series, meta.SeriesOriginal,
                                         meta.SeriesChinese, meta.SeriesEnglish, meta.KmoeName, meta.LocalizedSeries)}
                                 });
                             res["volumes"] = list.ToArray();
                         }
+                        res["trace"] = trace.ToArray();
                         return res;
                     }));
                     return;
@@ -1521,6 +1521,7 @@ namespace ComicManager
                 {
                     var msg = (Core.GetStr(data, "msg", "") ?? "").Trim();
                     if (msg.Length > 0) Scrape.Log(msg, "i");
+                    Scrape.LogReport(Core.GetList(data, "lines"));
                     body = MiniJson.Serialize(new Dictionary<string, object> { { "ok", true } });
                     return;
                 }
@@ -1581,7 +1582,8 @@ namespace ComicManager
                         return new Dictionary<string, object>
                         {
                             {"xml", Scrape.PreviewXml(meta, opt, pages)},
-                            {"seriesJson", Scrape.PreviewSeriesJson(meta, total,
+                            {"seriesJson", Scrape.PreviewSeriesJson(data.TryGetValue("seriesMeta", out var seriesData)
+                                ? Scrape.MetaFromJson(seriesData as Dictionary<string, object>) : meta, total,
                                 Core.GetStr(data, "target", "kavitacustom"))},
                             {"number", shown.Number}, {"volume", shown.Volume}, {"series", shown.Series}
                         };
@@ -1652,6 +1654,7 @@ namespace ComicManager
                                             Title = Core.GetStr(fd, "title", ""), Format = Core.GetStr(fd, "format", ""),
                                             Gtin = Core.GetStr(fd, "gtin", ""), Web = Core.GetStr(fd, "web", "").Trim(),
                                             Summary = Core.GetStr(fd, "summary", "").Trim(),
+                                            SummaryOverride = Core.GetBool(fd, "summaryOverride", false),
                                             Year = Core.GetStr(fd, "year", "").Trim(), Month = Core.GetStr(fd, "month", "").Trim(),
                                             Day = Core.GetStr(fd, "day", "").Trim(),
                                             DateOverride = Core.GetBool(fd, "dateOverride", false),

@@ -97,7 +97,9 @@ tools/
 Scrape.Scan        目录 → 系列（父文件夹 = 系列）→ 每本的卷 / 话 / 标题 / Format
 Sources.Search     仅 Bangumi：关键词 / 条目链接 → 候选（多轮变体取最高分，整串精确命中优先；同分保持来源顺序）
 Sources.Fetch      候选 id 或已记下的外部 id → Metadata；补空前按「同一本认定分」校验，跨源并发拉取后按语言优先级合并
-Sources.RelatedVolumes  Bangumi 关联条目 BFS（前传 / 续集 / 系列 / 单行本）→ 多卷合一的逐卷 ISBN / 标题 / 链接 / 日期
+Sources.FetchVolumeIsbns  Bangumi 单行本逐卷（普通刮削 / 单本系列）→ 逐卷标题 / ISBN / 链接 / 日期 / 简介
+Sources.RelatedVolumes    Bangumi 关联条目 BFS（前传 / 续集 / 系列 / 单行本）→ 多卷合一的逐卷条目
+Scrape.Logs / LogReport   刮削日志带递增 seq；按类别分组着色，写入不删旧日志
 index.html         用户改字段，「对比」看将要覆盖什么；写完重扫并从磁盘读回
 MetaWriter.Write   按档位渲染 ComicInfo，只替换包内 XML；附带 .bak / 留档 / series.json / 封面；先写临时文件再替换
 ```
@@ -115,6 +117,8 @@ MetaWriter.Write   按档位渲染 ComicInfo，只替换包内 XML；附带 .bak
 - **锁定与多卷合一都是元数据**：`Locked` / `MultiVolume` 同时写 ComicInfo 与 `series.json`，`ReadExternalIds` 采用「侧车存在就以它为准、键不在就是关」，否则关掉开关后旧 ComicInfo 的 `true` 会把它顶回来。旧的 `.locked` 标记只在扫描时迁移后删除。
 - **日期只从可信来源取**：`SetDate` 解析 `YYYY-MM-DD` / `YYYY/MM/DD` / `YYYY年M月D日` 三段，年空时整组不写；KMOE 的「最後出版」一律不读，`Core.BuildComicInfo` 里也不再拿 EPUB 的 `dc:date`（压制站制作日期）当出版年。
 - **写入后重扫**：`SC_WRITE` 记录本次受理的写入，轮询到完成后按路径清理草稿快照再 `doScan(true, true)` 从磁盘读回；对比基线 `FILE_KEYS` 必须覆盖所有会写的字段（含 year / month / day），否则写完会凭空显示差异。
+- **简介分两级**：系列简介只存 `series.json`（Custom 档的 `summary` / `description_text`），单册简介存包内 `ComicInfo.xml` 的 `<Summary>`；`ReadExternalIds` 读侧车时把系列简介读进 `m.Summary`，没写简介的 Custom 侧车按空处理。`buildJob` 用 `keepFileSummary` 判断这一册是否发自己的简介并带 `summaryOverride`：手动编辑 / 清空、回退、或已有简介才发自己的；否则发空让写入端沿用系列简介；`previewOne` 要带 `seriesMeta`，整组预览的 `series.json` 才不会被单册简介污染。
+- **刮削日志分组**：`Scrape.Log` 给每条记录递增 `seq`；前端统一走 `/api/log` 的 `lines`（`类别\t文本`），后端 `LogReport` 按 系列 / 命中 / 未命中 / 跳过 / 获取 / 补充 / 替换 / 单册 / 提示 的固定次序补 `[类别]` 前缀写入。`Scrape.StartWrite` 不再 `Logs.Clear()`（自动写入不能清掉刮削阶段的日志）；日志栏「清空」只是前端把 `SC_LOG_HIDDEN_THROUGH` 设到当前最大 `seq`，不删后台记录，轮询按 `seq` 判断增量。
 
 ## 看界面长什么样
 
@@ -158,6 +162,9 @@ dotnet run -c Release --project tools/ui_render -- tools/_shots/ui
 - **配置只能合并不能整份覆盖**：`/api/start` 的请求体只带转换那几个字段，直接 `SaveConfig(data)` 会把 kxx_cookie、Bangumi 凭据和全部 `scrape_*` 当成删除写盘。以 `LoadConfig()` 为底逐键覆盖；同时 `MainWindow.OnLoaded` 要在 `Api.InitConfigPath` 后立刻 `LoadConfig()`，否则冷启动第一次 fetch 时凭据还是空的。
 - **多卷合一的硬闸要覆盖所有入口**：自动刮削 / 刮削全部 / 点 Bangumi 候选三条路径都要拦「多册目录 + 无 KMOE id」，KMOE 站内搜索要登录、只靠标题猜会撞很高的错条目；单册系列不算多卷，不要拦。主库顺序按 `scrape_db_order`，多卷合一固定 Bangumi 当锚点。
 - **逐册字段别用竖线拼接**：标题或简介里本身带 `|` 会把字段串位，用 `ScrapeWriteFile` 结构化传递；`/api/scrape/write` 是异步排队，接口返回 `ok` 不代表落盘，测试要轮询 `/api/scrape/status` 等 `running:false`。
+- **单册简介和系列简介别混写**：`ScrapeWriteFile.SummaryOverride` 没带上，或 `previewOne` 没传 `seriesMeta`，单册简介就会把 `series.json` 的系列简介覆盖掉；手动改过或清空的单册简介要记进 `FILE_SUMMARY_INPUTS`，否则下次刮削会被补回。单册留下空简介时不要发 `summary` 当「沿用系列」的判定依据，要看 `summaryOverride`。
+- **逐卷缓存等抓齐再存**：`FetchOneIsbn` 的 `complete` 只在 ISBN、日期、简介都拿到（网页 `subject_summary` 或 API `summary`）时才为真；未完整的详情不进 `VolIsbnCache`，否则网络恢复后也补不回来。逐卷标题优先 `name_cn`，没有再用原名。
+- **单本系列已有日期不要被系列日期盖**：`applyScrapedFileDefaults` 只在 `f` 没有任何日期时才 `applySeriesDateToFiles`，否则刚抓到的单册日期会被旧的系列日期顶回去。
 - **发布前确认 Dev 标识**：`Brand.IsDev` 为 `true` 时，标题、关于和 `/api/version` 都会带 ` Dev` 后缀；用户文档里不要写 Dev 字样，打包前按发布状态确认该值。
 - **页面脚本的定时器要在事件绑定之前注册**。曾把不存在的 `renderRenTokens` 当函数裸传给 `addEventListener`，绑定阶段抛 `ReferenceError`，脚本在注册 `setInterval(poll/pollScrape)` 之前就中断 —— 表现是进度条和日志全停，看着像「写入没反应」。事件绑定一律用匿名函数包一层。
 - **设了 `display:flex/grid` 的元素，`hidden` 属性会失效**：浏览器默认的 `[hidden]{display:none}` 被作者样式盖掉，代码里 `el.hidden=true` 了界面还挂着破图。本项目全局加了 `[hidden]{display:none!important}`。

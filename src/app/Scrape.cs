@@ -118,13 +118,13 @@ namespace ComicManager
     public sealed class ScrapeWriteFile
     {
         public string Path, Volume, Number, Title, Format, Gtin, Web, Summary, Year, Month, Day;
-        public bool DateOverride, Manual;
+        public bool DateOverride, SummaryOverride, Manual;
 
         public void ApplyTo(Metadata m, bool restore)
         {
             m.Volume = Volume; m.Number = Number; m.Title = Title; m.Format = Format; m.GTIN = Gtin;
             m.VolumeUrl = Web;
-            if (restore || Summary.Length > 0) m.Summary = Summary;
+            if (restore || SummaryOverride || Summary.Length > 0) m.Summary = Summary;
             if (restore || DateOverride || Year.Length > 0 || Month.Length > 0 || Day.Length > 0)
             {
                 m.Year = Year; m.Month = Month; m.Day = Day;
@@ -149,6 +149,7 @@ namespace ComicManager
 
         public static bool Running { get { lock (Sync) return _running; } }
 
+        static long _logSeq;
         public static void Log(string msg, string level)
         {
             // 文件日志：设置页打开「写日志」后，每条步骤都会落盘，事后能查到是哪一步慢/失败
@@ -157,12 +158,26 @@ namespace ComicManager
             {
                 Logs.Add(new Dictionary<string, object>
                 {
-                    {"t", DateTime.Now.ToString("HH:mm:ss")},
+                    {"seq", ++_logSeq}, {"t", DateTime.Now.ToString("HH:mm:ss")},
                     {"m", msg != null && msg.Length > 400 ? msg.Substring(0, 400) : (msg ?? "")},
                     {"l", level}
                 });
                 if (Logs.Count > 900) Logs.RemoveRange(0, 300);
             }
+        }
+
+        public static void LogReport(List<string> lines)
+        {
+            if (lines == null || lines.Count == 0) return;
+            var labels = new[] { "系列", "命中", "未命中", "跳过", "获取", "补充", "替换", "单册", "提示" };
+            var levels = new[] { "group", "match", "miss", "miss", "fetch", "fill", "replace", "volume", "w" };
+            var entries = lines.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().Select(x => {
+                var parts = x.Split(new[] { '\t' }, 2);
+                var rank = parts.Length == 2 ? Array.IndexOf(labels, parts[0]) : -1;
+                return new { Rank = rank < 0 ? labels.Length - 1 : rank, Text = rank < 0 ? x : parts[1] };
+            }).OrderBy(x => x.Rank).ToArray();
+            lock (Sync)
+                foreach (var row in entries) Log("[" + labels[row.Rank] + "] " + row.Text, levels[row.Rank]);
         }
 
         public static Dictionary<string, object> Status()
@@ -742,8 +757,7 @@ namespace ComicManager
                 _running = true; _phase = "写入中";
                 _total = jobs.Count; _done = 0; _ok = 0; _err = 0; _skip = 0;
                 _current = "";
-                Logs.Clear();
-                _stop = false;
+                _stop = false; // 保留刮削结果，自动写入不能清掉上一阶段的日志
             }
 
             var th = new Thread(delegate() { RunWrite(jobs, opt, threads); });

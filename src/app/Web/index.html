@@ -213,6 +213,16 @@ font-size:11px;line-height:1.6;user-select:text}
 .log div{white-space:pre-wrap;word-break:break-all}
 .log .t{color:#A0A0A0;margin-right:6px}
 .log .e{color:var(--err)}.log .w{color:var(--warn)}.log .s{color:var(--accent);font-weight:600}
+#scLog{font-size:12px;line-height:1.7}
+#scLog .entry{display:grid;grid-template-columns:8ch minmax(0,1fr);gap:8px;padding:2px 6px;border-left:3px solid transparent;word-break:normal;overflow-wrap:anywhere}
+#scLog .t{color:#626b79;margin:0;font-variant-numeric:tabular-nums}
+#scLog .group{margin-top:10px;background:#e8edf4;color:#21344d;border-color:#516681;font-weight:700;border-radius:4px}
+#scLog .match{color:#166044;border-color:#409674}
+#scLog .miss{color:#8a421b;border-color:#cf8b5a}
+#scLog .fetch{color:#1b508e;border-color:#6f9ed3}
+#scLog .fill{color:#17666b;border-color:#58a0a3}
+#scLog .replace{color:#6b3984;border-color:#a779be}
+#scLog .volume{color:#414e78;border-color:#8090be}
 
 .prevwrap{flex:1 1 0;min-height:80px;overflow:auto}
 table.prev{width:100%;border-collapse:collapse;font-size:11.5px;user-select:text}
@@ -966,7 +976,7 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
                   <div class="fld full"><label>单册链接</label>
                     <input type="text" id="f_fweb" placeholder="留空则用「系列信息」里的系列链接"></div>
                   <div class="fld full"><label>本册简介</label>
-                    <textarea id="f_fsummary" placeholder="留空则用「系列信息」里的系列简介"></textarea></div>
+                    <textarea id="f_fsummary" placeholder="优先保留单册简介；缺失时使用系列简介"></textarea></div>
                 </div>
                 </div>
                 <div class="hint" style="margin-top:3px">
@@ -1080,7 +1090,7 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
             <button id="subLog" class="on" onclick="subTab('log')">日志</button>
             <button id="subPre" onclick="subTab('pre')">预览</button>
             <span class="sp" style="flex:1"></span>
-            <button id="btnScStop" class="mini" onclick="doScrapeStop()" disabled>停止</button>
+            <button id="btnScClearLog" class="mini" onclick="clearScrapeLogView()" title="只清空刮削日志的显示，不删除日志记录">清空</button>
             <button id="btnPre" class="mini" onclick="doPreviewMeta()">生成预览</button>
           </div>
           <div class="log" id="scLog"><div class="empty">暂无日志</div></div>
@@ -2078,6 +2088,7 @@ let ECHO = {path: '', gtin: '', web: ''};
    先改好的那几册就白改了。典型流程：逐册改 → 应用本册 → 再改下一册 → 应用全部。
    只记「和盘上原值不一样」的字段，避免把刚刮到的 ISBN / 链接又盖回旧值。 */
 let EDITS = {};   // dir → { path: {field: value} }
+const FILE_SUMMARY_INPUTS = new Set(); // 只保护手动改过的单册简介，包括明确清空
 const FILE_DATE_INPUTS = new Set(); // 手工改过日期的路径（不包含自动刮削差异）
 const FILE_TITLE_INPUTS = new Set(); // 单册手填或清空标题，不被后续刮削补回
 let SELECTION_REV = 0;
@@ -2087,6 +2098,7 @@ function discardDraft(s){
   delete EDITS[s.dir];
   delete RESTORES[s.dir];
   s.files.forEach(f => {
+    FILE_SUMMARY_INPUTS.delete(f.path);
     FILE_DATE_INPUTS.delete(f.path);
     FILE_TITLE_INPUTS.delete(f.path);
     if (FILES0[f.path]) Object.assign(f, FILES0[f.path]);
@@ -3470,7 +3482,11 @@ function readForm(){
     const echo = (ECHO.path === f.path) ? ECHO : {gtin: '', web: ''};
     f.gtin = (g && g === echo.gtin) ? (f.gtin || '') : g;
     f.web  = (w && w === echo.web)  ? (f.web  || '') : w;
-    f.summary = $('f_fsummary').value.trim();
+    const summary = $('f_fsummary').value.trim();
+    if (summary !== String(f.summary || '').trim()){
+      FILE_SUMMARY_INPUTS.add(f.path);
+      f.summary = summary;
+    }
     /* 日期也走回显判断：单本系列里显示的是系列级那份，不能把它钉成「这一册自己的」 */
     const yy = $('f_fyear').value.trim();
     const mm = $('f_fmonth').value.trim();
@@ -3602,8 +3618,13 @@ function renderDiff(){
   /* 单册：逐本比，只摆有改动的那几本。
      18 卷里改了 2 卷，铺 18 个空组只会把真正的改动淹掉。 */
   const books = [];
+  const seriesSummary = (META || {}).summary || '';
   diffOrder(s).forEach(function(f){
-    const rows = diffRows(FILE_DIFF, FILES0[f.path] || {}, {...f, title: fileTitle(s, f)});
+    const keepSummary = keepFileSummary(s, f);
+    const summary = keepSummary ? f.summary || '' : seriesSummary;
+    const fields = !keepSummary && seriesSummary ? FILE_DIFF.map(([k, label]) =>
+      [k, k === 'summary' ? '本册简介（沿用系列）' : label]) : FILE_DIFF;
+    const rows = diffRows(fields, FILES0[f.path] || {}, {...f, title: fileTitle(s, f), summary});
     if (rows.length) books.push({file: f, rows: rows});
   });
 
@@ -4089,9 +4110,10 @@ async function fillAllSources(){
     }
 
     /* KMOE 主系列：先取回来铺底，KMOE 站名（kmoeName）也随这条一起拿到 */
-    let kmoe = null;
+    let kmoe = null, kmTrace = [];
     if (kb){
       const km = await api('/api/scrape/fetch', {source: 'kxx', id: ids.kxx});
+      kmTrace = (km && km.trace) || [];
       if (!km || !km.meta){
         toast('KMOE #' + ids.kxx + ' 取不到（Cookie 失效 / 条目下架），多卷合一没法继续', 6500);
         return;
@@ -4120,6 +4142,7 @@ async function fillAllSources(){
       const cands = (r.candidates || []).filter(function(c){ return c.score >= 0.6; })
         .sort(function(a, b){ return rank(a) - rank(b) || b.score - a.score; });
       if (!cands.length){
+        await scrapeReport(s, src.map(k => '未命中\t' + (SRC_LABEL[k] || k) + '：没有达到 60% 的主条目'));
         toast('按名字没搜到 ≥60% 的条目：' + term + '。已经知道是哪一条的话，'
               + '把它的 id 填进「外部数据库 id」再点这里 —— 有 id 就不再走分数闸门。', 8000);
         return;
@@ -4134,11 +4157,11 @@ async function fillAllSources(){
         source: main.source, id: main.id, term: term, sources: src,
         fillMissing: true, minScore: clampScore($('stMinScore').value),
         ids: ids, looseCheck: $('stLoose').checked, kmoeName: kName,
-        volumes: !kb && s.files.length > 1
+        volumes: !kb
       })});
     const j = await resp.json();
     if (!isScrapeCurrent(s, rev)) return;
-    if (j && j.err){ toast(j.err, 3600); return; }
+    if (j && j.err){ await scrapeReport(s, kmTrace, j.trace || ['提示\t' + j.err]); toast(j.err, 3600); return; }
     if (j && j.needConfirm){
       toast((j.msg || '这个条目的书名与系列名对不上') + '。确认的话再点一次「刮削全部」。', 6500);
       return;
@@ -4152,6 +4175,7 @@ async function fillAllSources(){
     const m = blankMeta();
     seedIdentity(m, s);
     mergeMeta(m, j.meta || {});
+    const overlay = kmoe ? sourceOverlay(m, stripKmoeDate({...kmoe})) : '';
     if (kmoe) mergeMeta(m, stripKmoeDate(Object.assign({}, kmoe)));
     preferMainDate(m, j.meta || {});
     const bid = m.bangumiId || ids.bangumi;
@@ -4166,8 +4190,9 @@ async function fillAllSources(){
     keepFlags(m, s);
     inferMeta(m);
     syncWebFromIds(m);
-    if (kb) await fillRelatedVolumes(s, m, () => isScrapeCurrent(s, rev));
-    else applyVolumeIsbns(s, j.volumes);
+    const volumes = [];
+    if (kb) await fillRelatedVolumes(s, m, () => isScrapeCurrent(s, rev), volumes);
+    else if ((j.volumes || []).length) volumes.push(...volumeReport(s, applyVolumeIsbns(s, j.volumes)));
     if (!isScrapeCurrent(s, rev)) return;
     applyScrapedFileDefaults(s, m);
     keepFlags(m, s);
@@ -4177,6 +4202,7 @@ async function fillAllSources(){
     META_DIR = s.dir;
     fillForm(META); renderChips(); updateEditSrc();
     if (ETAB === 'diff') renderDiff();
+    await scrapeReport(s, kmTrace, j.trace, overlay, volumes);
     toast('刮削全部：主库 ' + (SRC_LABEL[main.source] || main.source) + '（' + how + '）'
           + '，其余启用的库按语言顺序补空', 4200);
   } finally {
@@ -4226,8 +4252,20 @@ function fieldLabel(key){
   return key;
 }
 /* 把前端算出来的结论写进后端日志（日志框只读 Scrape.Logs） */
-async function logLine(msg){
-  try { await api('/api/log', {msg: msg}); } catch(e){}
+async function scrapeReport(s, ...parts){
+  const lines = parts.flat().filter(Boolean);
+  if (!lines.length) return;
+  try { await api('/api/log', {lines: ['系列\t' + s.name, ...lines]}); } catch(e){}
+}
+function volumeReport(s, result){
+  const r = result;
+  return ['单册\tBangumi：本地配对 ' + r.matched + '/' + s.files.length + ' 册；配对册中简介 ' + r.available + ' 条',
+    r.summaries && '补充\tBangumi：单册简介 ' + r.summaries + ' 条',
+    r.replaced && '替换\tBangumi：单册简介 ' + r.replaced + ' 条'];
+}
+function sourceOverlay(before, incoming){
+  const keys = FIELD_LABELS.filter(([k]) => incoming[k] && before[k] && before[k] !== incoming[k]);
+  return keys.length ? '替换\tKMOE：' + keys.map(([k]) => fieldLabel(k)).join('、') + '（多卷合一，以 KMOE 为主）' : '';
 }
 
 /* 校验用「系列名」：优先中文名，其次系列名 / 目录名。跨语言的 id 靠它比对不出来，
@@ -4261,7 +4299,7 @@ async function fetchEntry(c, replace, onlyThis, force){
     return await fetchKb(s0, c.source === 'bangumi' ? c.id : '');
   }
   /* 多本系列才去查每卷 ISBN：那是按「单行本」子条目逐本请求的，单本就别浪费这一次 */
-  const wantVols = s0.files.length > 1 && (!onlyThis || c.source === 'bangumi');
+  const wantVols = !onlyThis || c.source === 'bangumi';
 
   /* 外部 id 那一栏的「抓取」只动它自己那个库；从搜索结果里点一条（首次刮削）才走整串勾选的源。
      checkName 只在单库直取时带：让后端比一下「这个 id 取回来的书名」和系列名，
@@ -4291,7 +4329,7 @@ async function fetchEntry(c, replace, onlyThis, force){
       + '。确认无误的话，再点一次「抓取」。', 6500);
     return 'needConfirm';
   }
-  if (j.err){ toast(j.err, 3200); return 'err'; }
+  if (j.err){ await scrapeReport(s0, j.trace || ['提示\t' + j.err]); toast(j.err, 3200); return 'err'; }
   const got = j.meta || {};
   const s = s0;
 
@@ -4328,8 +4366,8 @@ async function fetchEntry(c, replace, onlyThis, force){
   META = APPLIED[s.dir] = m;
   META_DIR = s.dir;
 
-  /* 单库补充：把「这一趟到底补进了什么」写成日志。
-     后端只负责把条目取回来，哪些字段是空着的、哪些被换成了中文，只有这里知道。 */
+  const changes = [];
+  /* 单库补充：区分从来源获取的字段与实际应用到草稿的字段。 */
   if (onlyThis){
     const added = [], swapped = [];
     Object.keys(META || {}).forEach(k => {
@@ -4341,15 +4379,9 @@ async function fetchEntry(c, replace, onlyThis, force){
       else if (was !== now) swapped.push(fieldLabel(k));
     });
     const label = SRC_LABEL[c.source] || c.source;
-    if (!added.length && !swapped.length)
-      logLine('补充 ' + label + '：没有可补的字段（已有的值不覆盖）');
-    else {
-      let msg = '补充 ' + label + '：';
-      if (added.length) msg += '填了 ' + added.join('、');
-      if (added.length && swapped.length) msg += '；';
-      if (swapped.length) msg += '换成了 ' + swapped.join('、');
-      logLine(msg);
-    }
+    if (added.length) changes.push('补充\t' + label + '：' + added.join('、'));
+    if (swapped.length) changes.push('替换\t' + label + '：' + swapped.join('、'));
+    if (!added.length && !swapped.length) changes.push('提示\t' + label + '：系列字段未变更');
   }
 
   /* 按 id 抓过的那一条，把 id 记回字段：写进 XML 与 series.json 之后，
@@ -4386,7 +4418,8 @@ async function fetchEntry(c, replace, onlyThis, force){
   renderChips();
   updateEditSrc();
   if (ETAB === 'diff') renderDiff();
-  toast('已填入：' + (META.series || c.title) + (isbnHit ? '（附 ' + isbnHit + ' 条 ISBN）' : ''));
+  await scrapeReport(s, j.trace, changes, (j.volumes || []).length ? volumeReport(s, vi) : []);
+  toast('已填入：' + (m.series || c.title) + (isbnHit ? '（附 ' + isbnHit + ' 条 ISBN）' : ''));
   return 'ok';
 }
 
@@ -4852,6 +4885,10 @@ function openSelected(){
    留着会兜底：扫描时系列级那份取自第一本（多半是番外，Format=Special、标题带「增刊+番外」），
    只应用一册时就被套到被编辑的那一册上 —— 清空号后突然变 SP、还多了标题，就是这个。
    判断要用「这个系列有几本」，不是「这一批发几本」。 */
+function keepFileSummary(s, f){
+  return !!RESTORES[s.dir] || FILE_SUMMARY_INPUTS.has(f.path) || !!String(f.summary || '').trim();
+}
+
 function buildJob(s, meta, onlyFile){
   const restoring = RESTORES[s.dir];
   const selected = (onlyFile != null && onlyFile >= 0) ? [s.files[onlyFile]] : s.files;
@@ -4879,8 +4916,7 @@ function buildJob(s, meta, onlyFile){
     restore: !!restoring,
     seriesAssets: !restoring || (restoring.full && files.length === restoring.paths.size),
     meta: m,
-    /* 单册链接 / 本册简介只在「真的和系列级不一样」时才发：扫描会把包内那份读回来，
-       原样回传等于把旧值钉死 —— 以后改系列简介，那些书也不会跟着变。 */
+    /* 有单册简介就写单册；缺失时沿用系列简介。回退和手动清空不继承。 */
     files: files.map(f => ({
       path: f.path,
       volume: pick(f, 'volume'), number: pick(f, 'number'),
@@ -4890,7 +4926,8 @@ function buildJob(s, meta, onlyFile){
          写完打开对比是「单册链接 空 → 6157」，重新扫一遍（新值也没了）就消失。
          扫描时 SplitWebs 已经把「几本共有」的链接归到系列级了，剩下的就是这一册自己的。 */
       web: f.web || (!restoring && !many && !('web' in fileEdits(s, f)) ? soloWeb : ''),
-      summary: restoring || f.summary !== m.summary ? (f.summary || '') : '',
+      summary: keepFileSummary(s, f) ? f.summary || '' : '',
+      summaryOverride: keepFileSummary(s, f),
       year: f.year || '', month: f.month || '', day: f.day || '',
       dateOverride: !!restoring || many || FILE_DATE_INPUTS.has(f.path) || hasDateEdit(fileEdits(s, f)),
       /* 这一本被用户亲手改过 卷/话/类型 → 后端关掉「程序替你改值」的规则。
@@ -5104,21 +5141,21 @@ async function runAutoScrape(targets, src){
       const ids = idsOf(live);
       const kid = kb ? kbKmoeId(s) : '';
       if (kb && !kid){
-        await logLine('跳过「' + s.name + '」：多卷合一没填 KMOE 条目 id');
+        await scrapeReport(s, '跳过\tKMOE：多卷合一未填条目 ID');
         miss++;
         continue;
       }
 
       /* KMOE 先取回来：它既是主系列，也是「KMOE 站名」的唯一来源 ——
          其余库再拿中文名去搜 KMOE 是对不上的（站上是繁体原名）。 */
-      let kmoe = null;
+      let kmoe = null, kmTrace = [];
       if (kb){
         try{
           const km = await api('/api/scrape/fetch', {source:'kxx', id: kid});
-          if (km && km.meta) kmoe = km.meta;
+          if (km && km.meta){ kmoe = km.meta; kmTrace = km.trace || []; }
         }catch(e){}
         if (!kmoe){
-          await logLine('跳过「' + s.name + '」：KMOE #' + kid + ' 取不到（Cookie 失效 / 条目下架）');
+          await scrapeReport(s, '未命中\tKMOE #' + kid + '：未返回详情');
           miss++;
           continue;
         }
@@ -5151,8 +5188,7 @@ async function runAutoScrape(targets, src){
         c = (r.candidates || [])[0];
       }
       if (!c || c.score < 0.6){
-        if (kb) await logLine('跳过「' + s.name + '」：Bangumi 没搜到 ≥60% 的锚点条目，'
-                              + '在「外部数据库 id」里填一册的 Bangumi id 再来');
+        await scrapeReport(s, src.map(k => '未命中\t' + (SRC_LABEL[k] || k) + '：没有采用的主条目（搜索「' + term + '」）'));
         miss++;
         continue;
       }
@@ -5166,7 +5202,7 @@ async function runAutoScrape(targets, src){
         ids: ids,
         /* KMOE 站名：让后端在搜 KMOE 时用它，而不是拿中文名去撞 */
         kmoeName: kmoeName,
-        volumes: !kb && s.files.length > 1
+        volumes: !kb
       });
 
       let d = await grab(c);
@@ -5176,7 +5212,7 @@ async function runAutoScrape(targets, src){
         const alt = (r.candidates || [])[0];
         if (alt && alt.score >= 0.6) d = await grab(alt);
       }
-      if (!d.meta){ miss++; continue; }
+      if (!d.meta){ await scrapeReport(s, kmTrace, d.trace || ['提示\t' + (d.err || '未返回元数据')]); miss++; continue; }
 
       const m = blankMeta();
       seedIdentity(m, s);          // 已知的 id / 链接先铺回来（链接只增不减）
@@ -5187,6 +5223,7 @@ async function runAutoScrape(targets, src){
       if ($('stKeepOld').checked && s.hasMeta && s.existing) mergeMeta(m, s.existing);
       mergeMeta(m, d.meta);
       /* KMOE 那份最后盖 = 主，但**日期先清掉**：年份只认 Bangumi */
+      const overlay = kmoe ? sourceOverlay(m, stripKmoeDate({...kmoe})) : '';
       if (kb && kmoe) mergeMeta(m, stripKmoeDate(Object.assign({}, kmoe)));
       /* 出版时间以主库为准（KMOE 的是代理版最后出版年，不是这套书的年份） */
       preferMainDate(m, d.meta);
@@ -5205,14 +5242,16 @@ async function runAutoScrape(targets, src){
       /* 链接按 id 现算：seedIdentity 会把盘上旧的链接铺回来，这一轮若换了某个库的 id，
          旧那条必须在这里被顶掉 —— 只并集不清洗的话，写出去就是「新旧两条并存」。 */
       syncWebFromIds(m);
-      if (kb) await fillRelatedVolumes(s, m);
-      else applyVolumeIsbns(s, d.volumes);
+      const volumes = [];
+      if (kb) await fillRelatedVolumes(s, m, null, volumes);
+      else if ((d.volumes || []).length) volumes.push(...volumeReport(s, applyVolumeIsbns(s, d.volumes)));
       applyScrapedFileDefaults(s, m);
       s.files.forEach(f => rememberEdit(f, s));
       APPLIED[s.dir] = m;
       jobs.push(buildJob(s, m, null));
       hit++;
-    }catch(e){ miss++; }
+      await scrapeReport(s, kmTrace, d.trace, overlay, volumes);
+    }catch(e){ await scrapeReport(s, '提示\t刮削失败：' + (e.message || e)); miss++; }
     if (i % 2 === 0) renderSeries();
   }
 
@@ -5230,23 +5269,26 @@ async function runAutoScrape(targets, src){
    免得把 3 卷的号安到 2 册上。用户已经亲手改过的字段（EDITS 里有记录）保持原样。 */
 function isScrapeCurrent(s, rev){ return rev === SELECTION_REV && SERIES[SEL] === s && !RESTORES[s.dir]; }
 
-async function fillRelatedVolumes(s, m, stillCurrent){
+async function fillRelatedVolumes(s, m, stillCurrent, report = []){
   const id = String((m && m.bangumiId) || '').trim();
-  if (!id) return 0;
+  if (!id){ report.push('单册\tBangumi：未设置锚点，未查询逐册信息'); return 0; }
   const j = await api('/api/scrape/volumes',
     {source:'bangumi', id, name: m.kmoeName || '', series: m.series || ''});
   if (stillCurrent && !stillCurrent()) return 0;
   const items = (j && j.items) || [];
+  report.push(...((j && j.trace) || []));
   if (!j || !j.ok || !items.length){
     toast('多卷合一：Bangumi 这条没有关联书籍，逐卷信息没填', 3200);
     return 0;
   }
   if (items.length !== s.files.length){
+    report.push('单册\tBangumi：关联 ' + items.length + ' 卷、本地 ' + s.files.length + ' 册，未应用');
     toast('多卷合一：关联条目排到 ' + items.length + ' 卷，本系列 ' + s.files.length + ' 册，没有按卷填', 3600);
     return 0;
   }
   const res = applyVolumeIsbns(s, items, true);
-  return res.n + res.links + res.dates + res.titles;
+  report.push(...volumeReport(s, res));
+  return res.n + res.links + res.dates + res.titles + res.summaries + res.replaced;
 }
 
 /* "2000-10-14" → f.year / f.month / f.day。只有年也给得动，缺的段留空。 */
@@ -5277,12 +5319,14 @@ async function fetchKb(s, anchorId){
 
   const kj = await api('/api/scrape/fetch', {source:'kxx', id: kid});
   if (!kj || !kj.meta){
+    await scrapeReport(s, (kj && kj.trace) || ['未命中\tKMOE #' + kid]);
     toast('KMOE #' + kid + ' 取不到（Cookie 失效 / 条目下架）', 6000);
     return 'err';
   }
-  let bg = null;
+  let bg = null, bgTrace = [];
   if (bId){
     const bj = await api('/api/scrape/fetch', {source:'bangumi', id: bId});
+    bgTrace = (bj && bj.trace) || [];
     if (bj && bj.meta) bg = bj.meta;
     else toast('Bangumi #' + bId + ' 取不到：系列信息按 KMOE 填，逐卷没有锚点', 5200);
   }
@@ -5291,12 +5335,14 @@ async function fetchKb(s, anchorId){
   const m = blankMeta();
   seedIdentity(m, s);
   if (bg) mergeMeta(m, bg);
+  const overlay = sourceOverlay(m, stripKmoeDate({...kj.meta}));
   mergeMeta(m, stripKmoeDate(Object.assign({}, kj.meta)));
   preferMainDate(m, bg);
   mergeMeta(m, local);
   if (!m.series) m.series = s.name || '';
   inferMeta(m);
-  const n = bId ? await fillRelatedVolumes(s, m, () => isScrapeCurrent(s, rev)) : 0;
+  const volumes = [];
+  const n = await fillRelatedVolumes(s, m, () => isScrapeCurrent(s, rev), volumes);
   if (!isScrapeCurrent(s, rev)) return 'blocked';
   keepFlags(m, s);
   syncWebFromIds(m);
@@ -5307,14 +5353,15 @@ async function fetchKb(s, anchorId){
   META_DIR = s.dir;
   fillForm(META); renderChips(); updateEditSrc();
   if (ETAB === 'diff') renderDiff();
-  toast('多卷合一：' + (META.series || s.name) + '（KMOE 为主'
+  await scrapeReport(s, kj.trace, bgTrace, overlay, volumes);
+  toast('多卷合一：' + (m.series || s.name) + '（KMOE 为主'
         + (bId ? (n ? '，逐卷 ' + n + ' 项已填' : '，逐卷已核对') : '，未填 Bangumi 锚点') + '）', 4200);
   return 'ok';
 }
 
 /* 普通刮削和多卷合一都以卷号匹配，不按文件列表位置猜。 */
 function applyVolumeIsbns(s, vols, related = false){
-  const res = {n: 0, links: 0, dates: 0, titles: 0};
+  const res = {matched: 0, n: 0, links: 0, dates: 0, titles: 0, summaries: 0, replaced: 0, available: 0};
   const volKey = v => /^\d+$/.test(String(v || '').trim()) ? Number(v) : 0;
   const map = new Map();
   (vols || []).forEach(v => {
@@ -5325,6 +5372,16 @@ function applyVolumeIsbns(s, vols, related = false){
     if (isSpecialFile(f) || /^SP/i.test(f.label || '')) return;
     const hit = map.get(volKey(f.volume || f.number));
     if (!hit) return;
+    res.matched++;
+    const summary = String(hit.summary || '').trim();
+    if (summary){
+      res.available++;
+      if (!FILE_SUMMARY_INPUTS.has(f.path) && summary !== (f.summary || '')){
+        if (f.summary) res.replaced++;
+        else res.summaries++;
+        f.summary = summary;
+      }
+    }
     const ed = fileEdits(s, f);
     if (hit.gtin && !('gtin' in ed)){ f.gtin = hit.gtin; res.n++; }
     if (hit.url && !('web' in ed) && (!f.web || related)){ f.web = hit.url; res.links++; }
@@ -5362,7 +5419,7 @@ function applyScrapedFileDefaults(s, m){
   const ed = fileEdits(s, f);
   if (!f.gtin && m.gtin && !('gtin' in ed)) f.gtin = m.gtin;
   if (!f.web && !('web' in ed)) f.web = soloWebOf(m);
-  applySeriesDateToFiles(s, m);
+  if (!DATE_KEYS.some(k => f[k])) applySeriesDateToFiles(s, m);
 }
 
 /* 单本系列的条目就是本册；多本系列不使用系列日期补任何一册。 */
@@ -5385,13 +5442,13 @@ async function previewOne(s, m, f){
   const job = buildJob(s, m, s.files.indexOf(f));
   const file = job.files[0];
   if (!file) return {err:'这册没有留档，不在回退写入范围内'};
-  const meta = job.meta;
+  const meta = {...job.meta};
   ['volume','number','title','format','gtin'].forEach(k => { meta[k] = file[k]; });
   meta.volumeUrl = file.web;
-  if (job.restore || file.summary) meta.summary = file.summary;
+  if (job.restore || file.summaryOverride || file.summary) meta.summary = file.summary;
   if (file.dateOverride || DATE_KEYS.some(k => file[k]))
     DATE_KEYS.forEach(k => { meta[k] = file[k]; });
-  return api('/api/scrape/preview', {meta, target: SC.target, restore: job.restore, manual: file.manual,
+  return api('/api/scrape/preview', {meta, seriesMeta: job.meta, target: SC.target, restore: job.restore, manual: file.manual,
     collections: $('stCollections').checked, skipNumber: $('stSkipNum').checked,
     spVolZero: $('stSpVolZero').checked, pageCount: f.pages, totalIssues: job.totalIssues});
 }
@@ -5407,7 +5464,7 @@ async function doPreviewMeta(){
   showPreText('正在渲染…');
 
   const KEEP = ['Series','SeriesOriginal','SeriesEnglish','Volume','Number','Title',
-                'Format','GTIN','Year','Month','Day','Manga','LanguageISO','PageCount','SeriesGroup','Publisher'];
+                'Format','GTIN','Year','Month','Day','Manga','LanguageISO','PageCount','SeriesGroup','Publisher','Summary'];
 
   /* 分册：一张「字段 / 最终值」的表，加一份原始 XML */
   if (one){
@@ -5456,7 +5513,7 @@ async function doPreviewMeta(){
   }
 
   let h = '<div class="phead">整组预览　共 <b>' + s.files.length + '</b> 本　'
-        + '系列字段（书名 / 作者 / 分级 / 简介…）整组共用，下表只列每册会不同的'
+        + '系列简介存入 series.json，各册简介存入各自的 ComicInfo.xml'
         + '</div>';
   h += '<table class="prev grid"><thead><tr>'
      + '<th style="width:30px">#</th><th style="width:44px">卷</th><th style="width:44px">话</th>'
@@ -5474,7 +5531,7 @@ async function doPreviewMeta(){
        + '<td style="color:#8C8C8C">' + (r.links || 0) + '</td></tr>';
   });
   h += '</tbody></table>';
-  h += '<div class="sub">第一本的完整 XML（其余各本除上表列出的差异外相同）</div>';
+  h += '<div class="sub">第一本的完整 XML（其他册的简介、出版日期等请在单册预览中查看）</div>';
   h += '<pre>' + esc(first ? first.xml : '') + '</pre>';
   h += '<div class="sub">series.json（系列级，每本不重复）</div>';
   h += '<pre>' + esc(first ? (first.seriesJson || '') : '') + '</pre>';
@@ -5671,6 +5728,32 @@ window.addEventListener('resize', function(){ if (PAGE === 'scrape') layoutApply
 
 /* ---------- 刮削进度 ---------- */
 let SC_WRITE = null; // 已受理的写入；等完成后才更新磁盘基线
+let SC_LOG_SEQ = 0, SC_LOG_HIDDEN_THROUGH = 0;
+
+function clearScrapeLogView(){
+  // 以当前已显示的序号为界；只隐藏旧记录，不调用后端清理接口。
+  SC_LOG_HIDDEN_THROUGH = SC_LOG_SEQ;
+  const b = $('scLog');
+  b.innerHTML = '<div class="empty">暂无日志</div>';
+  b.scrollTop = 0;
+}
+
+function renderScrapeLog(log){
+  const tail = log[log.length - 1];
+  const logKey = tail ? (tail.seq ?? JSON.stringify([log.length, tail])) : 0;
+  if (logKey === SC_LASTLOG) return;
+  SC_LASTLOG = logKey;
+  SC_LOG_SEQ = Math.max(SC_LOG_SEQ, tail?.seq || 0);
+  const visible = SC_LOG_HIDDEN_THROUGH ? log.filter(x => x.seq > SC_LOG_HIDDEN_THROUGH) : log;
+  const b = $('scLog');
+  const follow = b.scrollHeight - b.scrollTop - b.clientHeight < 24;
+  const top = b.scrollTop;
+  const styles = new Set(['group','match','miss','fetch','fill','replace','volume','w','e','s']);
+  b.innerHTML = visible.length ? visible.map(x => '<div class="entry ' + (styles.has(x.l) ? x.l : '') + '">'
+    + '<span class="t">' + esc(x.t) + '</span><span>' + esc(x.m) + '</span></div>').join('')
+    : '<div class="empty">暂无日志</div>';
+  b.scrollTop = follow ? b.scrollHeight : top;
+}
 
 async function pollScrape(){
   if (PAGE !== 'scrape') return;
@@ -5681,7 +5764,6 @@ async function pollScrape(){
     $('scOk').textContent = j.ok; $('scSkip').textContent = j.skip; $('scErr').textContent = j.err;
     $('scCurrent').textContent = j.current || '';
     $('scBar').style.width = (j.total ? Math.min(100, j.done / j.total * 100) : 0) + '%';
-    $('btnScStop').disabled = !j.running;
     /* 跑着的时候写入按钮全禁用；停下来再按「单册 / 整组」互斥规则还原 */
     const busy = !!j.running;
     ['btnApplyOne', 'btnWriteGroup', 'btnAuto', 'btnSelAll'].forEach(function(id){
@@ -5702,6 +5784,7 @@ async function pollScrape(){
             delete RESTORES[job.dir];
           }
           job.files.forEach(f => {
+            FILE_SUMMARY_INPUTS.delete(f.path);
             FILE_DATE_INPUTS.delete(f.path);
             FILE_TITLE_INPUTS.delete(f.path);
           });
@@ -5716,14 +5799,7 @@ async function pollScrape(){
     report({phase: j.phase || '待命',
       count: '完成 ' + (j.done||0) + '/' + (j.total||0),
       current: j.current || ''});
-    if (j.log.length !== SC_LASTLOG){
-      SC_LASTLOG = j.log.length;
-      const b = $('scLog');
-      b.innerHTML = j.log.length ? j.log.map(x => '<div class="' + (x.l === 'i' ? '' : x.l) + '">'
-        + '<span class="t">' + x.t + '</span>' + esc(x.m) + '</div>').join('')
-        : '<div class="empty">暂无日志</div>';
-      b.scrollTop = b.scrollHeight;
-    }
+    renderScrapeLog(j.log);
   }catch(e){}
 }
 

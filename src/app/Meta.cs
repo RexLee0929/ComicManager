@@ -1670,6 +1670,11 @@ namespace ComicManager
                 var root = MiniJson.Parse(File.ReadAllText(path, Encoding.UTF8)) as Dictionary<string, object>;
                 if (root == null) return 0;
                 object raw;
+                // 包内 Summary 是逐册简介；系列侧车才是系列简介的来源。
+                if (root.TryGetValue("summary", out var synopsis) || root.TryGetValue("description_text", out synopsis))
+                    m.Summary = synopsis as string ?? "";
+                else if (root.ContainsKey("totalBookCount") || root.ContainsKey("sortName") || root.ContainsKey("releaseYear"))
+                    m.Summary = ""; // Custom 档位省略空简介
 
                 /* KMOE 站名不是 id，但同样只留在系列元数据里（目录名被合法化以后，原名只剩这一份）。
                    先读它，再读到没读到 externalIds 都不影响。 */
