@@ -1325,6 +1325,17 @@ namespace ComicManager
                     return;
                 }
 
+                if (req.Path == "/api/scrape/fetch-volume-link")
+                {
+                    body = MiniJson.Serialize(Guard(delegate
+                    {
+                        var v = MetaSources.FetchBangumiVolumeLink(Core.GetStr(data, "link", "").Trim(),
+                            Core.GetStr(data, "volume", ""));
+                        return new Dictionary<string, object> { {"title", v.Title}, {"gtin", v.Gtin},
+                            {"summary", v.Summary}, {"date", v.Date} };
+                    }));
+                    return;
+                }
                 if (req.Path == "/api/scrape/fetch")
                 {
                     body = MiniJson.Serialize(Guard(delegate

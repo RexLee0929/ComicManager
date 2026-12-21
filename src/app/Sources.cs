@@ -1931,7 +1931,52 @@ namespace ComicManager
         /// 取一个单行本条目的 ISBN，顺带把发售日带回来（同一个页面就有，不多发请求）。
         /// 日期用于单册页的「出版时间」；拿不到就留空，不编造。
         /// </summary>
-        static string FetchOneIsbn(string subjectId, out string date, out string summary, out bool complete, string knownDate = "")
+        public static VolumeIsbn FetchBangumiVolumeLink(string link, string expectedVolume)
+        {
+            if (!Uri.TryCreate(link, UriKind.Absolute, out var uri) ||
+                (uri.Scheme != "https" && uri.Scheme != "http") || !uri.IsDefaultPort || uri.UserInfo.Length > 0 ||
+                (uri.Host != "bgm.tv" && uri.Host != "bangumi.tv" && uri.Host != "chii.in"))
+                throw new ArgumentException("请输入 Bangumi 单册条目链接");
+            var match = Regex.Match(uri.AbsolutePath, @"^/subject/([1-9][0-9]{0,11})/?$");
+            if (!match.Success) throw new ArgumentException("请输入 Bangumi 单册条目链接（/subject/数字）");
+            var id = match.Groups[1].Value;
+            var txt = BangumiJson(ApiUrl("/v0/subjects/" + id));
+            var d = string.IsNullOrEmpty(txt) ? null : MiniJson.Parse(txt) as Dictionary<string, object>;
+            if (d == null || !string.Equals(S(d, "id"), id, StringComparison.Ordinal) || S(d, "type") != "1")
+                throw new InvalidOperationException("未找到 Bangumi 书籍条目");
+
+            var name = Clean(S(d, "name"));
+            var localized = Clean(S(d, "name_cn"));
+            var numbers = new HashSet<int>();
+            void AddVolume(string value)
+            {
+                if (int.TryParse(value, out var n) && n > 0) numbers.Add(n);
+            }
+            foreach (var title in new[] { name, localized })
+            {
+                var v = Regex.Match(title, @"(?:[（(]\s*([0-9]{1,3})\s*[）)]|(?:第\s*)?([0-9]{1,3})\s*[卷巻册冊]|\bvol\.?\s*([0-9]{1,3}))\s*$", RegexOptions.IgnoreCase);
+                if (v.Success) for (int i = 1; i <= 3; i++) AddVolume(v.Groups[i].Value);
+            }
+            foreach (var box in Objs(Get(d, "infobox")))
+            {
+                var key = S(box, "key").TrimEnd(':', '：', ' ');
+                if (key == "卷号" || key == "卷次" || key == "冊次" || key == "巻号")
+                    AddVolume(InfoboxValue(Get(box, "value")).Trim());
+            }
+            if (numbers.Count > 1) throw new InvalidOperationException("Bangumi 条目中的卷号不一致，已停止填充");
+            var volume = "";
+            foreach (var n in numbers)
+            {
+                volume = n.ToString(CultureInfo.InvariantCulture);
+                if (int.TryParse(expectedVolume, out var expected) && expected > 0 && n != expected)
+                    throw new InvalidOperationException("Bangumi 条目标注第 " + n + " 卷，与当前第 " + expected + " 卷冲突");
+            }
+            var gtin = FetchOneIsbn(id, out var date, out var summary, out _, subject: d);
+            return new VolumeIsbn { Volume = volume, Title = localized.Length > 0 ? localized : name,
+                Gtin = gtin, Date = date, Summary = summary };
+        }
+
+        static string FetchOneIsbn(string subjectId, out string date, out string summary, out bool complete, string knownDate = "", Dictionary<string, object> subject = null)
         {
             date = knownDate;
             summary = "";
@@ -1975,10 +2020,14 @@ namespace ComicManager
                 }
             }
 
-            var txt = BangumiJson(ApiUrl("/v0/subjects/" + subjectId));
-            if (string.IsNullOrEmpty(txt)) return isbn;
-            var d = MiniJson.Parse(txt) as Dictionary<string, object>;
-            if (d == null) return isbn;
+            var d = subject;
+            if (d == null)
+            {
+                var txt = BangumiJson(ApiUrl("/v0/subjects/" + subjectId));
+                if (string.IsNullOrEmpty(txt)) return isbn;
+                d = MiniJson.Parse(txt) as Dictionary<string, object>;
+                if (d == null) return isbn;
+            }
 
             complete = true;
             if (summary.Length == 0) summary = Clean(S(d, "summary"));

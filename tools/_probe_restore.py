@@ -84,7 +84,7 @@ window.addEventListener('load', () => setTimeout(async () => {
     let orig = {meta:{series:'A', year:'1998', month:'07', day:'09'}, file:'v0.cbz', files:[
       {path:'a\\V0.CBZ', volume:'1', year:'', month:'', day:'', summary:''},
       {path:'A/v1.cbz', volume:'2', year:'1998', month:'07', day:'09'}]};
-    let sent, release;
+    let sent, release, volumeRequest, releaseVolume, fetchRequest;
     const vol1 = {volume:'1', url:'https://bgm.tv/subject/183322', gtin:'9784048544948', date:'2010-06-26'};
     const vol2 = {volume:'2', url:'https://bgm.tv/subject/183323', gtin:'9784048545907', date:'2011-01-26'};
     const artTitle = '新世紀エヴァンゲリオン原画集 第1巻';
@@ -97,7 +97,13 @@ window.addEventListener('load', () => setTimeout(async () => {
       if (u === '/api/scrape/original') j = orig;
       if (u === '/api/scrape/status') j = state;
       if (u === '/api/scrape/preview'){ sent = b; j = {xml:'<ComicInfo/>'}; }
+      if (u === '/api/scrape/fetch-volume-link'){
+        volumeRequest = b;
+        if (b.link.endsWith('/910002')) await new Promise(resolve => { releaseVolume = resolve; });
+        j = {title:'Independent volume', gtin:'9784048544948', date:'2012-04'};
+      }
       if (u === '/api/scrape/fetch'){
+        fetchRequest = b;
         if (b.id === 'pending') await new Promise(resolve => { release = resolve; });
         j = {meta:{series:'Scraped', bangumiId:'186980', year:'2010', month:'06', day:'26'}, volumes:[vol2, vol1]};
         if (b.id === '25447') j = {meta:{series:artTitle, kxxId:'25447'}};
@@ -162,6 +168,26 @@ window.addEventListener('load', () => setTimeout(async () => {
     check(buildJob(SERIES[2], META, null).files.map(f => f.title).join('/') === '外传01-10/增刊+番外+序章', 'special titles are used when writing');
     selectSeries(0); selectFile(0);
     const s = SERIES[0], [v2, v1] = s.files;
+    const savedFiles = JSON.stringify(s.files);
+    check(!$('searchSeriesOnly').checked, 'series-only defaults off');
+    check(await fetchEntry({source:'bangumi', id:'186980'}, true, false, false, true) === 'ok', 'series-only search result');
+    check(!fetchRequest.volumes && JSON.stringify(s.files) === savedFiles, 'series-only skips volume requests and draft changes');
+    await previewOne(s, META, v2);
+    check(sent.seriesOnly && sent.filePath === v2.path && buildJob(s, META, null).files.every(f => Object.keys(f).length === 1), 'series-only preview/write scope');
+    loadExisting();
+    selectFile(1);
+    const seriesBefore = JSON.stringify(META), v2Before = JSON.stringify(v2);
+    $('f_fweb').value = 'https://bgm.tv/subject/910001';
+    await fetchCurrentVolume();
+    check(volumeRequest.volume === '1' && v1.title === 'Independent volume' && dates(v1) === '2012/04/' && v1.summary === 'current', 'direct current-volume draft, partial date and missing summary preserved');
+    check(JSON.stringify(v2) === v2Before && JSON.stringify(META) === seriesBefore, 'direct fetch never touches sibling or series');
+    $('f_fweb').value = 'https://bgm.tv/subject/910002';
+    const pendingBook = fetchCurrentVolume();
+    selectFile(0); selectFile(1);
+    v1.title = 'Keep after navigation';
+    releaseVolume(); await pendingBook;
+    check(v1.title === 'Keep after navigation', 'navigation invalidates delayed volume response even after returning');
+    loadExisting(); selectFile(0);
     const toggle = () => $('stVolumeTitle').click();
     check(!$('stVolumeTitle').checked && !getCfg().volume_title_fallback && !$('f_title').value, 'volume title defaults off for old configs');
     toggle();
@@ -321,7 +347,12 @@ def station_match_check(call):
         def do_GET(self):
             url = urlsplit(self.path)
             sid = url.path.split('/')[3] if url.path.startswith('/v0/subjects/') else ''
-            if sid in artbooks:
+            if sid in ('910001', '910002'):
+                data = json.dumps(dict(id=int(sid), type=1,
+                    name='Independent volume' + (' 第1巻' if sid.endswith('1') else ''),
+                    date='2012-04' if sid.endswith('1') else '', summary='Book summary' if sid.endswith('1') else '',
+                    infobox=[dict(key='ISBN-13', value='9784048544948')] if sid.endswith('1') else []))
+            elif sid in artbooks:
                 volume, title, date = artbooks[sid]
                 if url.path.endswith('/subjects'):
                     data = json.dumps([dict(id=int(key), type=1, relation='前传' if i < volume else '续集', name=name)
@@ -364,6 +395,13 @@ def station_match_check(call):
         try:
             assert call('config', dict(cfg, kxx_base=base, kxx_cookie='fixture=1', bangumi_api_base=base,
                                        bangumi_web_base=base, lang_priority=['zh-Hans', 'zh-Hant']))['ok']
+            one = 'https://bgm.tv/subject/910001'
+            assert call('scrape/fetch-volume-link', dict(link=one, volume='01')) == dict(
+                title='Independent volume 第1巻', gtin='9784048544948', date='2012-04', summary='Book summary')
+            assert '冲突' in call('scrape/fetch-volume-link', dict(link=one, volume='2'))['err']
+            assert 'err' in call('scrape/fetch-volume-link', dict(link=one.replace('bgm.tv', 'bgm.tv.example')))
+            assert call('scrape/fetch-volume-link', dict(link='https://bangumi.tv/subject/910002', volume='02'))['title'] == 'Independent volume'
+            print('PASS: explicit Bangumi volume link, partial date, no association, conflict and host validation')
             req = dict(source='bangumi', id='186980', term=series, sources=['bangumi', 'kxx'], fillMissing=True,
                        minScore=100, kmoeName=station)
             picked = call('scrape/fetch', req)['meta']

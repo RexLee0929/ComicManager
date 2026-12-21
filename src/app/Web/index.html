@@ -977,7 +977,8 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
                   <div class="fld full"><label>ISBN（这一本）</label>
                     <input type="text" id="f_gtin" placeholder="13 位，没有就留空"></div>
                   <div class="fld full"><label>单册链接</label>
-                    <input type="text" id="f_fweb" placeholder="留空则用「系列信息」里的系列链接"></div>
+                    <div class="row"><input type="text" class="grow" id="f_fweb" oninput="VOLUME_FETCH_REV++" placeholder="粘贴 Bangumi 条目链接">
+                      <button type="button" id="btnFetchVolume" onclick="fetchCurrentVolume()" title="从 Bangumi 链接抓取当前册，只填草稿">抓取本册</button></div></div>
                   <div class="fld full"><label>本册简介</label>
                     <textarea id="f_fsummary" placeholder="优先保留单册简介；缺失时使用系列简介"></textarea></div>
                 </div>
@@ -3223,7 +3224,9 @@ function activeFile(){
 }
 
 /* 右栏两个框：系列信息（整组共用）/ 单册（每本自己的） */
+let VOLUME_FETCH_REV = 0;
 function scopeTab(which){
+  VOLUME_FETCH_REV++;
   if (which === 'diff'){ editTab('diff'); return; }
   SCOPE = which === 'file' ? 'file' : 'series';
   $('paneSeries').style.display = SCOPE === 'series' ? '' : 'none';
@@ -3301,6 +3304,44 @@ function selectFile(i){
   renderChips();
   if (keepFocus) box.querySelectorAll('.chip')[i].focus();
   if (ETAB === 'diff') renderDiff();
+}
+
+/* 直取只作用于发起请求的册，不使用系列匹配和补空。 */
+async function fetchCurrentVolume(){
+  const s = SERIES[SEL], f = activeFile();
+  if (!s || !f || SCOPE !== 'file' || SHOWN_FILE !== f.path) return;
+  if (RESTORES[s.dir]){ toast('请先完成或取消回退'); return; }
+  const input = $('f_fweb'), link = input.value.trim();
+  if (!link || (!f.web && link === ECHO.web)) { toast('请填写本册的 Bangumi 条目链接'); return; }
+  const volumeInput = $('f_volume').value.trim();
+  const volume = volumeInput || (/^V\d+$/i.test(f.label || '') ? f.label.slice(1) : '');
+  const token = ++VOLUME_FETCH_REV, rev = SELECTION_REV;
+  const current = () => token === VOLUME_FETCH_REV && isScrapeCurrent(s, rev) &&
+    activeFile() === f && SCOPE === 'file' && SHOWN_FILE === f.path && input.value.trim() === link &&
+    $('f_volume').value.trim() === volumeInput;
+  toast('正在抓取本册…');
+  try {
+    const j = await api('/api/scrape/fetch-volume-link', {link, volume});
+    if (!current()) return;
+    if (!j || j.err){ toast(j?.err || 'Bangumi 未返回单册数据', 4200); return; }
+    const fields = [];
+    for (const [k, id, label, inputs] of [['title','f_title','标题',FILE_TITLE_INPUTS], ['gtin','f_gtin','ISBN'], ['summary','f_fsummary','简介',FILE_SUMMARY_INPUTS]]){
+      if (!String(j[k] || '').trim()) continue;
+      $(id).value = f[k] = j[k];
+      inputs?.add(f.path);
+      if (k === 'title') ECHO.title = f.title;
+      if (k === 'gtin') ECHO.gtin = '';
+      fields.push(label);
+    }
+    if (setFileDate(f, j.date)){
+      FILE_DATE_INPUTS.add(f.path);
+      DATE_KEYS.forEach(k => { $('f_f' + k).value = f[k]; ECHO[k] = ''; });
+      fields.push('出版日期');
+    }
+    rememberEdit(f, s);
+    if (ETAB === 'diff') renderDiff();
+    toast(fields.length ? '本册草稿已填：' + fields.join('、') + (SERIES_ONLY.has(s.dir) ? '；当前仅系列写入不会保存这些字段' : '（未写入）') : '条目没有可填充的单册字段', 4400);
+  } catch(e){ if (current()) toast('抓取本册失败：' + (e.message || e), 4200); }
 }
 
 /* ---------- 表单 ---------- */
