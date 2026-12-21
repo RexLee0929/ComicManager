@@ -788,6 +788,9 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
       <section class="col">
         <div class="panel stack" style="flex:1 1 0;min-height:0">
           <h2>搜索结果<span class="rt" id="candCount"></span></h2>
+          <label class="row" title="搜索结果只填充系列；写入时保留包内单册字段">
+            <input type="checkbox" id="searchSeriesOnly">仅刮削系列数据
+          </label>
           <div class="row">
             <input type="text" class="grow" id="term" placeholder="系列名，或粘贴条目链接"
                    title="按标题搜索只查 Bangumi；粘贴任意支持站点的条目链接可直接定位">
@@ -2092,8 +2095,10 @@ const FILE_SUMMARY_INPUTS = new Set(); // 只保护手动改过的单册简介�
 const FILE_DATE_INPUTS = new Set(); // 手工改过日期的路径（不包含自动刮削差异）
 const FILE_TITLE_INPUTS = new Set(); // 单册手填或清空标题，不被后续刮削补回
 let SELECTION_REV = 0;
+const SERIES_ONLY = new Set();
 
 function discardDraft(s){
+  SERIES_ONLY.delete(s.dir);
   delete APPLIED[s.dir];
   delete EDITS[s.dir];
   delete RESTORES[s.dir];
@@ -3351,7 +3356,7 @@ function fillForm(m){
   const solo = !!(SERIES[SEL] && SERIES[SEL].files.length === 1);
   /* 用户亲手清空过的（EDITS 里记着空值）不再回落 —— 那是他的决定，不是「没抓到」 */
   const fed = (EDITS[SERIES[SEL] && SERIES[SEL].dir] || {})[(f || {}).path] || {};
-  const inherit = solo && f && !RESTORES[SERIES[SEL].dir];
+  const inherit = solo && f && !RESTORES[SERIES[SEL].dir] && !SERIES_ONLY.has(SERIES[SEL].dir);
   const echoGtin = (inherit && !f.gtin && !('gtin' in fed)) ? String(m.gtin || '') : '';
   const echoWeb = (inherit && !f.web && !('web' in fed)) ? soloWebOf(m) : '';
   $('f_gtin').value = f ? (f.gtin || echoGtin) : '';
@@ -3512,6 +3517,7 @@ function updateEditSrc(){
   const parts = [];
   parts.push(m.sourceName ? '来源 ' + m.sourceName + (m.sourceId ? ' #' + m.sourceId : '') : '手动填写');
   const s = SERIES[SEL];
+  if (s && SERIES_ONLY.has(s.dir) && !RESTORES[s.dir]) parts.push('本次仅写系列字段');
   if (s && s.scraped){
     const at = (s.existing && s.existing.scrapedAt) || '';
     parts.push('已刮削' + (at ? '　' + at : ''));
@@ -3619,7 +3625,7 @@ function renderDiff(){
      18 卷里改了 2 卷，铺 18 个空组只会把真正的改动淹掉。 */
   const books = [];
   const seriesSummary = (META || {}).summary || '';
-  diffOrder(s).forEach(function(f){
+  (SERIES_ONLY.has(s.dir) && !RESTORES[s.dir] ? [] : diffOrder(s)).forEach(function(f){
     const keepSummary = keepFileSummary(s, f);
     const summary = keepSummary ? f.summary || '' : seriesSummary;
     const fields = !keepSummary && seriesSummary ? FILE_DIFF.map(([k, label]) =>
@@ -3746,7 +3752,7 @@ async function doSearch(){
      「主力依然是 Bangumi」：只有 Bangumi 的 id 有这待遇。 */
   const known = knownIds();
   if (!term && known.bangumi){
-    await fetchEntry({source:'bangumi', id: known.bangumi, title:'', sourceLabel: SRC_LABEL.bangumi}, true);
+    await fetchEntry({source:'bangumi', id: known.bangumi, title:'', sourceLabel: SRC_LABEL.bangumi}, true, false, false, $('searchSeriesOnly').checked);
     return;
   }
   if (!term){
@@ -3812,7 +3818,7 @@ async function pickCand(i){
   if (!c) return;
   document.querySelectorAll('#candList .cand').forEach((e, k) => e.classList.toggle('on', k === i));
   toast('正在拉 ' + c.sourceLabel + ' 的详情…');
-  await fetchEntry(c, true);
+  await fetchEntry(c, true, false, false, $('searchSeriesOnly').checked);
 }
 
 /* 系列已经记下的外部 id：{ mangadex: uuid, … }。
@@ -4278,7 +4284,7 @@ function currentSeriesName(){
   return String(v).trim();
 }
 
-async function fetchEntry(c, replace, onlyThis, force){
+async function fetchEntry(c, replace, onlyThis, force, seriesOnly = false){
   const s0 = SERIES[SEL];
   if (!s0) return 'blocked';
   const rev = SELECTION_REV;
@@ -4296,10 +4302,10 @@ async function fetchEntry(c, replace, onlyThis, force){
      不再走下面那条「只动一个库」的补空路径 —— 那条路拿到的系列信息是 Bangumi 为主，
      作者/画师/单册信息全是半成品。 */
   if (kbOf(s0)){
-    return await fetchKb(s0, c.source === 'bangumi' ? c.id : '');
+    return await fetchKb(s0, c.source === 'bangumi' ? c.id : '', seriesOnly);
   }
   /* 多本系列才去查每卷 ISBN：那是按「单行本」子条目逐本请求的，单本就别浪费这一次 */
-  const wantVols = !onlyThis || c.source === 'bangumi';
+  const wantVols = !seriesOnly && (!onlyThis || c.source === 'bangumi');
 
   /* 外部 id 那一栏的「抓取」只动它自己那个库；从搜索结果里点一条（首次刮削）才走整串勾选的源。
      checkName 只在单库直取时带：让后端比一下「这个 id 取回来的书名」和系列名，
@@ -4405,11 +4411,14 @@ async function fetchEntry(c, replace, onlyThis, force){
   inferMeta(META);
 
   /* 每卷 ISBN：按卷号发到每一本身上（ISBN 是单本属性，系列级一条套给 18 卷会让查询全串味） */
-  const vi = applyVolumeIsbns(s, j.volumes);
-  const isbnHit = vi.n;
-  applyScrapedFileDefaults(s, META);
-  /* 每卷的书号 / 单册链接是「还没落盘」的改动，重扫以后也要留着 */
-  if (s) s.files.forEach(function(f){ rememberEdit(f); });
+  if (seriesOnly) SERIES_ONLY.add(s.dir);
+  else if (!onlyThis) SERIES_ONLY.delete(s.dir);
+  const vi = seriesOnly ? null : applyVolumeIsbns(s, j.volumes);
+  const isbnHit = vi?.n || 0;
+  if (!seriesOnly){
+    applyScrapedFileDefaults(s, META);
+    s.files.forEach(f => rememberEdit(f, s));
+  }
 
   /* 外部 id 不在这里查：那是「获取额外数据库 id」按钮的活儿，
      而且它只补 id、不重写元数据 —— 混进写入流程会把刚拉到的值一起改掉 */
@@ -4418,7 +4427,8 @@ async function fetchEntry(c, replace, onlyThis, force){
   renderChips();
   updateEditSrc();
   if (ETAB === 'diff') renderDiff();
-  await scrapeReport(s, j.trace, changes, (j.volumes || []).length ? volumeReport(s, vi) : []);
+  if (seriesOnly) changes.push('提示\t仅系列：单册字段不变');
+  await scrapeReport(s, j.trace, changes, vi && (j.volumes || []).length ? volumeReport(s, vi) : []);
   toast('已填入：' + (m.series || c.title) + (isbnHit ? '（附 ' + isbnHit + ' 条 ISBN）' : ''));
   return 'ok';
 }
@@ -4895,6 +4905,11 @@ function buildJob(s, meta, onlyFile){
   const files = restoring ? selected.filter(f => restoring.paths.has(f.path)) : selected;
   const m = Object.assign({}, meta);
   const many = s.files.length > 1;
+  if (!restoring && SERIES_ONLY.has(s.dir)) return {
+    dir: s.dir, series: m.series || s.name, totalIssues: parseInt(m.count) || 0,
+    multi: many, restore: false, seriesOnly: true, seriesAssets: true, meta: m,
+    files: files.map(f => ({path: f.path}))
+  };
 
   if (many){ m.volume = ''; m.number = ''; m.title = ''; m.format = ''; m.gtin = ''; }
 
@@ -5005,7 +5020,8 @@ async function writeGroup(){
 
   /* 第一下：只「上膛」。把要写几册、有没有备份、号的情况一次说清，再让用户点第二下 */
   disarmWriteAll();
-  const files = buildJob(s, m, null).files;
+  const job = buildJob(s, m, null);
+  const files = job.files;
   const n = files.length;
   if (!n){ toast('没有可写入的文件'); return; }
   const withNum = files.filter(f => f.volume || f.number).length;
@@ -5016,7 +5032,7 @@ async function writeGroup(){
   WRITE_ARM.dir = s.dir;
   WRITE_ARM.timer = setTimeout(function(){ disarmWriteAll(); }, 8000);
   armWriteAll(n, true);
-  toast('确认写入「' + (m.series || s.name) + '」共 ' + n + ' 册（' + numTxt + '，' + backup
+  toast('确认写入「' + (m.series || s.name) + '」共 ' + n + ' 册（' + (job.seriesOnly ? '仅系列字段' : numTxt) + '，' + backup
         + '）？再点一次按钮生效', 4200);
 }
 
@@ -5305,7 +5321,7 @@ function setFileDate(f, d){
 /* 多卷合一的「一键装配」：KMOE 当主系列（字段最后盖），Bangumi 只补空，并按关联条目逐卷发。
    单行「抓取」和点候选也必须走这一套 —— 以前只有批量入口做，手动点一条 Bangumi
    拿到的是「Bangumi 为主 + 没有逐卷」的半成品：单册页全空，作者/出版社也变成 Bangumi 那份。 */
-async function fetchKb(s, anchorId){
+async function fetchKb(s, anchorId, seriesOnly = false){
   const rev = SELECTION_REV;
   const kid = kbKmoeId(s);
   if (!kid){ toast('多卷合一要先在「外部数据库 id」里填 KMOE 条目 id', 6500); return 'blocked'; }
@@ -5342,12 +5358,16 @@ async function fetchKb(s, anchorId){
   if (!m.series) m.series = s.name || '';
   inferMeta(m);
   const volumes = [];
-  const n = await fillRelatedVolumes(s, m, () => isScrapeCurrent(s, rev), volumes);
+  const n = seriesOnly ? 0 : await fillRelatedVolumes(s, m, () => isScrapeCurrent(s, rev), volumes);
   if (!isScrapeCurrent(s, rev)) return 'blocked';
   keepFlags(m, s);
   syncWebFromIds(m);
-  applyScrapedFileDefaults(s, m);
-  s.files.forEach(f => rememberEdit(f));
+  if (seriesOnly){ SERIES_ONLY.add(s.dir); volumes.push('提示\t仅系列：单册字段不变'); }
+  else {
+    SERIES_ONLY.delete(s.dir);
+    applyScrapedFileDefaults(s, m);
+    s.files.forEach(f => rememberEdit(f, s));
+  }
 
   META = APPLIED[s.dir] = m;
   META_DIR = s.dir;
@@ -5443,6 +5463,8 @@ async function previewOne(s, m, f){
   const file = job.files[0];
   if (!file) return {err:'这册没有留档，不在回退写入范围内'};
   const meta = {...job.meta};
+  if (job.seriesOnly) return api('/api/scrape/preview', {meta, seriesOnly: true, filePath: f.path,
+    target: SC.target, collections: $('stCollections').checked, totalIssues: job.totalIssues});
   ['volume','number','title','format','gtin'].forEach(k => { meta[k] = file[k]; });
   meta.volumeUrl = file.web;
   if (job.restore || file.summaryOverride || file.summary) meta.summary = file.summary;
@@ -5783,12 +5805,16 @@ async function pollScrape(){
             if (restore.paths.size) return;
             delete RESTORES[job.dir];
           }
+          const s = SERIES.find(s => s.dir === job.dir);
+          if (job.seriesOnly){
+            if (s && job.files.length === s.files.length){ SERIES_ONLY.delete(job.dir); delete APPLIED[job.dir]; }
+            return; // 单册草稿未写入，不能确认或清除。
+          }
           job.files.forEach(f => {
             FILE_SUMMARY_INPUTS.delete(f.path);
             FILE_DATE_INPUTS.delete(f.path);
             FILE_TITLE_INPUTS.delete(f.path);
           });
-          const s = SERIES.find(s => s.dir === job.dir);
           if (job.restore || (s && job.files.length === s.files.length)) delete APPLIED[job.dir];
         });
       }

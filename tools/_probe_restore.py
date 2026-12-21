@@ -498,6 +498,27 @@ def run(exe, work, live=False):
             break
         else:
             raise AssertionError('isolated ComicManager did not start')
+        folder = work / 'series-only'
+        old_xml = '<ComicInfo><Series>Old</Series><Title>Book</Title><Volume>03</Volume><Number>7</Number><Format>Special</Format><GTIN>123</GTIN><VolumeUrl>https://bgm.tv/subject/3</VolumeUrl><Year>2001</Year><Month>02</Month><Other attr="yes">Keep</Other></ComicInfo>'
+        a, b = folder / 'a.cbz', folder / 'b.cbz'
+        bundle(a, old_xml)
+        bundle(b)
+        meta = dict(series='New', summary='Series summary', year='2020', publisher='New pub')
+        drafts = [file(a, volume='19', summary='Never written'), file(b, title='Never written')]
+        p = call('scrape/preview', dict(meta=meta, filePath=str(a), seriesOnly=True, skipNumber=True))
+        assert 'xml' in p, p
+        write(job(folder, meta, drafts, seriesOnly=True))
+        actual = ET.fromstring(raw(a))
+        assert ET.tostring(actual) == ET.tostring(ET.fromstring(p['xml']))
+        preserved = {n.tag: ET.tostring(n) for n in ET.fromstring(old_xml) if n.tag != 'Series'}
+        assert preserved == {n.tag: ET.tostring(n).strip() for n in actual if n.tag in preserved}
+        assert actual.findtext('Series') == 'New' and actual.findtext('Publisher') == 'New pub'
+        assert actual.find('Summary') is None and ET.fromstring(raw(b)).find('Title') is None
+        assert json.loads((folder / 'series.json').read_text(encoding='utf-8-sig'))['summary'] == 'Series summary'
+        once = digest(a)
+        write(job(folder, meta, drafts, seriesOnly=True))
+        assert digest(a) == once
+        print('PASS: series-only preview/write, XML/JSON, no single-volume fallback or normalization')
         check_rename_sequence(call, work / 'rename-sequence')
         report = ['系列\t示例', '替换\tKMOE：简介', '单册\tBangumi：简介 2 条', '获取\tBangumi：作者',
                   '未命中\tMangaDex：相似度不足', '命中\tBangumi #6133', '补充\tMangaUpdates：阅读方向']

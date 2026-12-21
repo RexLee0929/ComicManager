@@ -1291,7 +1291,7 @@ namespace ComicManager
         /// 重复写入不会累积：先剥掉上一次的留档块（标记固定），再追加本次的。
         /// XML 注释里不允许出现「--」，逐行把双横线拆开，避免整份 XML 变成非法。
         /// </summary>
-        public static string KeepOriginal(string xml, string oldRaw)
+        public static string KeepOriginal(string xml, string oldRaw, bool retainsOldComments = false)
         {
             if (string.IsNullOrEmpty(xml)) return xml;
             if (string.IsNullOrEmpty(oldRaw) || oldRaw.Trim().Length == 0) return xml;
@@ -1300,7 +1300,7 @@ namespace ComicManager
             // 这样反复写入始终保留「最初那一版」，而不是滚雪球一样一层层叠注释；
             // 「上一次」的完整文件另有 .bak 兜着。
             var old = ExistingBlock(oldRaw);
-            if (old != null) return xml.TrimEnd() + "\r\n" + old + "\r\n";
+            if (old != null) return retainsOldComments ? xml : xml.TrimEnd() + "\r\n" + old + "\r\n";
 
             var body = oldRaw.Trim().Replace("--", "- -");
 
@@ -1924,8 +1924,46 @@ namespace ComicManager
             }
         }
 
+        // Summary 和年月日属于单册；系列简介、首发年由 series.json 承载。
+        static readonly string[] SeriesFields = {
+            "Series", "SeriesSort", "LocalizedSeries", "SeriesChinese", "SeriesOriginal", "SeriesEnglish", "SeriesRomaji",
+            "Count", "AlternateSeries", "Writer", "Penciller", "Inker", "Colorist", "Letterer", "CoverArtist", "Editor",
+            "Translator", "Publisher", "Imprint", "Region", "Status", "Genre", "Tags", "Web", "SeriesGroup",
+            "AniListId", "BangumiId", "MangaUpdatesId", "MangaUpdatesSlug", "MangaDexId", "KxxId", "KMOEName", "MalId",
+            "MangaBakaId", "HardcoverId", "ComicVineId", "MetronId", "ComicBookRoundupId"
+        };
+
+        public static string MergeSeriesXml(string raw, string rendered)
+        {
+            var desired = XDocument.Parse(rendered).Root;
+            var doc = string.IsNullOrEmpty(raw)
+                ? new XDocument(new XElement(desired.Name, desired.Attributes()))
+                : XDocument.Parse(raw, LoadOptions.PreserveWhitespace);
+            var root = doc.Root;
+            if (root == null || root.Name.LocalName != "ComicInfo") throw new InvalidDataException("包内 ComicInfo.xml 根节点无效");
+            bool changed = string.IsNullOrEmpty(raw);
+            foreach (var name in SeriesFields)
+            {
+                var node = root.Element(root.Name.Namespace + name);
+                var next = desired.Element(name);
+                if (next == null && node == null || next != null && node != null && next.Value == node.Value) continue;
+                changed = true;
+                if (next == null) node.Remove();
+                else if (node != null) node.Value = next.Value;
+                else root.Add(new XText("\n  "), new XElement(root.Name.Namespace + name, next.Value));
+            }
+            if (!changed) return raw;
+            return "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" + doc.ToString(SaveOptions.DisableFormatting);
+        }
+
+        public static string PreviewSeriesXml(string path, string rendered)
+        {
+            using (var zip = ZipFile.OpenRead(path))
+                return MergeSeriesXml(ComicInfo.ReadRawFromArchive(zip), rendered);
+        }
+
         /// <summary>改一个 CBZ：替换/新增 ComicInfo.xml。</summary>
-        public static WriteResult WriteCbz(string path, Metadata meta, Options opt, int pageCount)
+        public static WriteResult WriteCbz(string path, Metadata meta, Options opt, int pageCount, bool seriesOnly = false)
         {
             var res = new WriteResult { File = path };
             if (opt == null) opt = new Options();
@@ -1954,7 +1992,15 @@ namespace ComicManager
                     // 磁盘上番外带着 Volume=1，刮削规则要把它清掉，两边的渲染结果却一样，
                     // 于是永远「跳过：元数据没有变化」，规则永远落不了盘。
                     // 严格渲染暴露的是「磁盘原值 vs 这次要写的值」的真实差异。
-                    var old = ComicInfo.ReadFromArchive(src);
+                    if (seriesOnly)
+                    {
+                        xml = MergeSeriesXml(oldRaw, xml);
+                        if (string.Equals(oldRaw?.Trim(), xml.Trim(), StringComparison.Ordinal))
+                        {
+                            res.Skipped = true; res.Note = "系列元数据未变化"; return res;
+                        }
+                    }
+                    var old = seriesOnly ? null : ComicInfo.ReadFromArchive(src);
                     if (old != null)
                     {
                         var strict = opt.Meta.Clone();
@@ -1968,7 +2014,7 @@ namespace ComicManager
 
                     // 无条件保留「最初那一版」：旧文件里已有留档块就原样搬回来，
                     // 没有才把这次覆盖前的内容记成原始。开关关过也不丢（见 KeepOriginal）。
-                    var finalXml = ComicInfo.KeepOriginal(xml, oldRaw);
+                    var finalXml = ComicInfo.KeepOriginal(xml, oldRaw, seriesOnly);
                     var xmlBytes = new UTF8Encoding(false).GetBytes(finalXml);
 
                     using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write))

@@ -112,6 +112,7 @@ namespace ComicManager
         public int TotalIssues;
         public bool Restore;
         public bool SeriesAssets = true;
+        public bool SeriesOnly;
         public readonly List<ScrapeWriteFile> Files = new List<ScrapeWriteFile>();
     }
 
@@ -872,7 +873,7 @@ namespace ComicManager
                     /* 「已刮削」的凭据：第一次写这个文件时打上时间戳，之后一直沿用。
                        不能每次写入都刷新时间 —— 那样每次「应用」都会因为时间戳不同
                        判定为「内容有变」，把每个包重新打包一遍（几十 MB 的书很贵）。 */
-                    if (!job.Restore) m.ScrapedAt = hadStamp.Trim().Length > 0 ? hadStamp.Trim() : stamp;
+                    if (!job.Restore && !job.SeriesOnly) m.ScrapedAt = hadStamp.Trim().Length > 0 ? hadStamp.Trim() : stamp;
 
                     // 用户明确发满了 7 段 → 这一段发的就是最终值，缺号互补必须关掉。
                     // 否则「清空话、留着卷」会被互补抄回来，渲染和磁盘一模一样 → 判定未变化 → 不写盘。
@@ -895,14 +896,14 @@ namespace ComicManager
                         oneOpt.Meta.ManualEdit = true;
                     }
 
-                    var r = MetaWriter.WriteCbz(f.Path, m, oneOpt, pages);
+                    var r = MetaWriter.WriteCbz(f.Path, job.SeriesOnly ? job.Meta : m, oneOpt, pages, job.SeriesOnly);
                     // 每本一行：把「实际写进去的卷 / 话」摊在日志里。
                     // 界面上看不出来到底发了什么，只报「成功 N 本」时，
                     // 清空号没清掉根本无从判断是没发出去还是没写进去。
                     var shown = Path.GetFileName(r.File);
                     var volTxt = string.IsNullOrEmpty(m.Volume) ? "(空)" : m.Volume;
                     var numTxt = string.IsNullOrEmpty(m.Number) ? "(空)" : m.Number;
-                    var tail = "　卷 " + volTxt + "　话 " + numTxt;
+                    var tail = job.SeriesOnly ? "　仅系列字段" : "　卷 " + volTxt + "　话 " + numTxt;
                     if (r.Err != null)
                     {
                         failed++;

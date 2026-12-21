@@ -1579,9 +1579,12 @@ namespace ComicManager
                         // 不能给原始值（否则「不写 Number」开着时表单和 XML 对不上）
                         var shown = meta.Clone();
                         if (!opt.PreserveValues) ComicInfo.Normalize(shown, opt);
+                        var xml = Scrape.PreviewXml(meta, opt, pages);
+                        if (Core.GetBool(data, "seriesOnly", false) && !opt.PreserveValues)
+                            xml = MetaWriter.PreviewSeriesXml(Core.GetStr(data, "filePath", ""), xml);
                         return new Dictionary<string, object>
                         {
-                            {"xml", Scrape.PreviewXml(meta, opt, pages)},
+                            {"xml", xml},
                             {"seriesJson", Scrape.PreviewSeriesJson(data.TryGetValue("seriesMeta", out var seriesData)
                                 ? Scrape.MetaFromJson(seriesData as Dictionary<string, object>) : meta, total,
                                 Core.GetStr(data, "target", "kavitacustom"))},
@@ -1635,6 +1638,7 @@ namespace ComicManager
                                     TotalIssues = Core.GetInt(d, "totalIssues", 0),
                                     Restore = Core.GetBool(d, "restore", false),
                                     SeriesAssets = Core.GetBool(d, "seriesAssets", true),
+                                    SeriesOnly = Core.GetBool(d, "seriesOnly", false) && !Core.GetBool(d, "restore", false),
                                     Meta = Scrape.MetaFromJson(d.ContainsKey("meta")
                                         ? d["meta"] as Dictionary<string, object> : null)
                                 };
