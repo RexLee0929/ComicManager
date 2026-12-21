@@ -18,6 +18,28 @@ payload.zip
 # 同步工具的本地产物（同步状态，用于判断目标是否被外部改过）
 tools/.sync-state.json
 
-# 运行时生成
+# 运行配置、日志与本地凭据
 config.json
-error.log
+config.path
+*.log
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.key
+
+# 本地工作记录、缓存、备份及漫画样本
+.workbuddy/
+__pycache__/
+*.py[cod]
+*.bak
+*.cbz
+*.cbr
+*.cb7
+*.epub
+series.json
+
+# 临时探针和截图；保留已审核的回归测试
+/tools/_*
+!/tools/_probe_restore.py
