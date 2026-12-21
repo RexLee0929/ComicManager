@@ -89,18 +89,24 @@ window.addEventListener('load', () => setTimeout(async () => {
     const vol2 = {volume:'2', url:'https://bgm.tv/subject/183323', gtin:'9784048545907', date:'2011-01-26'};
     const artTitle = '新世紀エヴァンゲリオン原画集 第1巻';
     const artRows = [3, 2, 1].map(i => ({volume:String(i), title:'新世紀エヴァンゲリオン原画集 第'+i+'巻'}));
+    const volumeLogs = [];
+    const candidate = {title:'Independent volume', gtin:'9784048544948', date:'2012-04', summary:'Bangumi volume summary'};
     let state = status();
     window.fetch = async (u,o) => {
       const b = o && o.body ? JSON.parse(o.body) : {};
       let j = {};
       if (u === '/api/scrape/scan') j = {series:clone(disk), files:3};
       if (u === '/api/scrape/original') j = orig;
-      if (u === '/api/scrape/status') j = state;
+      if (u === '/api/log') { volumeLogs.push(...b.lines); j = {ok:true}; }
+      if (u === '/api/scrape/status') j = {...state, log:volumeLogs.map((line, i) => {
+        const [kind, ...words] = line.split('\t');
+        return {seq:i+1, t:'12:00', l:({'系列':'group', '单册':'volume', '跳过':'s'})[kind], m:words.join('\t')};
+      })};
       if (u === '/api/scrape/preview'){ sent = b; j = {xml:'<ComicInfo/>'}; }
       if (u === '/api/scrape/fetch-volume-link'){
         volumeRequest = b;
         if (b.link.endsWith('/910002')) await new Promise(resolve => { releaseVolume = resolve; });
-        j = {title:'Independent volume', gtin:'9784048544948', date:'2012-04'};
+        j = b.link.endsWith('/910001') ? {...candidate, summary:''} : candidate;
       }
       if (u === '/api/scrape/fetch'){
         fetchRequest = b;
@@ -187,6 +193,34 @@ window.addEventListener('load', () => setTimeout(async () => {
     v1.title = 'Keep after navigation';
     releaseVolume(); await pendingBook;
     check(v1.title === 'Keep after navigation', 'navigation invalidates delayed volume response even after returning');
+    go('scrape'); scopeTab('file');
+    const fetchButton = $('btnFetchVolume');
+    const linkLabel = fetchButton.closest('.fld').querySelector('label');
+    check(linkLabel && linkLabel.textContent.includes('单册链接') && fetchButton.compareDocumentPosition($('f_fweb')) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'fetch button belongs to the volume link header above its input');
+    const titleBox = linkLabel.getBoundingClientRect(), buttonBox = fetchButton.getBoundingClientRect();
+    check(buttonBox.width > 0 && buttonBox.left > titleBox.left && buttonBox.top < titleBox.bottom && titleBox.top < buttonBox.bottom,
+      'fetch button is to the right of the title on the same row');
+    const fields = ['f_title','f_gtin','f_fsummary','f_fyear','f_fmonth','f_fday'];
+    const values = () => fields.map(id => $(id).value);
+    const edit = vals => fields.forEach((id, i) => { $(id).value = vals[i]; });
+    const manual = ['手填标题','9784048545907','手填简介','2020','11','09'];
+    $('f_fweb').value = 'https://bgm.tv/subject/910003';
+    edit(manual); readForm();
+    const logAt = volumeLogs.length;
+    await fetchCurrentVolume();
+    check(values().join('|') === manual.join('|'), 'explicit volume fetch preserves all nonempty manual fields');
+    await pollScrape();
+    const skipRows = volumeLogs.slice(logAt).filter(line => line.startsWith('跳过\t'));
+    check(volumeLogs.slice(logAt).some(line => line.startsWith('单册\t')), 'direct fetch reports its volume');
+    check([candidate.title, candidate.gtin, candidate.summary, candidate.date].every(value =>
+      skipRows.some(line => line.includes(value) && line.includes('清空')) && $('scLog').textContent.includes(value)),
+      'skipped candidate values and clearing hints reach the scrape log');
+    edit(fields.map(() => '')); readForm();
+    await fetchCurrentVolume();
+    check(values().join('|') === [candidate.title,candidate.gtin,candidate.summary,'2012','04',''].join('|'),
+      'explicit volume fetch fills manually cleared fields');
+    check(JSON.stringify(v2) === v2Before && JSON.stringify(META) === seriesBefore, 'refetch never touches sibling or series');
     loadExisting(); selectFile(0);
     const toggle = () => $('stVolumeTitle').click();
     check(!$('stVolumeTitle').checked && !getCfg().volume_title_fallback && !$('f_title').value, 'volume title defaults off for old configs');

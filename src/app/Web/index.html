@@ -308,6 +308,10 @@ padding-bottom:3px;border-bottom:1px solid var(--line2)}
 .kmmerge.muted{opacity:.45}
 .fld label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px;
 overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fld-head{display:flex;align-items:center;gap:8px;margin-bottom:3px}
+.fld-head label{margin-bottom:0}
+.fld-head button{font-size:11px;padding:2px 7px;white-space:nowrap}
+#f_fweb{width:100%;box-sizing:border-box}
 .fld input,.fld select,.fld textarea{font-size:12px;padding:4px 8px}
 .fld textarea{height:52px}
 /* 简介是要读的，不是一行的备注：两个简介框都给到能看三四行的样子 */
@@ -976,9 +980,10 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
                   </div>
                   <div class="fld full"><label>ISBN（这一本）</label>
                     <input type="text" id="f_gtin" placeholder="13 位，没有就留空"></div>
-                  <div class="fld full"><label>单册链接</label>
-                    <div class="row"><input type="text" class="grow" id="f_fweb" oninput="VOLUME_FETCH_REV++" placeholder="粘贴 Bangumi 条目链接">
-                      <button type="button" id="btnFetchVolume" onclick="fetchCurrentVolume()" title="从 Bangumi 链接抓取当前册，只填草稿">抓取本册</button></div></div>
+                  <div class="fld full">
+                    <div class="fld-head"><label for="f_fweb">单册链接</label><button type="button" id="btnFetchVolume" onclick="fetchCurrentVolume()" title="从 Bangumi 链接抓取当前册，只填草稿">抓取本册</button></div>
+                    <input type="text" id="f_fweb" oninput="VOLUME_FETCH_REV++" placeholder="粘贴 Bangumi 条目链接">
+                  </div>
                   <div class="fld full"><label>本册简介</label>
                     <textarea id="f_fsummary" placeholder="优先保留单册简介；缺失时使用系列简介"></textarea></div>
                 </div>
@@ -2095,6 +2100,7 @@ let EDITS = {};   // dir → { path: {field: value} }
 const FILE_SUMMARY_INPUTS = new Set(); // 只保护手动改过的单册简介，包括明确清空
 const FILE_DATE_INPUTS = new Set(); // 手工改过日期的路径（不包含自动刮削差异）
 const FILE_TITLE_INPUTS = new Set(); // 单册手填或清空标题，不被后续刮削补回
+const MANUAL_VOLUME_FIELDS = new Map(); // path → 手填字段；区别于也会记录抓取值的写入标记
 let SELECTION_REV = 0;
 const SERIES_ONLY = new Set();
 
@@ -2107,6 +2113,7 @@ function discardDraft(s){
     FILE_SUMMARY_INPUTS.delete(f.path);
     FILE_DATE_INPUTS.delete(f.path);
     FILE_TITLE_INPUTS.delete(f.path);
+    MANUAL_VOLUME_FIELDS.delete(f.path);
     if (FILES0[f.path]) Object.assign(f, FILES0[f.path]);
   });
 }
@@ -3319,29 +3326,61 @@ async function fetchCurrentVolume(){
   const current = () => token === VOLUME_FETCH_REV && isScrapeCurrent(s, rev) &&
     activeFile() === f && SCOPE === 'file' && SHOWN_FILE === f.path && input.value.trim() === link &&
     $('f_volume').value.trim() === volumeInput;
+  const book = 'Bangumi 抓取本册「' + (f.label || volume || '当前册') + '」';
+  const report = (...lines) => scrapeReport(s, '单册\t' + book, lines);
   toast('正在抓取本册…');
   try {
     const j = await api('/api/scrape/fetch-volume-link', {link, volume});
-    if (!current()) return;
-    if (!j || j.err){ toast(j?.err || 'Bangumi 未返回单册数据', 4200); return; }
-    const fields = [];
+    if (!current()){ await report('跳过\t' + book + '：已切换册、修改链接或发起新请求，结果未填入'); return; }
+    if (!j || j.err){
+      const why = j?.err || 'Bangumi 未返回单册数据';
+      toast(why, 4200);
+      await report('未命中\t' + book + '：' + why);
+      return;
+    }
+    const edited = readVolumeFields(f);
+    const manual = MANUAL_VOLUME_FIELDS.get(f.path);
+    const fields = [], lines = [];
+    let protectedCount = 0;
+    const accept = (key, label, old, next) => {
+      if (!next) return false;
+      if (old === next){ lines.push('获取\t' + book + '：' + label + '与当前值一致'); return false; }
+      if (old && manual?.has(key)){
+        protectedCount++;
+        const clear = key === 'date' ? '清空年、月、日' : '清空该字段';
+        lines.push('跳过\t' + book + '：' + label + '已保留手填值；Bangumi 候选值：' + next + '。如需替换，请' + clear + '后重新抓取。');
+        return false;
+      }
+      manual?.delete(key);
+      fields.push(label);
+      lines.push((old ? '替换\t' : '补充\t') + book + '：' + label + '已填入草稿');
+      return true;
+    };
     for (const [k, id, label, inputs] of [['title','f_title','标题',FILE_TITLE_INPUTS], ['gtin','f_gtin','ISBN'], ['summary','f_fsummary','简介',FILE_SUMMARY_INPUTS]]){
-      if (!String(j[k] || '').trim()) continue;
+      if (!accept(k, label, String(f[k] || '').trim(), String(j[k] || '').trim())) continue;
       $(id).value = f[k] = j[k];
       inputs?.add(f.path);
       if (k === 'title') ECHO.title = f.title;
       if (k === 'gtin') ECHO.gtin = '';
-      fields.push(label);
     }
-    if (setFileDate(f, j.date)){
+    const date = {};
+    const dateText = obj => DATE_KEYS.map(k => obj[k] || '').join('-').replace(/-+$/, '');
+    if (setFileDate(date, j.date) && accept('date', '出版日期', dateText(f), dateText(date))){
       FILE_DATE_INPUTS.add(f.path);
-      DATE_KEYS.forEach(k => { $('f_f' + k).value = f[k]; ECHO[k] = ''; });
-      fields.push('出版日期');
+      DATE_KEYS.forEach(k => { $('f_f' + k).value = f[k] = date[k]; ECHO[k] = ''; });
     }
-    rememberEdit(f, s);
-    if (ETAB === 'diff') renderDiff();
-    toast(fields.length ? '本册草稿已填：' + fields.join('、') + (SERIES_ONLY.has(s.dir) ? '；当前仅系列写入不会保存这些字段' : '（未写入）') : '条目没有可填充的单册字段', 4400);
-  } catch(e){ if (current()) toast('抓取本册失败：' + (e.message || e), 4200); }
+    if (fields.length || edited){
+      rememberEdit(f, s);
+      if (ETAB === 'diff') renderDiff();
+    }
+    const summary = fields.length ? '本册草稿已填：' + fields.join('、') + (SERIES_ONLY.has(s.dir) ? '；当前仅系列写入不会保存这些字段' : '（未写入）') : (lines.length ? '本册草稿未改动' : '条目没有可填充的单册字段');
+    toast(summary + (protectedCount ? '；已保留手填值，候选值见日志' : ''), 4400);
+    await report('命中\t' + book + '：' + link, ...lines, !lines.length && '提示\t' + book + '：条目没有可填充的单册字段');
+  } catch(e){
+    const why = '抓取本册失败：' + (e.message || e);
+    if (current()) toast(why, 4200);
+    await report('提示\t' + book + '：' + why);
+  }
 }
 
 /* ---------- 表单 ---------- */
@@ -3488,6 +3527,42 @@ function syncWriteButtons(){
 }
 
 
+/* 只收集抓取会填的字段；系列回显不算用户编辑。 */
+function readVolumeFields(f){
+  const echo = ECHO.path === f.path ? ECHO : {};
+  let edited = false;
+  const mark = key => {
+    edited = true;
+    if (!MANUAL_VOLUME_FIELDS.has(f.path)) MANUAL_VOLUME_FIELDS.set(f.path, new Set());
+    MANUAL_VOLUME_FIELDS.get(f.path).add(key);
+  };
+  const title = $('f_title').value.trim();
+  if (title !== (echo.title || '').trim()){
+    FILE_TITLE_INPUTS.add(f.path);
+    mark('title');
+    ECHO.title = f.title = title;
+  }
+  const g = $('f_gtin').value.trim();
+  if ((!g || g !== echo.gtin) && g !== (f.gtin || '')){
+    mark('gtin');
+    f.gtin = g;
+  }
+  const summary = $('f_fsummary').value.trim();
+  if (summary !== String(f.summary || '').trim()){
+    FILE_SUMMARY_INPUTS.add(f.path);
+    mark('summary');
+    f.summary = summary;
+  }
+  DATE_KEYS.forEach(k => {
+    const value = $('f_f' + k).value.trim();
+    if ((value && value === echo[k]) || value === (f[k] || '')) return;
+    f[k] = value;
+    FILE_DATE_INPUTS.add(f.path);
+    mark('date');
+  });
+  return edited;
+}
+
 function readForm(){
   const m = META || (META = blankMeta());
   SHARED.forEach(k => { const e = $('f_' + k); if (e) m[k] = e.value.trim(); });
@@ -3514,39 +3589,11 @@ function readForm(){
     const refreshTitle = volume !== (f.volume || '') || format !== (f.format || '');
     f.volume = volume;
     f.number = $('f_number').value.trim();
-    const title = $('f_title').value.trim();
-    if (title !== (ECHO.title || '').trim()){
-      FILE_TITLE_INPUTS.add(f.path);
-      ECHO.title = f.title = title;
-    }
+    readVolumeFields(f);
     f.format = format;
     if (refreshTitle) refreshFileTitle();
-    /* 单册页上那两个「回落的系列级值」不算这一册自己的：没改动就别写回模型，
-       否则每次刷新表单都会把它们钉成「用户改过」，重刮也换不掉。 */
-    const g = $('f_gtin').value.trim();
     const w = $('f_fweb').value.trim();
-    const echo = (ECHO.path === f.path) ? ECHO : {gtin: '', web: ''};
-    f.gtin = (g && g === echo.gtin) ? (f.gtin || '') : g;
-    f.web  = (w && w === echo.web)  ? (f.web  || '') : w;
-    const summary = $('f_fsummary').value.trim();
-    if (summary !== String(f.summary || '').trim()){
-      FILE_SUMMARY_INPUTS.add(f.path);
-      f.summary = summary;
-    }
-    /* 日期也走回显判断：单本系列里显示的是系列级那份，不能把它钉成「这一册自己的」 */
-    const yy = $('f_fyear').value.trim();
-    const mm = $('f_fmonth').value.trim();
-    const dd = $('f_fday').value.trim();
-    const echoBox = (ECHO.path === f.path) ? ECHO : {};
-    const echoed = function(v, key){
-      return v && echoBox[key] !== undefined && v === echoBox[key];
-    };
-    const dates = [yy, mm, dd];
-    DATE_KEYS.forEach((k, i) => {
-      if (echoed(dates[i], k) || dates[i] === (f[k] || '')) return;
-      f[k] = dates[i];
-      FILE_DATE_INPUTS.add(f.path);
-    });
+    if (!w || ECHO.path !== f.path || w !== ECHO.web) f.web = w;
     rememberEdit(f);      /* 重扫会按盘上重建 s.files，这里先记一份，别让改动作废 */
   }
   syncWebFromIds(m);      /* 系列链接跟着 id 走：删 id → 链接消失，加 id → 链接出现 */
