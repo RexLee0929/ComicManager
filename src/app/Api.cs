@@ -1369,18 +1369,16 @@ namespace ComicManager
 
                         var meta = new Metadata();
                         try { SeriesJson.ReadExternalIds(dir, meta, true); } catch { }
-                        /* 还没写入过系列元数据时，页面把当前草稿里的封面候选一起带过来：
+                        /* 页面把当前草稿里的封面候选一起带过来（只在输入框仍等于草稿里的
+                           coverUrl 时带）：草稿比 series.json 新，有草稿就以草稿为准，
                            这样语言设置同样能在这里挑中对应语言的封面链接。 */
-                        if (string.IsNullOrEmpty(meta.CoverUrl))
+                        var draftCover = (Core.GetStr(data, "coverUrl", "") ?? "").Trim();
+                        if (draftCover.Length > 0)
                         {
-                            var draftCover = (Core.GetStr(data, "coverUrl", "") ?? "").Trim();
-                            if (draftCover.Length > 0)
-                            {
-                                meta.CoverUrl = draftCover;
-                                meta.CoverUrls = Core.GetStr(data, "coverUrls", "");
-                                meta.CoverUrlZh = Core.GetStr(data, "coverUrlZh", "");
-                                meta.CoverUrlOriginal = Core.GetStr(data, "coverUrlOriginal", "");
-                            }
+                            meta.CoverUrl = draftCover;
+                            meta.CoverUrls = Core.GetStr(data, "coverUrls", meta.CoverUrls);
+                            meta.CoverUrlZh = Core.GetStr(data, "coverUrlZh", meta.CoverUrlZh);
+                            meta.CoverUrlOriginal = Core.GetStr(data, "coverUrlOriginal", meta.CoverUrlOriginal);
                         }
                         var links = ComicInfo.SplitWebLinks(input)
                             .Where(x => x.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
