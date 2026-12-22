@@ -185,7 +185,9 @@ window.addEventListener('load', () => setTimeout(async () => {
     const seriesBefore = JSON.stringify(META), v2Before = JSON.stringify(v2);
     $('f_fweb').value = 'https://bgm.tv/subject/910001';
     await fetchCurrentVolume();
-    check(volumeRequest.volume === '1' && v1.title === 'Independent volume' && dates(v1) === '2012/04/' && v1.summary === 'current', 'direct current-volume draft, partial date and missing summary preserved');
+    check(!('volume' in volumeRequest) && String(volumeRequest.link || '').indexOf('/subject/910001') >= 0
+          && v1.title === 'Independent volume' && dates(v1) === '2012/04/' && v1.summary === 'current',
+          'direct current-volume draft, partial date and missing summary preserved');
     check(JSON.stringify(v2) === v2Before && JSON.stringify(META) === seriesBefore, 'direct fetch never touches sibling or series');
     $('f_fweb').value = 'https://bgm.tv/subject/910002';
     const pendingBook = fetchCurrentVolume();
@@ -432,10 +434,15 @@ def station_match_check(call):
             one = 'https://bgm.tv/subject/910001'
             assert call('scrape/fetch-volume-link', dict(link=one, volume='01')) == dict(
                 title='Independent volume 第1巻', gtin='9784048544948', date='2012-04', summary='Book summary')
-            assert '冲突' in call('scrape/fetch-volume-link', dict(link=one, volume='2'))['err']
+            # 单册刮削不再读/校验卷号：旧的 volume 参数即使冲突也照常取标题 / ISBN / 简介 / 日期
+            assert call('scrape/fetch-volume-link', dict(link=one, volume='2')) == dict(
+                title='Independent volume 第1巻', gtin='9784048544948', date='2012-04', summary='Book summary')
+            multi = 'https://www.evastore.jp/shop/g/gZ0000805, https://bgm.tv/subject/910001 https://example.com/x'
+            assert call('scrape/fetch-volume-link', dict(link=multi)) == dict(
+                title='Independent volume 第1巻', gtin='9784048544948', date='2012-04', summary='Book summary')
             assert 'err' in call('scrape/fetch-volume-link', dict(link=one.replace('bgm.tv', 'bgm.tv.example')))
             assert call('scrape/fetch-volume-link', dict(link='https://bangumi.tv/subject/910002', volume='02'))['title'] == 'Independent volume'
-            print('PASS: explicit Bangumi volume link, partial date, no association, conflict and host validation')
+            print('PASS: explicit Bangumi volume link, partial date, no association, multi-link and host validation')
             req = dict(source='bangumi', id='186980', term=series, sources=['bangumi', 'kxx'], fillMissing=True,
                        minScore=100, kmoeName=station)
             picked = call('scrape/fetch', req)['meta']

@@ -1329,8 +1329,7 @@ namespace ComicManager
                 {
                     body = MiniJson.Serialize(Guard(delegate
                     {
-                        var v = MetaSources.FetchBangumiVolumeLink(Core.GetStr(data, "link", "").Trim(),
-                            Core.GetStr(data, "volume", ""));
+                        var v = MetaSources.FetchBangumiVolumeLink(Core.GetStr(data, "link", "").Trim());
                         return new Dictionary<string, object> { {"title", v.Title}, {"gtin", v.Gtin},
                             {"summary", v.Summary}, {"date", v.Date} };
                     }));

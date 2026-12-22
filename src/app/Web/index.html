@@ -3320,17 +3320,14 @@ async function fetchCurrentVolume(){
   if (RESTORES[s.dir]){ toast('请先完成或取消回退'); return; }
   const input = $('f_fweb'), link = input.value.trim();
   if (!link || (!f.web && link === ECHO.web)) { toast('请填写本册的 Bangumi 条目链接'); return; }
-  const volumeInput = $('f_volume').value.trim();
-  const volume = volumeInput || (/^V\d+$/i.test(f.label || '') ? f.label.slice(1) : '');
   const token = ++VOLUME_FETCH_REV, rev = SELECTION_REV;
   const current = () => token === VOLUME_FETCH_REV && isScrapeCurrent(s, rev) &&
-    activeFile() === f && SCOPE === 'file' && SHOWN_FILE === f.path && input.value.trim() === link &&
-    $('f_volume').value.trim() === volumeInput;
-  const book = 'Bangumi 抓取本册「' + (f.label || volume || '当前册') + '」';
+    activeFile() === f && SCOPE === 'file' && SHOWN_FILE === f.path && input.value.trim() === link;
+  const book = 'Bangumi 抓取本册「' + (f.label || '当前册') + '」';
   const report = (...lines) => scrapeReport(s, '单册\t' + book, lines);
   toast('正在抓取本册…');
   try {
-    const j = await api('/api/scrape/fetch-volume-link', {link, volume});
+    const j = await api('/api/scrape/fetch-volume-link', {link});
     if (!current()){ await report('跳过\t' + book + '：已切换册、修改链接或发起新请求，结果未填入'); return; }
     if (!j || j.err){
       const why = j?.err || 'Bangumi 未返回单册数据';

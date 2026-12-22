@@ -1931,15 +1931,35 @@ namespace ComicManager
         /// 取一个单行本条目的 ISBN，顺带把发售日带回来（同一个页面就有，不多发请求）。
         /// 日期用于单册页的「出版时间」；拿不到就留空，不编造。
         /// </summary>
-        public static VolumeIsbn FetchBangumiVolumeLink(string link, string expectedVolume)
+        public static VolumeIsbn FetchBangumiVolumeLink(string link)
         {
-            if (!Uri.TryCreate(link, UriKind.Absolute, out var uri) ||
-                (uri.Scheme != "https" && uri.Scheme != "http") || !uri.IsDefaultPort || uri.UserInfo.Length > 0 ||
-                (uri.Host != "bgm.tv" && uri.Host != "bangumi.tv" && uri.Host != "chii.in"))
+            /* 单册链接框里可能同时放了多条链接（例如 Bangumi 条目页 + 出版社商店页），
+               逐条挑出 Bangumi 的 /subject/数字 那条来抓，其余链接原样留在草稿里。 */
+            var tokens = Regex.Split(link ?? "", @"[\s,，;；、]+")
+                .Select(x => x.Trim().Trim('<', '>', '(', ')', '[', ']', '"', '\'', '。', '、'))
+                .Where(x => x.Length > 0).ToList();
+            string id = null;
+            foreach (var token in tokens)
+            {
+                Uri u;
+                if (!Uri.TryCreate(token, UriKind.Absolute, out u)) continue;
+                if ((u.Scheme != "https" && u.Scheme != "http") || !u.IsDefaultPort || u.UserInfo.Length > 0) continue;
+                if (u.Host != "bgm.tv" && u.Host != "bangumi.tv" && u.Host != "chii.in") continue;
+                var m = Regex.Match(u.AbsolutePath, @"^/subject/([1-9][0-9]{0,11})/?$");
+                if (m.Success) { id = m.Groups[1].Value; break; }
+            }
+            if (id == null)
+            {
+                if (tokens.Count == 1)
+                {
+                    Uri only;
+                    if (Uri.TryCreate(tokens[0], UriKind.Absolute, out only) &&
+                        (only.Scheme == "https" || only.Scheme == "http") && only.IsDefaultPort && only.UserInfo.Length == 0 &&
+                        (only.Host == "bgm.tv" || only.Host == "bangumi.tv" || only.Host == "chii.in"))
+                        throw new ArgumentException("请输入 Bangumi 单册条目链接（/subject/数字）");
+                }
                 throw new ArgumentException("请输入 Bangumi 单册条目链接");
-            var match = Regex.Match(uri.AbsolutePath, @"^/subject/([1-9][0-9]{0,11})/?$");
-            if (!match.Success) throw new ArgumentException("请输入 Bangumi 单册条目链接（/subject/数字）");
-            var id = match.Groups[1].Value;
+            }
             var txt = BangumiJson(ApiUrl("/v0/subjects/" + id));
             var d = string.IsNullOrEmpty(txt) ? null : MiniJson.Parse(txt) as Dictionary<string, object>;
             if (d == null || !string.Equals(S(d, "id"), id, StringComparison.Ordinal) || S(d, "type") != "1")
@@ -1947,32 +1967,9 @@ namespace ComicManager
 
             var name = Clean(S(d, "name"));
             var localized = Clean(S(d, "name_cn"));
-            var numbers = new HashSet<int>();
-            void AddVolume(string value)
-            {
-                if (int.TryParse(value, out var n) && n > 0) numbers.Add(n);
-            }
-            foreach (var title in new[] { name, localized })
-            {
-                var v = Regex.Match(title, @"(?:[（(]\s*([0-9]{1,3})\s*[）)]|(?:第\s*)?([0-9]{1,3})\s*[卷巻册冊]|\bvol\.?\s*([0-9]{1,3}))\s*$", RegexOptions.IgnoreCase);
-                if (v.Success) for (int i = 1; i <= 3; i++) AddVolume(v.Groups[i].Value);
-            }
-            foreach (var box in Objs(Get(d, "infobox")))
-            {
-                var key = S(box, "key").TrimEnd(':', '：', ' ');
-                if (key == "卷号" || key == "卷次" || key == "冊次" || key == "巻号")
-                    AddVolume(InfoboxValue(Get(box, "value")).Trim());
-            }
-            if (numbers.Count > 1) throw new InvalidOperationException("Bangumi 条目中的卷号不一致，已停止填充");
-            var volume = "";
-            foreach (var n in numbers)
-            {
-                volume = n.ToString(CultureInfo.InvariantCulture);
-                if (int.TryParse(expectedVolume, out var expected) && expected > 0 && n != expected)
-                    throw new InvalidOperationException("Bangumi 条目标注第 " + n + " 卷，与当前第 " + expected + " 卷冲突");
-            }
             var gtin = FetchOneIsbn(id, out var date, out var summary, out _, subject: d);
-            return new VolumeIsbn { Volume = volume, Title = localized.Length > 0 ? localized : name,
+            /* 单册刮削只取标题 / ISBN / 简介 / 出版日期；卷号与话号是本地事实，不从条目里读、也不校验。 */
+            return new VolumeIsbn { Volume = "", Title = localized.Length > 0 ? localized : name,
                 Gtin = gtin, Date = date, Summary = summary };
         }
 
