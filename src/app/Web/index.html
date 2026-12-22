@@ -314,6 +314,12 @@ overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #f_fweb{width:100%;box-sizing:border-box}
 .fld input,.fld select,.fld textarea{font-size:12px;padding:4px 8px}
 .fld textarea{height:52px}
+/* 单册标题框下面的「抓取标题」预览：候选值 + 替换按钮，不自动覆盖手填标题 */
+.tprev{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin-top:4px;padding:4px 6px;
+border:1px dashed #D9D9D9;border-radius:4px;background:#FAFAFA}
+.tprev .tptext{flex:1 1 100%;font-size:11px;line-height:1.35;color:#3A3A3A;word-break:break-all}
+.tprev .tpk{font-size:10.5px;color:var(--dim);flex:none}
+.tprev button{margin-left:auto;flex:none}
 /* 简介是要读的，不是一行的备注：两个简介框都给到能看三四行的样子 */
 #f_summary{height:104px}
 #f_fsummary{height:88px}
@@ -777,8 +783,10 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
                     title="对选中的系列：搜索 → 取匹配度最高的一条 → 拉详情（含每卷 ISBN）→ 直接写入">
               自动刮削<span id="autoCount"></span></button>
           </div>
-          <div class="hint" style="margin:-2px 0 6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-            <span style="flex:1;min-width:0">点选一个；<b>Ctrl+点击</b>加选、<b>Shift+点击</b>选一段。</span>
+          <div class="row" style="margin:-2px 0 6px;align-items:center">
+            <button class="mini" id="btnCancelPreview" onclick="cancelPreview()"
+                    title="取消当前选择，并清空搜索结果、元数据与外部数据库 id 的预览">取消预览</button>
+            <span style="flex:1"></span>
             <button class="mini" onclick="setLockSel(true)"
                     title="给选中的系列加锁定标记：自动刮削会跳过它们，手动修改照旧">锁定</button>
             <button class="mini" onclick="setLockSel(false)"
@@ -856,9 +864,9 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
                   <div class="fgrid-cover" id="seriesCover" hidden>
                     <img id="seriesCoverImg" alt="封面">
                   </div>
-                  <div class="fld full">
-                    <div class="fld-head"><label for="f_coverUrl">封面链接</label><button type="button" id="btnFetchCover" onclick="fetchCover()" title="按链接重新下载系列封面图；图片语言与尺寸按设置里的「写入与封面」">重新下载封面</button></div>
-                    <input type="text" id="f_coverUrl" placeholder="刮削后自动写入；也可粘贴封面图片链接">
+                  <div class="fld">
+                    <div class="fld-head"><label for="f_coverUrl">封面链接</label><button type="button" id="btnFetchCover" onclick="fetchCover()" title="把链接的封面下载到缓存并显示在元数据预览中；语言与尺寸按设置里的「产物与封面」。点「仅写入系列元数据」或「应用全部」后才写入系列目录">下载封面</button></div>
+                    <input type="text" id="f_coverUrl" oninput="coverUrlEdited()" placeholder="刮削后自动写入；也可粘贴封面图片链接">
                   </div>
                   <div class="fld"><label>中文名</label><input type="text" id="f_seriesChinese"
                        title="中文译名。显示名不是中文时，Kavita 会用它当本地化别名"></div>
@@ -960,7 +968,12 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
                 <div class="fgrid">
                   <div class="fld"><label>卷 Volume</label><input type="text" id="f_volume"></div>
                   <div class="fld"><label>话 / 号 Number</label><input type="text" id="f_number"></div>
-                  <div class="fld"><label>单册标题</label><input type="text" id="f_title"></div>
+                  <div class="fld"><label>单册标题</label><input type="text" id="f_title">
+                    <div class="tprev" id="titlePreview" hidden>
+                      <span class="tpk">抓取标题</span>
+                      <span class="tptext" id="titlePreviewText"></span>
+                      <button type="button" class="mini" id="btnUseTitle" onclick="applyTitlePreview()">替换标题</button>
+                    </div></div>
                   <div class="fld"><label>特殊类型</label>
                     <select id="f_format">
                       <option value="">普通</option>
@@ -986,7 +999,7 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
                     <input type="text" id="f_gtin" placeholder="13 位，没有就留空"></div>
                   <div class="fld full">
                     <div class="fld-head"><label for="f_fweb">单册链接</label><button type="button" id="btnFetchVolume" onclick="fetchCurrentVolume()" title="从 Bangumi 链接抓取当前册，只填草稿">抓取本册</button></div>
-                    <input type="text" id="f_fweb" oninput="VOLUME_FETCH_REV++" placeholder="粘贴 Bangumi 条目链接">
+                    <input type="text" id="f_fweb" oninput="VOLUME_FETCH_REV++; clearTitlePreview()" placeholder="粘贴 Bangumi 条目链接">
                   </div>
                   <div class="fld full"><label>本册简介</label>
                     <textarea id="f_fsummary" placeholder="优先保留单册简介；缺失时使用系列简介"></textarea></div>
@@ -2110,9 +2123,14 @@ const FILE_WEB_INPUTS = new Set(); // 单册链接手动改过 / 明确清空（
 const MANUAL_VOLUME_FIELDS = new Map(); // path → 手填字段；区别于也会记录抓取值的写入标记
 let SELECTION_REV = 0;
 const SERIES_ONLY = new Set();
+/* 点「下载封面」后先放缓存里的图（dir → {token, url}）：只做预览，写入时才落 cover.jpg */
+const COVER_PENDING = {};
+/* 单册「抓取本册」拿到的标题候选：等用户点「替换标题」才真正写进单册标题 */
+let TITLE_PREVIEW = null;
 
 function discardDraft(s){
   SERIES_ONLY.delete(s.dir);
+  delete COVER_PENDING[s.dir];
   delete APPLIED[s.dir];
   delete EDITS[s.dir];
   delete RESTORES[s.dir];
@@ -2303,7 +2321,8 @@ const FIELD_LABELS = [
   ['volume','卷'], ['number','话'], ['title','单册标题'], ['format','特殊类型'], ['year','年份'],
   ['language','语言'], ['writer','作者'], ['penciller','画师'], ['translator','译者'],
   ['genre','类型'], ['tags','标签'], ['manga','阅读方向'], ['ageRating','分级'],
-  ['gtin','ISBN'], ['web','链接'], ['notes','备注'], ['summary','简介']
+  ['gtin','ISBN'], ['web','链接'], ['notes','备注'], ['summary','简介'],
+  ['coverUrl','封面链接'], ['multiVolume','多卷合一'], ['locked','锁定']
 ];
 
 /*
@@ -2881,6 +2900,7 @@ async function doScan(quiet, keepApplied, onlyDirs){
     CANDS = [];
     $('candCount').textContent = '';
     $('candList').innerHTML = '<div class="empty">选中系列后搜索</div>';
+    Object.keys(COVER_PENDING).forEach(k => { delete COVER_PENDING[k]; });
   }
 
   /* 这次扫到几本、比上次多了几本，直接写在列表头上，别再靠猜 */
@@ -3007,7 +3027,21 @@ function refreshSeriesCover(){
   const box = $('seriesCover'), img = $('seriesCoverImg');
   if (!box || !img) return;
   const s = SERIES[SEL];
-  if (!s || !s.cover){ box.hidden = true; COVER_KEY = ''; COVER_FAIL = ''; return; }
+  if (!s){ box.hidden = true; COVER_KEY = ''; COVER_FAIL = ''; return; }
+  /* 刚「下载封面」的缓存图先在预览里展示：还没写进系列目录，也不改磁盘上的 cover.jpg */
+  const pend = COVER_PENDING[s.dir];
+  const input = $('f_coverUrl');
+  if (pend && pend.token && input && input.value.trim() === pend.url){
+    const key = 'cache:' + pend.token;
+    if (key === COVER_KEY){ box.hidden = (COVER_FAIL === key); return; }
+    COVER_KEY = key;
+    img.onload  = function(){ COVER_FAIL = ''; box.hidden = false; };
+    img.onerror = function(){ COVER_FAIL = key; box.hidden = true; };
+    box.hidden = false;
+    img.src = '/api/cover?cache=' + encodeURIComponent(pend.token);
+    return;
+  }
+  if (!s.cover){ box.hidden = true; COVER_KEY = ''; COVER_FAIL = ''; return; }
   const key = s.dir + '|' + s.cover;
   if (key === COVER_KEY){ box.hidden = (COVER_FAIL === key); return; }   // 同一张图别反复请求
   COVER_KEY = key;
@@ -3027,6 +3061,7 @@ function snapshotFiles(s){
 
 function selectSeries(i, keepMulti){
   if (i < 0 || i >= SERIES.length) return;
+  clearTitlePreview();
   if (SEL === i){
     if (!keepMulti){ MULTI = new Set([SERIES[i].dir]); ANCHOR = i; }
     renderSeries();
@@ -3265,6 +3300,7 @@ function scopeTab(which){
   $('paneSeries').style.display = SCOPE === 'series' ? '' : 'none';
   $('paneFile').style.display = SCOPE === 'file' ? '' : 'none';
   if (SCOPE === 'file') refreshFileCover();
+  if (typeof renderTitlePreview === 'function') renderTitlePreview();
   editTab('form');
 }
 
@@ -3331,6 +3367,7 @@ function selectFile(i){
   const box = $('fileChips');
   const keepFocus = box.contains(document.activeElement);
   readForm();          // 先把当前输入收进模型，切过去别丢
+  clearTitlePreview();
   FILE = i;
   scopeTab('file');
   fillForm(META);
@@ -3350,40 +3387,39 @@ async function fetchCurrentVolume(){
   const current = () => token === VOLUME_FETCH_REV && isScrapeCurrent(s, rev) &&
     activeFile() === f && SCOPE === 'file' && SHOWN_FILE === f.path && input.value.trim() === link;
   const book = 'Bangumi 抓取本册「' + (f.label || '当前册') + '」';
-  const report = (...lines) => scrapeReport(s, '单册\t' + book, lines);
+  clearTitlePreview();
   toast('正在抓取本册…');
   try {
     const j = await api('/api/scrape/fetch-volume-link', {link});
-    if (!current()){ await report('跳过\t' + book + '：已切换册、修改链接或发起新请求，结果未填入'); return; }
+    if (!current()){ await scrapeReport(s, '跳过\t' + book + '：已切换册、修改链接或发起新请求，结果未填入'); return; }
     if (!j || j.err){
       const why = j?.err || 'Bangumi 未返回单册数据';
       toast(why, 4200);
-      await report('未命中\t' + book + '：' + why);
+      await scrapeReport(s, '未命中\t' + book + '：' + why);
       return;
     }
     const edited = readVolumeFields(f);
     const manual = MANUAL_VOLUME_FIELDS.get(f.path);
-    const fields = [], lines = [];
+    const fields = [], filled = [], same = [], kept = [];
     let protectedCount = 0;
     const accept = (key, label, old, next) => {
       if (!next) return false;
-      if (old === next){ lines.push('获取\t' + book + '：' + label + '与当前值一致'); return false; }
+      if (old === next){ if (!same.includes(label)) same.push(label); return false; }
       if (old && manual?.has(key)){
         protectedCount++;
-        const clear = key === 'date' ? '清空年、月、日' : '清空该字段';
-        lines.push('跳过\t' + book + '：' + label + '已保留手填值；Bangumi 候选值：' + next + '。如需替换，请' + clear + '后重新抓取。');
+        kept.push(label + '：' + next);
         return false;
       }
       manual?.delete(key);
-      fields.push(label);
-      lines.push((old ? '替换\t' : '补充\t') + book + '：' + label + '已填入草稿');
+      fields.push(label); filled.push(label);
       return true;
     };
-    for (const [k, id, label, inputs] of [['title','f_title','标题',FILE_TITLE_INPUTS], ['gtin','f_gtin','ISBN'], ['summary','f_fsummary','简介',FILE_SUMMARY_INPUTS]]){
+    /* ISBN / 简介 / 出版日期照旧自动填草稿（手填值仍受保护）。
+       标题不再自动替换：手填过的标题被覆盖过多次，改为在标题框下面给候选 + 「替换标题」按钮。 */
+    for (const [k, id, label, inputs] of [['gtin','f_gtin','ISBN'], ['summary','f_fsummary','简介',FILE_SUMMARY_INPUTS]]){
       if (!accept(k, label, String(f[k] || '').trim(), String(j[k] || '').trim())) continue;
       $(id).value = f[k] = j[k];
       inputs?.add(f.path);
-      if (k === 'title') ECHO.title = f.title;
       if (k === 'gtin') ECHO.gtin = '';
     }
     const date = {};
@@ -3392,21 +3428,75 @@ async function fetchCurrentVolume(){
       FILE_DATE_INPUTS.add(f.path);
       DATE_KEYS.forEach(k => { $('f_f' + k).value = f[k] = date[k]; ECHO[k] = ''; });
     }
+    const titleCandidate = String(j.title || '').trim();
+    TITLE_PREVIEW = titleCandidate ? {path: f.path, title: titleCandidate, link} : null;
+    renderTitlePreview();
+
     if (fields.length || edited){
       rememberEdit(f, s);
       if (ETAB === 'diff') renderDiff();
     }
-    const summary = fields.length ? '本册草稿已填：' + fields.join('、') + (SERIES_ONLY.has(s.dir) ? '；当前仅系列写入不会保存这些字段' : '（未写入）') : (lines.length ? '本册草稿未改动' : '条目没有可填充的单册字段');
+    /* 日志压成几行：标题候选 + 一致字段合并一条，填进草稿 / 保留手填值各一条。 */
+    const lines = [];
+    const info = [];
+    if (titleCandidate){
+      const sameTitle = titleCandidate === String($('f_title').value || '').trim();
+      info.push('标题' + (sameTitle ? '与当前值一致' : '候选已显示在下方（待点「替换标题」）') + '「' + titleCandidate + '」');
+    }
+    if (same.length) info.push(same.join('、') + '与当前值一致');
+    if (info.length) lines.push('获取\t' + book + '：' + info.join('；'));
+    if (filled.length) lines.push('替换\t' + book + '：' + filled.join('、') + '已填入草稿');
+    if (kept.length) lines.push('跳过\t' + book + '：已保留手填值（' + kept.join('；') + '）；如需替换，请先清空对应字段后重新抓取');
+    if (!titleCandidate && !fields.length && !lines.length) lines.push('提示\t' + book + '：条目没有可填充的单册字段');
+    const summary = fields.length ? '本册草稿已填：' + fields.join('、') + (SERIES_ONLY.has(s.dir) ? '；当前仅系列写入不会保存这些字段' : '（未写入）')
+                  : (titleCandidate ? '已显示抓取标题，点下方按钮决定是否替换' : '本册草稿未改动');
     toast(summary + (protectedCount ? '；已保留手填值，候选值见日志' : ''), 4400);
-    await report('命中\t' + book + '：' + link, ...lines, !lines.length && '提示\t' + book + '：条目没有可填充的单册字段');
+    await scrapeReport(s, '命中\t' + book + '：' + link, ...lines);
   } catch(e){
     const why = '抓取本册失败：' + (e.message || e);
     if (current()) toast(why, 4200);
-    await report('提示\t' + book + '：' + why);
+    await scrapeReport(s, '提示\t' + book + '：' + why);
   }
 }
 
-/* 按系列元数据里记下的封面链接重新下载 cover.jpg（语言、尺寸按设置来）。 */
+/* 单册标题候选：只在用户点「替换标题」时才写进表单 / 草稿。 */
+function renderTitlePreview(){
+  const box = $('titlePreview'), txt = $('titlePreviewText'), btn = $('btnUseTitle');
+  if (!box || !txt || !btn) return;
+  const f = activeFile(), p = TITLE_PREVIEW;
+  if (!p || !f || p.path !== f.path || SCOPE !== 'file' || SHOWN_FILE !== f.path){ box.hidden = true; return; }
+  box.hidden = false;
+  txt.textContent = p.title;
+  txt.title = p.title;
+  const same = p.title === String($('f_title').value || '').trim();
+  btn.disabled = same;
+  btn.textContent = same ? '标题相同' : '替换标题';
+}
+
+function clearTitlePreview(){
+  TITLE_PREVIEW = null;
+  renderTitlePreview();
+}
+
+function applyTitlePreview(){
+  const s = SERIES[SEL], f = activeFile(), p = TITLE_PREVIEW;
+  if (!s || !f || !p || p.path !== f.path || SCOPE !== 'file' || SHOWN_FILE !== f.path) return;
+  $('f_title').value = p.title;
+  f.title = p.title;
+  FILE_TITLE_INPUTS.add(f.path);
+  if (!MANUAL_VOLUME_FIELDS.has(f.path)) MANUAL_VOLUME_FIELDS.set(f.path, new Set());
+  MANUAL_VOLUME_FIELDS.get(f.path).add('title');
+  ECHO.title = p.title;
+  rememberEdit(f, s);
+  TITLE_PREVIEW = null;
+  renderTitlePreview();
+  if (ETAB === 'diff') renderDiff();
+  toast('已替换单册标题：' + f.title, 2600);
+}
+
+/* 「下载封面」：按链接把封面下载到缓存并显示在预览里。
+   语言、尺寸按设置来；不写系列目录的 cover.jpg / series.json，
+   等点「仅写入系列元数据」或「应用全部」时才真正创建 / 替换系列文件夹里的封面。 */
 async function fetchCover(){
   const s = SERIES[SEL];
   if (!s){ toast('先选一个系列'); return; }
@@ -3428,19 +3518,36 @@ async function fetchCover(){
     const j = await api('/api/scrape/fetch-cover', payload);
     if (rev !== SELECTION_REV || SERIES[SEL] !== s) return;
     if (!j || j.err){ toast('封面下载失败：' + ((j && j.err) || '未知错误'), 4200); return; }
+    if (!j.cache){ toast('封面下载失败：服务未返回缓存', 4200); return; }
     if (j.url){
       input.value = j.url;
-      if (META) META.coverUrl = j.url;
-      if (s.existing) s.existing.coverUrl = j.url;
+      if (META){
+        META.coverUrl = j.url;
+        /* 手动粘贴的新链接：清掉旧的各语言候选，写入时按这条为准 */
+        if (j.custom){ META.coverUrls = ''; META.coverUrlZh = ''; META.coverUrlOriginal = ''; }
+      }
+      COVER_PENDING[s.dir] = {token: j.cache, url: j.url};
     }
-    if (j.cover) s.cover = j.cover;
     COVER_KEY = ''; COVER_FAIL = '';
     refreshSeriesCover();
-    toast('封面已重新下载', 2600);
+    if (ETAB === 'diff') renderDiff();
+    toast('封面已下载到缓存，预览已更新；写入系列元数据后才会替换系列封面', 3200);
   } catch(e){
     if (rev !== SELECTION_REV || SERIES[SEL] !== s) return;
     toast('封面下载失败：' + ((e && e.message) || e), 4200);
   }
+}
+
+/* 手动改了封面链接：之前的缓存预览作废，回到系列目录里现有的封面 */
+function coverUrlEdited(){
+  const s = SERIES[SEL];
+  if (!s) return;
+  const p = COVER_PENDING[s.dir];
+  if (p && p.url !== $('f_coverUrl').value.trim()){
+    delete COVER_PENDING[s.dir];
+    refreshSeriesCover();
+  }
+  if (ETAB === 'diff') renderDiff();
 }
 
 /* ---------- 表单 ---------- */
@@ -3518,6 +3625,8 @@ function fillForm(m){
   SHOWN_FILE = f ? f.path : '';    /* 记下这一屏属于哪一本，readForm 只认它 */
 
   syncPerFileFields();
+  if (typeof renderTitlePreview === 'function') renderTitlePreview();
+  if (typeof refreshSeriesCover === 'function') refreshSeriesCover();
 }
 
 /*
@@ -4609,6 +4718,44 @@ function loadExisting(){
    所以清预览的意义在于：把「已应用」的勾去掉，让「写入已匹配」不再带上这一组。 */
 let DIFF_EMPTY = false;
 
+/* 取消预览：取消当前系列选择，清空搜索结果、元数据、外部数据库 id 三处预览。
+   只动界面与未写入草稿，不碰任何文件。 */
+function cancelPreview(){
+  const s = SERIES[SEL];
+  disarmWriteAll();
+  SELECTION_REV++;
+  VOLUME_FETCH_REV++;
+  clearTitlePreview();
+  if (s) discardDraft(s);
+  SEL = -1; FILE = -1; ANCHOR = -1; MULTI = new Set();
+  CANDS = []; LAST_TERM = '';
+  const term = $('term'); if (term) term.value = '';
+  $('candCount').textContent = '';
+  $('candList').innerHTML = '<div class="empty">选中系列后搜索</div>';
+  META = blankMeta(); CUR = blankMeta(); META_DIR = '';
+  clearIdPreview();
+  $('editTitle').innerHTML = '';
+  $('editSrc').textContent = '';
+  $('fileChips').innerHTML = ''; $('fileHint').textContent = '';
+  if ($('fileCount')) $('fileCount').textContent = '';
+  const body = $('diffBody'); if (body) body.innerHTML = '';
+  const sum = $('diffSum'); if (sum) sum.textContent = '';
+  DIFF_EMPTY = false;
+  const pre = $('scPre');
+  if (pre){
+    pre.classList.remove('html');
+    pre.innerHTML = '<span style="color:#8C8C8C">点「生成预览」看将要写进包里的 ComicInfo.xml</span>';
+  }
+  fillForm(META);
+  renderChips();
+  renderSeries();
+  refreshSeriesCover();
+  refreshFileCover();
+  updateEditSrc();
+  syncWriteButtons();
+  toast('已取消系列选择，预览已清空', 2400);
+}
+
 function clearPreview(){
   const s = SERIES[SEL];
   if (s && !RESTORES[s.dir]) delete APPLIED[s.dir];
@@ -5053,6 +5200,12 @@ function keepFileSummary(s, f){
   return !!RESTORES[s.dir] || FILE_SUMMARY_INPUTS.has(f.path) || !!String(f.summary || '').trim();
 }
 
+function pendingCoverToken(s, m){
+  const p = s && COVER_PENDING[s.dir];
+  const url = String((m && m.coverUrl) || '').trim();
+  return (p && p.token && p.url === url) ? p.token : '';
+}
+
 function buildSeriesOnlyJob(s, meta){
   const m = Object.assign({}, meta);
   return {
@@ -5060,6 +5213,7 @@ function buildSeriesOnlyJob(s, meta){
     totalIssues: parseInt(m.count) || 0,
     multi: s.files.length > 1,
     restore: false, seriesOnly: true, seriesAssets: true,
+    coverCache: pendingCoverToken(s, m),
     meta: m,
     files: s.files.map(f => ({path: f.path}))
   };
@@ -5073,7 +5227,8 @@ function buildJob(s, meta, onlyFile){
   const many = s.files.length > 1;
   if (!restoring && SERIES_ONLY.has(s.dir)) return {
     dir: s.dir, series: m.series || s.name, totalIssues: parseInt(m.count) || 0,
-    multi: many, restore: false, seriesOnly: true, seriesAssets: true, meta: m,
+    multi: many, restore: false, seriesOnly: true, seriesAssets: true,
+    coverCache: pendingCoverToken(s, m), meta: m,
     files: files.map(f => ({path: f.path}))
   };
 
@@ -5098,6 +5253,9 @@ function buildJob(s, meta, onlyFile){
     seriesAssets: !restoring || (restoring.full && files.length === restoring.paths.size),
     /* 多本系列里只写某一本：不算整组写入（不触发外部 id 反查等整组动作） */
     partial: !restoring && many && files.length < s.files.length,
+    /* 只有「仅写入系列元数据」和「应用全部」才把缓存的封面落成 cover.jpg；
+       仅应用本册不碰系列目录里的封面。 */
+    coverCache: onlyFile == null ? pendingCoverToken(s, m) : '',
     meta: m,
     /* 有单册简介就写单册；缺失时沿用系列简介。回退和手动清空不继承。 */
     files: files.map(f => ({
@@ -6006,6 +6164,12 @@ async function pollScrape(){
           if (job.restore || (s && job.files.length === s.files.length)) delete APPLIED[job.dir];
         });
       }
+      /* 写入任务已经处理了缓存的封面（成功落盘或本次没写成）：缓存预览作废，
+         重扫后直接看系列目录里的实际封面。 */
+      write.jobs.forEach(job => {
+        if (job.coverCache && COVER_PENDING[job.dir] && COVER_PENDING[job.dir].token === job.coverCache)
+          delete COVER_PENDING[job.dir];
+      });
       /* 只重读这次写到的系列目录：只写一册时不该把整个书库重新拆包一遍 */
       await doScan(true, true, write.jobs.map(x => x.dir));
       const onlySeries = write.jobs.length === 1 && write.jobs[0].seriesOnly;

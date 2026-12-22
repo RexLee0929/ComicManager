@@ -184,10 +184,16 @@ window.addEventListener('load', () => setTimeout(async () => {
     selectFile(1);
     const seriesBefore = JSON.stringify(META), v2Before = JSON.stringify(v2);
     $('f_fweb').value = 'https://bgm.tv/subject/910001';
+    const v1TitleBefore = v1.title;
     await fetchCurrentVolume();
     check(!('volume' in volumeRequest) && String(volumeRequest.link || '').indexOf('/subject/910001') >= 0
-          && v1.title === 'Independent volume' && dates(v1) === '2012/04/' && v1.summary === 'current',
-          'direct current-volume draft, partial date and missing summary preserved');
+          && v1.title === v1TitleBefore && TITLE_PREVIEW && TITLE_PREVIEW.title === 'Independent volume' && !$('titlePreview').hidden
+          && dates(v1) === '2012/04/' && v1.summary === 'current',
+          'direct current-volume draft: title previewed, partial date and missing summary preserved');
+    check($('f_title').value !== 'Independent volume', 'fetched title does not overwrite the title input');
+    applyTitlePreview();
+    check(v1.title === 'Independent volume' && $('f_title').value === 'Independent volume' && $('titlePreview').hidden,
+          'only clicking the preview button replaces the volume title');
     check(JSON.stringify(v2) === v2Before && JSON.stringify(META) === seriesBefore, 'direct fetch never touches sibling or series');
     $('f_fweb').value = 'https://bgm.tv/subject/910002';
     const pendingBook = fetchCurrentVolume();
@@ -213,15 +219,21 @@ window.addEventListener('load', () => setTimeout(async () => {
     await fetchCurrentVolume();
     check(values().join('|') === manual.join('|'), 'explicit volume fetch preserves all nonempty manual fields');
     await pollScrape();
-    const skipRows = volumeLogs.slice(logAt).filter(line => line.startsWith('跳过\t'));
-    check(volumeLogs.slice(logAt).some(line => line.startsWith('单册\t')), 'direct fetch reports its volume');
+    const logText = volumeLogs.slice(logAt).join('\n');
+    check(volumeLogs.slice(logAt).some(line => line.startsWith('命中\t')), 'direct fetch reports its volume');
     check([candidate.title, candidate.gtin, candidate.summary, candidate.date].every(value =>
-      skipRows.some(line => line.includes(value) && line.includes('清空')) && $('scLog').textContent.includes(value)),
-      'skipped candidate values and clearing hints reach the scrape log');
+      logText.includes(value) && $('scLog').textContent.includes(value))
+      && logText.includes('已保留手填值') && logText.includes('清空'),
+      'title preview, kept manual values and clearing hints reach the scrape log');
+    check(TITLE_PREVIEW && TITLE_PREVIEW.title === candidate.title && !$('titlePreview').hidden
+          && $('titlePreviewText').textContent === candidate.title, 'title preview remains below the title input');
     edit(fields.map(() => '')); readForm();
     await fetchCurrentVolume();
+    check(values().join('|') === ['','9784048544948',candidate.summary,'2012','04',''].join('|'),
+      'explicit volume fetch fills cleared non-title fields');
+    applyTitlePreview();
     check(values().join('|') === [candidate.title,candidate.gtin,candidate.summary,'2012','04',''].join('|'),
-      'explicit volume fetch fills manually cleared fields');
+      'preview button fills the cleared title');
     check(JSON.stringify(v2) === v2Before && JSON.stringify(META) === seriesBefore, 'refetch never touches sibling or series');
     loadExisting(); selectFile(0);
     const toggle = () => $('stVolumeTitle').click();

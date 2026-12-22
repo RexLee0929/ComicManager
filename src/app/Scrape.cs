@@ -21,11 +21,10 @@ namespace ComicManager
         public string Format = "";     // Special / Annual…：番外的标记，决定它算不算正传
         public string GTIN = "";       // ISBN：每本一个，系列级没有
         public string Web = "";        // 这一本自己的条目页（回读时带上，避免重写把单册链接冲掉）
-        /// <summary>
-        /// 包里 &lt;VolumeUrl&gt; 原样那一份。Web 是「VolumeUrl + Web」合并后的串，
-        /// 分不清哪条是这一册专属的；判断单册链接时必须认这一份（见 SplitWebs）。
-        /// </summary>
+        /// <summary>包里 &lt;VolumeUrl&gt; 原样那一份（可能有多条链接，全部属于单册）。</summary>
         public string VolumeUrl = "";
+        /// <summary>包里 &lt;Web&gt; 原样那一份（系列级链接）。与单册链接分开存，互不串味。</summary>
+        public string SeriesWeb = "";
         public string Summary = "";    // 本册简介：留空就用系列简介
         /* 出版时间：每本一个（ComicInfo 的 Year / Month / Day 本来就是每包一份）。
            以前只在系列级留一份，多卷合一逐卷抓到的发售日全丢了 —— 三卷共用系列年份，
@@ -115,6 +114,8 @@ namespace ComicManager
         public bool SeriesOnly;
         /// <summary>只写系列里的某几册（不是整组）：不顺手反查外部 id，避免一次单册写入做整组的网络操作。</summary>
         public bool Partial;
+        /// <summary>界面上点「下载封面」放进缓存的令牌；写入时直接落成 cover.jpg。</summary>
+        public string CoverCache = "";
         public readonly List<ScrapeWriteFile> Files = new List<ScrapeWriteFile>();
     }
 
@@ -333,11 +334,12 @@ namespace ComicManager
                                     meta.SeriesOriginal, meta.SeriesEnglish, meta.LocalizedSeries, Path.GetFileName(dir) };
                             sf.Format = meta.Format;
                             sf.GTIN = meta.GTIN;
-                            // ReadFromArchive 已经把外部 id 链接拆成字段，这里拿到的是干净的主链接；
-                            // 单册条目页在 <VolumeUrl> 里，两样先合并到一起，等下按「几本共有」再拆开
-                            sf.Web = string.Join(" ", ComicInfo.SplitWebLinks(
-                                ((meta.VolumeUrl ?? "").Trim() + " " + (meta.Web ?? "")).Trim()).ToArray());
+                            // 系列链接（<Web>）与单册链接（<VolumeUrl>）分开保存，绝不先混成一串：
+                            // 以前合并后再按「几本共有」拆，单册条目页会漏进系列链接里；
+                            // 而 <VolumeUrl> 里多条链接（条目页 + 商店页）又会被只认 Bangumi 的规则丢掉。
+                            sf.SeriesWeb = (meta.Web ?? "").Trim();
                             sf.VolumeUrl = (meta.VolumeUrl ?? "").Trim();
+                            sf.Web = string.Join(" ", ComicInfo.SplitWebLinks(sf.VolumeUrl).ToArray());
                             sf.Summary = meta.Summary;
                             sf.Year = meta.Year; sf.Month = meta.Month; sf.Day = meta.Day;
                             int pc;
@@ -490,50 +492,49 @@ namespace ComicManager
         {
             if (s.Existing == null || s.Files.Count == 0) return;
 
-            var maps = new Dictionary<ScrapeFile, List<string>>();
-            foreach (var f in s.Files) maps[f] = ComicInfo.SplitWebLinks(f.Web);
+            var seriesMaps = new Dictionary<ScrapeFile, List<string>>();
+            var volMaps = new Dictionary<ScrapeFile, List<string>>();
+            foreach (var f in s.Files)
+            {
+                seriesMaps[f] = ComicInfo.SplitWebLinks(f.SeriesWeb);   // <Web> 原样
+                volMaps[f] = ComicInfo.SplitWebLinks(f.VolumeUrl);      // <VolumeUrl> 原样（多条都算单册）
+            }
 
-            // 只有一本：系列链接照旧收全部；这一册自己的 &lt;VolumeUrl&gt; 留着（它是这一本的条目页）。
-            // &lt;VolumeUrl&gt; 里可能有多条链接（条目页 + 商店页），逐条拆开，只把 Bangumi 单卷页留作单册链接。
+            /* 只有一本：系列链接只来自 <Web>，单册链接只来自 <VolumeUrl>（逐条保留，不再只认 Bangumi）。
+               以前把两者合在一起塞进 Existing.Web，于是单册条目页也被读成系列链接。 */
             if (s.Files.Count == 1)
             {
-                s.Existing.Web = string.Join(" ", maps[s.Files[0]].ToArray());
-                var own = ComicInfo.SplitWebLinks(s.Files[0].VolumeUrl).Where(IsVolumeLink).ToList();
-                s.Files[0].Web = string.Join(" ", own.ToArray());
+                var only = s.Files[0];
+                s.Existing.Web = string.Join(" ", seriesMaps[only].ToArray());
+                only.Web = string.Join(" ", volMaps[only].ToArray());
                 return;
             }
 
+            /* 系列级链接：只从每本的 <Web> 里找「两本以上共有」的。
+               &lt;VolumeUrl&gt; 里的链接一律不进系列 —— 哪怕它只出现在一本；
+               多卷合一的锚点页同时也写在 <Web> 里，那会按「共有」正常留在系列链接。 */
             var common = new List<string>();
-            foreach (var one in maps.Values)
+            foreach (var one in seriesMaps.Values)
                 foreach (var link in one)
                 {
                     if (common.Contains(link)) continue;
                     int hit = 0;
-                    foreach (var other in maps.Values) if (other.Contains(link)) hit++;
+                    foreach (var other in seriesMaps.Values) if (other.Contains(link)) hit++;
                     if (hit >= 2) common.Add(link);
                 }
 
-            /* 只在一本里出现的链接：Bangumi 的单卷页 → 这一册的 &lt;VolumeUrl&gt;；
-               其余（MangaUpdates / MangaDex / KMOE …）不管出现在几本，一律算系列级 ——
-               它们给不出单册，落进单册栏会让「系列链接」少一条、单册多一条假条目页。
-
-               但 &lt;VolumeUrl&gt; 是写入时专门放进来的「这一册的条目页」，不能只按出现次数判：
-               多卷合一的 Bangumi 锚点 id 正好等于第一册的条目页，于是 6157 同时出现在
-               系列链接和每一本的 Web 里 → 被判成「系列共用」，V01 的单册链接直接消失。
-               所以：每个文件自己 VolumeUrl 里的 Bangumi 单卷页，无条件留在单册这边。
-
-               必须**逐条**处理：以前把整串 VolumeUrl 当成一条插进 keep，串里若带两条链接
-               （如 `https://bgm.tv/subject/6153, https://www.evastore.jp/...`），
-               再和拆出来的 `https://bgm.tv/subject/6153` 用空格拼一次，就变成
-               「bgm…, 商店… bgm…」的脏串，而且每次重扫都会再长一截、清掉还会回来。 */
+            /* 只在一本 <Web> 里出现的链接：
+               Bangumi 单卷页 → 兼容老包，挪到这一册的单册链接；
+               其余（MangaUpdates / MangaDex / KMOE / 商店页…）→ 系列级。 */
             var perFile = new Dictionary<ScrapeFile, List<string>>();
             foreach (var f in s.Files)
             {
-                var solo = maps[f].Where(l => !common.Contains(l)).ToList();
+                var solo = seriesMaps[f].Where(l => !common.Contains(l)).ToList();
                 foreach (var l in solo)
                     if (!IsVolumeLink(l) && !common.Contains(l)) common.Add(l);
-                var keep = solo.Where(IsVolumeLink).ToList();
-                foreach (var l in ComicInfo.SplitWebLinks(f.VolumeUrl).Where(IsVolumeLink))
+
+                var keep = new List<string>(volMaps[f]);
+                foreach (var l in solo.Where(IsVolumeLink))
                     if (!keep.Any(x => string.Equals(x, l, StringComparison.OrdinalIgnoreCase)))
                         keep.Insert(0, l);
                 perFile[f] = keep;
@@ -862,7 +863,9 @@ namespace ComicManager
                 // 外部 id 自动补齐（2.1.3）：写这个系列之前先反查一次 AniList / MangaBaka，
                 // 命中的 id 直接进这一批的元数据，随 ComicInfo 与 series.json 一起落盘。
                 // 只查「还缺 id」的系列，且一个系列只查一次 —— 每本查一遍会白跑几十次请求。
-                if (!job.Partial && !job.Restore && opt.WriteExternalIds &&
+                // 「仅写入系列元数据」不联网补 id：那一步只做本地写入，编辑原名 / 封面后
+                // 再点一次不该把 AniList / MangaBaka 全查一遍（既慢又刷屏）。
+                if (!job.Partial && !job.Restore && !job.SeriesOnly && opt.WriteExternalIds &&
                     (string.IsNullOrEmpty(job.Meta.AniListId) || string.IsNullOrEmpty(job.Meta.MangaBakaId)))
                 {
                     try
@@ -947,8 +950,18 @@ namespace ComicManager
                         failed++;
                         Log("失败 " + shown + "：" + r.Err, "e");
                     }
-                    else if (r.Skipped) { skipped++; Log(shown + tail + "　跳过（文件里已经是这样）", "i"); }
-                    else { changed++; Log(shown + tail, "i"); }
+                    else if (r.Skipped)
+                    {
+                        skipped++;
+                        // 仅系列元数据：没变的册不再逐本刷「跳过」，汇总里带一句数量就够了
+                        if (!job.SeriesOnly) Log(shown + tail + "　跳过（文件里已经是这样）", "i");
+                    }
+                    else
+                    {
+                        changed++;
+                        // 仅系列元数据：逐本明细不刷屏，汇总行里给出更新数量
+                        if (!job.SeriesOnly) Log(shown + tail, "i");
+                    }
                 }
 
                 if (failed > 0)
@@ -957,8 +970,15 @@ namespace ComicManager
                     Log("部分失败 " + name + "：" + failed + " 本没写成功", "e");
                     return;
                 }
-                if (job.SeriesAssets) MetaWriter.WriteSeriesAssets(job.Dir, job.Meta, job.TotalIssues, opt);
-                if (changed == 0)
+
+                /* 系列资产（series.json / 缓存的 cover.jpg）：返回值告诉下面这次到底改没改东西，
+                   只改链接 / 封面而没有 CBZ 变化时也应算写入而不是跳过。 */
+                bool assetsChanged = false;
+                if (job.SeriesAssets)
+                    assetsChanged = MetaWriter.WriteSeriesAssets(job.Dir, job.Meta, job.TotalIssues, opt,
+                                                                 job.CoverCache);
+
+                if (changed == 0 && !assetsChanged)
                 {
                     lock (Sync) { _skip++; _done++; }
                     Log("跳过 " + name + "：元数据没有变化", "i");
@@ -966,7 +986,17 @@ namespace ComicManager
                 }
 
                 lock (Sync) { _ok++; _done++; }
-                Log("写入 " + name + "：" + changed + " 本", "i");
+                if (job.SeriesOnly)
+                {
+                    var bits = "写入 " + name + "：系列元数据";
+                    if (changed > 0) bits += "，更新 " + changed + " 本";
+                    if (skipped > 0) bits += "，其余 " + skipped + " 本无变化";
+                    Log(bits, "i");
+                }
+                else
+                {
+                    Log("写入 " + name + "：" + changed + " 本", "i");
+                }
             }
             catch (Exception ex)
             {

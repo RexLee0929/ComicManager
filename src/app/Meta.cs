@@ -812,7 +812,7 @@ namespace ComicManager
         {
             var list = new List<string>();
             if (string.IsNullOrEmpty(text)) return list;
-            foreach (var one in text.Split(new[] { ' ', ',', '\t', '\r', '\n' },
+            foreach (var one in text.Split(new[] { ' ', ',', '，', ';', '；', '\t', '\r', '\n' },
                                            StringSplitOptions.RemoveEmptyEntries))
             {
                 var link = one.Trim();
@@ -1410,13 +1410,11 @@ namespace ComicManager
                     case "Tags": m.Tags = v; break;
                     case "Web":
                         {
-                            // Web 里混着主链接和外部库链接（空格分隔）。外部链接还原成 id 字段，
+                            // Web 里混着主链接和外部库链接（空格 / 逗号分隔）。外部链接还原成 id 字段，
                             // m.Web 只留主链接 —— 否则下次渲染会把外部链接再拼一遍，越接越长。
                             var keep = new List<string>();
-                            foreach (var one in v.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries))
+                            foreach (var link in SplitWebLinks(v))
                             {
-                                var link = one.Trim();
-                                if (link.Length == 0) continue;
                                 ScanExternalLinks(link, m);
                                 if (!IsExternalLink(link)) keep.Add(link);
                             }
@@ -2144,11 +2142,17 @@ namespace ComicManager
             return res;
         }
 
-        /// <summary>系列元数据写入失败须报错；封面是可选资源。</summary>
-        public static void WriteSeriesAssets(string seriesDir, Metadata meta, int totalIssues, Options opt)
+        /// <summary>
+        /// 系列元数据写入失败须报错；封面是可选资源。返回这次是否真的改了系列资产
+        /// （series.json 内容变化 / 写入了 cover.jpg），日志据此判断「跳过」还是「写入」。
+        /// coverCache 非空时用界面上「下载封面」放进缓存的那张图，不再重新联网下载。
+        /// </summary>
+        public static bool WriteSeriesAssets(string seriesDir, Metadata meta, int totalIssues, Options opt,
+                                             string coverCache = "")
         {
-            /* 先按当前设置挑出这次要下载的封面链接：它既是下载地址，也要写进系列元数据，
-               供之后「重新下载封面」不再依赖界面表单内存里的那点数据。 */
+            bool changed = false;
+            /* 先按当前设置挑出这次要写入封面链接：它既是下载地址，也要写进系列元数据，
+               供之后「下载封面」不再依赖界面表单内存里的那点数据。 */
             var pickedUrl = PickCover(meta, opt.CoverPick);
             var assetMeta = meta;
             if (!string.IsNullOrEmpty(pickedUrl))
@@ -2172,6 +2176,7 @@ namespace ComicManager
                         {
                             File.WriteAllText(tmp, json, new UTF8Encoding(false));
                             Core.CommitArchive(tmp, path);
+                            changed = true;
                         }
                         finally { Core.RemoveTemp(tmp); }
                     }
@@ -2179,19 +2184,36 @@ namespace ComicManager
                 catch (Exception ex) { throw new IOException("series.json 写入失败：" + ex.Message, ex); }
             }
 
+            /* 用户点过「下载封面」：图片已经按当前语言 / 尺寸下好并放进缓存，
+               这里只在真正写入时落到系列目录（创建或替换 cover.jpg），不再联网。
+               这是明确的封面选择，不受「下载系列封面 / 覆盖已有封面」开关拦。 */
+            byte[] cached = string.IsNullOrEmpty(coverCache) ? null : Cover.ReadCache(coverCache);
+            if (cached != null && cached.Length > 0)
+            {
+                try
+                {
+                    File.WriteAllBytes(Path.Combine(seriesDir, "cover.jpg"), cached);
+                    Cover.RemoveCache(coverCache);
+                    changed = true;
+                }
+                catch (Exception ex) { App.Dump("封面写入失败 " + seriesDir + "：" + ex.Message); }
+                return changed;
+            }
+
             if (opt.WriteCover)
             {
                 try
                 {
-                    if (string.IsNullOrEmpty(pickedUrl)) return;
+                    if (string.IsNullOrEmpty(pickedUrl)) return changed;
 
                     var path = Path.Combine(seriesDir, "cover.jpg");
-                    if (File.Exists(path) && !opt.OverwriteCover) return;
+                    if (File.Exists(path) && !opt.OverwriteCover) return changed;
                     var bytes = Cover.Fetch(pickedUrl, opt.CoverMaxWidth);
-                    if (bytes != null && bytes.Length > 0) File.WriteAllBytes(path, bytes);
+                    if (bytes != null && bytes.Length > 0) { File.WriteAllBytes(path, bytes); changed = true; }
                 }
                 catch (Exception ex) { App.Dump("封面写入失败 " + seriesDir + "：" + ex.Message); }
             }
+            return changed;
         }
 
         /// <summary>按偏好挑封面 URL；要的那版没有就按语言优先级退，最后退默认。</summary>
@@ -2246,6 +2268,58 @@ namespace ComicManager
     /// </summary>
     public static class Cover
     {
+        static string CacheRoot
+        {
+            get
+            {
+                var d = Path.Combine(Path.GetTempPath(), "ComicManager", "CoverCache");
+                Directory.CreateDirectory(d);
+                return d;
+            }
+        }
+
+        /// <summary>把下载好的封面图放进缓存，返回令牌（不写系列目录）。</summary>
+        public static string SaveCache(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length == 0) return "";
+            var dir = CacheRoot;
+            try
+            {
+                // 顺手清掉两天前的旧缓存，别让它一直堆着
+                foreach (var old in Directory.GetFiles(dir, "*.jpg"))
+                {
+                    try { if (File.GetLastWriteTimeUtc(old) < DateTime.UtcNow.AddDays(-2)) File.Delete(old); }
+                    catch { }
+                }
+            }
+            catch { }
+            var token = Guid.NewGuid().ToString("N");
+            File.WriteAllBytes(Path.Combine(dir, token + ".jpg"), bytes);
+            return token;
+        }
+
+        public static byte[] ReadCache(string token)
+        {
+            if (string.IsNullOrEmpty(token) || !Regex.IsMatch(token, "^[0-9a-f]{32}$")) return null;
+            try
+            {
+                var path = Path.Combine(CacheRoot, token + ".jpg");
+                return File.Exists(path) ? File.ReadAllBytes(path) : null;
+            }
+            catch { return null; }
+        }
+
+        public static void RemoveCache(string token)
+        {
+            if (string.IsNullOrEmpty(token) || !Regex.IsMatch(token, "^[0-9a-f]{32}$")) return;
+            try
+            {
+                var path = Path.Combine(CacheRoot, token + ".jpg");
+                if (File.Exists(path)) File.Delete(path);
+            }
+            catch { }
+        }
+
         public static byte[] Fetch(string url, int maxWidth)
         {
             if (string.IsNullOrEmpty(url)) return null;

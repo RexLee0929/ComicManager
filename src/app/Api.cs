@@ -827,6 +827,22 @@ namespace ComicManager
                 var file = QueryValue(req.Query, "file");
                 if (!string.IsNullOrEmpty(file)) { WriteFirstPage(ns, file); return; }
 
+                /* cache=：界面点「下载封面」先放进缓存的图（还没写入系列目录）。
+                   只认 32 位十六进制令牌，不按任意路径读文件。 */
+                var token = QueryValue(req.Query, "cache");
+                if (!string.IsNullOrEmpty(token))
+                {
+                    var cached = Cover.ReadCache(token);
+                    if (cached == null) { WriteResponse(ns, 404, "{}", "application/json; charset=utf-8"); return; }
+                    var chead = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg"
+                        + "\r\nContent-Length: " + cached.Length
+                        + "\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n");
+                    ns.Write(chead, 0, chead.Length);
+                    ns.Write(cached, 0, cached.Length);
+                    ns.Flush();
+                    return;
+                }
+
                 var dir = QueryValue(req.Query, "dir");
                 if (string.IsNullOrEmpty(dir)) { WriteResponse(ns, 404, "{}", "application/json; charset=utf-8"); return; }
 
@@ -1398,27 +1414,14 @@ namespace ComicManager
                         if (bytes == null || bytes.Length == 0)
                             return new Dictionary<string, object> { { "err", "封面下载失败：" + Net.LastError } };
 
-                        var target = Path.Combine(dir, "cover.jpg");
-                        var tmp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                        try
-                        {
-                            File.WriteAllBytes(tmp, bytes);
-                            Core.CommitArchive(tmp, target);
-                        }
-                        finally { Core.RemoveTemp(tmp); }
-
-                        if (custom)
-                        {
-                            meta.CoverUrl = url;
-                            meta.CoverUrlZh = ""; meta.CoverUrlOriginal = ""; meta.CoverUrls = "";
-                        }
-                        else meta.CoverUrl = url;
-                        try { SeriesJson.SaveCoverUrl(dir, url, meta); } catch { }
-
+                        /* 只放进缓存并返回令牌：不写系列目录的 cover.jpg，也不改 series.json。
+                           界面先用它做预览；等用户点「仅写入系列元数据 / 应用全部」，
+                           写入任务带着 coverCache 令牌，再真正创建 / 替换 cover.jpg。 */
+                        var token = Cover.SaveCache(bytes);
                         return new Dictionary<string, object>
                         {
                             {"ok", true}, {"url", url}, {"bytes", bytes.Length},
-                            {"cover", new ScrapeSeries { Dir = dir }.CoverStamp()}
+                            {"cache", token}, {"custom", custom}
                         };
                     }));
                     return;
@@ -1738,6 +1741,7 @@ namespace ComicManager
                                     SeriesAssets = Core.GetBool(d, "seriesAssets", true),
                                     SeriesOnly = Core.GetBool(d, "seriesOnly", false) && !Core.GetBool(d, "restore", false),
                                     Partial = Core.GetBool(d, "partial", false),
+                                    CoverCache = (Core.GetStr(d, "coverCache", "") ?? "").Trim(),
                                     Meta = Scrape.MetaFromJson(d.ContainsKey("meta")
                                         ? d["meta"] as Dictionary<string, object> : null)
                                 };
