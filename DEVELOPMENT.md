@@ -116,7 +116,11 @@ MetaWriter.Write   按档位渲染 ComicInfo，只替换包内 XML；附带 .bak
 - **已刮削标记**：`ScrapedAt` 首次写入打戳、以后沿用，避免每次「应用」都因时间戳不同而重打包所有 cbz；判定是否刮过依次看这个戳、外部 id、`Source:` 留痕，不看有没有元数据（转换出来的包也有元数据）。
 - **锁定与多卷合一都是元数据**：`Locked` / `MultiVolume` 同时写 ComicInfo 与 `series.json`，`ReadExternalIds` 采用「侧车存在就以它为准、键不在就是关」，否则关掉开关后旧 ComicInfo 的 `true` 会把它顶回来。旧的 `.locked` 标记只在扫描时迁移后删除。
 - **日期只从可信来源取**：`SetDate` 解析 `YYYY-MM-DD` / `YYYY/MM/DD` / `YYYY年M月D日` 三段，年空时整组不写；KMOE 的「最後出版」一律不读，`Core.BuildComicInfo` 里也不再拿 EPUB 的 `dc:date`（压制站制作日期）当出版年。
-- **写入后重扫**：`SC_WRITE` 记录本次受理的写入，轮询到完成后按路径清理草稿快照再 `doScan(true, true)` 从磁盘读回；对比基线 `FILE_KEYS` 必须覆盖所有会写的字段（含 year / month / day），否则写完会凭空显示差异。
+- **写入后重扫**：`SC_WRITE` 记录本次受理的写入，轮询到完成后按路径清理草稿快照再 `doScan(true, true, dirs)` 只重扫受影响的系列目录；对比基线 `FILE_KEYS` 必须覆盖所有会写的字段（含 year / month / day），否则写完会凭空显示差异。
+- **只写入系列元数据**：job 带 `seriesOnly`，只写 `series.json` 并用 `SeriesFields` 把共有的系列字段同步进各册 `ComicInfo.xml`；不碰单册字段，也不触发外部 id 反查。
+- **封面先缓存后落盘**：`/api/scrape/fetch-cover` 只把图下载到 `%TEMP%/ComicManager/CoverCache` 并返回 token（`/api/cover?cache=` 预览）；前端把 token 放在 `COVER_PENDING` 与 job 的 `coverCache` 里，`WriteSeriesAssets` 只在「仅写入系列元数据」或「应用全部」时写 `cover.jpg`。`series.json` 的 `coverUrl*` 字段由 `SeriesJson` 读写。
+- **局部重扫与并发**：`Scrape.Scan(..., onlyDirs)` 支持只扫指定系列目录，写完由 `doScan(true, true, dirs)` 触发；`partial` 与 `seriesOnly` 跳过外部 id 反查，写入线程数按任务数截断。
+- **标题候选不直接落表单**：`TITLE_PREVIEW` 只在抓取本册后存于前端，标题框下方以 `.tprev` 浮层显示，点「替换标题」才写进草稿；单册链接框的多条链接由 `FetchBangumiVolumeLink` 逐条拆出 Bangumi `/subject/数字`。
 - **简介分两级**：系列简介只存 `series.json`（Custom 档的 `summary` / `description_text`），单册简介存包内 `ComicInfo.xml` 的 `<Summary>`；`ReadExternalIds` 读侧车时把系列简介读进 `m.Summary`，没写简介的 Custom 侧车按空处理。`buildJob` 用 `keepFileSummary` 判断这一册是否发自己的简介并带 `summaryOverride`：手动编辑 / 清空、回退、或已有简介才发自己的；否则发空让写入端沿用系列简介；`previewOne` 要带 `seriesMeta`，整组预览的 `series.json` 才不会被单册简介污染。
 - **刮削日志分组**：`Scrape.Log` 给每条记录递增 `seq`；前端统一走 `/api/log` 的 `lines`（`类别\t文本`），后端 `LogReport` 按 系列 / 命中 / 未命中 / 跳过 / 获取 / 补充 / 替换 / 单册 / 提示 的固定次序补 `[类别]` 前缀写入。`Scrape.StartWrite` 不再 `Logs.Clear()`（自动写入不能清掉刮削阶段的日志）；日志栏「清空」只是前端把 `SC_LOG_HIDDEN_THROUGH` 设到当前最大 `seq`，不删后台记录，轮询按 `seq` 判断增量。
 
