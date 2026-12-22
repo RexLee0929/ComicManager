@@ -2106,6 +2106,7 @@ let EDITS = {};   // dir → { path: {field: value} }
 const FILE_SUMMARY_INPUTS = new Set(); // 只保护手动改过的单册简介，包括明确清空
 const FILE_DATE_INPUTS = new Set(); // 手工改过日期的路径（不包含自动刮削差异）
 const FILE_TITLE_INPUTS = new Set(); // 单册手填或清空标题，不被后续刮削补回
+const FILE_WEB_INPUTS = new Set(); // 单册链接手动改过 / 明确清空（单本系列不再回落显示系列链接）
 const MANUAL_VOLUME_FIELDS = new Map(); // path → 手填字段；区别于也会记录抓取值的写入标记
 let SELECTION_REV = 0;
 const SERIES_ONLY = new Set();
@@ -2119,6 +2120,7 @@ function discardDraft(s){
     FILE_SUMMARY_INPUTS.delete(f.path);
     FILE_DATE_INPUTS.delete(f.path);
     FILE_TITLE_INPUTS.delete(f.path);
+    FILE_WEB_INPUTS.delete(f.path);
     MANUAL_VOLUME_FIELDS.delete(f.path);
     if (FILES0[f.path]) Object.assign(f, FILES0[f.path]);
   });
@@ -3478,7 +3480,7 @@ function fillForm(m){
   const fed = (EDITS[SERIES[SEL] && SERIES[SEL].dir] || {})[(f || {}).path] || {};
   const inherit = solo && f && !RESTORES[SERIES[SEL].dir] && !SERIES_ONLY.has(SERIES[SEL].dir);
   const echoGtin = (inherit && !f.gtin && !('gtin' in fed)) ? String(m.gtin || '') : '';
-  const echoWeb = (inherit && !f.web && !('web' in fed)) ? soloWebOf(m) : '';
+  const echoWeb = (inherit && !f.web && !('web' in fed) && !FILE_WEB_INPUTS.has(f.path)) ? soloWebOf(m) : '';
   $('f_gtin').value = f ? (f.gtin || echoGtin) : '';
   $('f_fweb').value = f ? (f.web || echoWeb) : '';
   $('f_fsummary').value = f ? (f.summary || '') : '';
@@ -3634,7 +3636,12 @@ function readForm(){
     f.format = format;
     if (refreshTitle) refreshFileTitle();
     const w = $('f_fweb').value.trim();
-    if (!w || ECHO.path !== f.path || w !== ECHO.web) f.web = w;
+    if (!w || ECHO.path !== f.path || w !== ECHO.web){
+      const shownWeb = f.web || (ECHO.path === f.path ? ECHO.web : '');
+      if (w !== shownWeb) FILE_WEB_INPUTS.add(f.path);
+      f.web = w;
+      ECHO.web = w;
+    }
     rememberEdit(f);      /* 重扫会按盘上重建 s.files，这里先记一份，别让改动作废 */
   }
   syncWebFromIds(m);      /* 系列链接跟着 id 走：删 id → 链接消失，加 id → 链接出现 */
@@ -5081,7 +5088,7 @@ function buildJob(s, meta, onlyFile){
          恰好就是第一册的条目页，两串一模一样，于是 V01 的 VolumeUrl 被当成「重复」丢掉：
          写完打开对比是「单册链接 空 → 6157」，重新扫一遍（新值也没了）就消失。
          扫描时 SplitWebs 已经把「几本共有」的链接归到系列级了，剩下的就是这一册自己的。 */
-      web: f.web || (!restoring && !many && !('web' in fileEdits(s, f)) ? soloWeb : ''),
+      web: f.web || (!restoring && !many && !('web' in fileEdits(s, f)) && !FILE_WEB_INPUTS.has(f.path) ? soloWeb : ''),
       summary: keepFileSummary(s, f) ? f.summary || '' : '',
       summaryOverride: keepFileSummary(s, f),
       year: f.year || '', month: f.month || '', day: f.day || '',
@@ -5563,7 +5570,7 @@ function applyVolumeIsbns(s, vols, related = false){
     }
     const ed = fileEdits(s, f);
     if (hit.gtin && !('gtin' in ed)){ f.gtin = hit.gtin; res.n++; }
-    if (hit.url && !('web' in ed) && (!f.web || related)){ f.web = hit.url; res.links++; }
+    if (hit.url && !('web' in ed) && !FILE_WEB_INPUTS.has(f.path) && (!f.web || related)){ f.web = hit.url; res.links++; }
     // 后端已排除系列占位。锚点可能正是第 1 册，标题相同不代表它不是单册标题。
     if (hit.title && !FILE_TITLE_INPUTS.has(f.path)){
       f.title = hit.title; res.titles++;
@@ -5597,7 +5604,7 @@ function applyScrapedFileDefaults(s, m){
   const f = s.files[0];
   const ed = fileEdits(s, f);
   if (!f.gtin && m.gtin && !('gtin' in ed)) f.gtin = m.gtin;
-  if (!f.web && !('web' in ed)) f.web = soloWebOf(m);
+  if (!f.web && !('web' in ed) && !FILE_WEB_INPUTS.has(f.path)) f.web = soloWebOf(m);
   if (!DATE_KEYS.some(k => f[k])) applySeriesDateToFiles(s, m);
 }
 
@@ -5973,6 +5980,8 @@ async function pollScrape(){
             FILE_SUMMARY_INPUTS.delete(f.path);
             FILE_DATE_INPUTS.delete(f.path);
             FILE_TITLE_INPUTS.delete(f.path);
+            /* 明确清空单册链接后要保留标记，否则单本系列又会回落显示系列链接（删不掉） */
+            if ('web' in f && String(f.web || '').trim()) FILE_WEB_INPUTS.delete(f.path);
           });
           if (job.restore || (s && job.files.length === s.files.length)) delete APPLIED[job.dir];
         });

@@ -466,11 +466,13 @@ namespace ComicManager
             var maps = new Dictionary<ScrapeFile, List<string>>();
             foreach (var f in s.Files) maps[f] = ComicInfo.SplitWebLinks(f.Web);
 
-            // 只有一本：系列链接照旧收全部；这一册自己的 &lt;VolumeUrl&gt; 留着（它是这一本的条目页）
+            // 只有一本：系列链接照旧收全部；这一册自己的 &lt;VolumeUrl&gt; 留着（它是这一本的条目页）。
+            // &lt;VolumeUrl&gt; 里可能有多条链接（条目页 + 商店页），逐条拆开，只把 Bangumi 单卷页留作单册链接。
             if (s.Files.Count == 1)
             {
                 s.Existing.Web = string.Join(" ", maps[s.Files[0]].ToArray());
-                s.Files[0].Web = IsVolumeLink(s.Files[0].VolumeUrl) ? s.Files[0].VolumeUrl : "";
+                var own = ComicInfo.SplitWebLinks(s.Files[0].VolumeUrl).Where(IsVolumeLink).ToList();
+                s.Files[0].Web = string.Join(" ", own.ToArray());
                 return;
             }
 
@@ -491,7 +493,12 @@ namespace ComicManager
                但 &lt;VolumeUrl&gt; 是写入时专门放进来的「这一册的条目页」，不能只按出现次数判：
                多卷合一的 Bangumi 锚点 id 正好等于第一册的条目页，于是 6157 同时出现在
                系列链接和每一本的 Web 里 → 被判成「系列共用」，V01 的单册链接直接消失。
-               所以：每个文件自己 VolumeUrl 里的那一条，无条件留在单册这边。 */
+               所以：每个文件自己 VolumeUrl 里的 Bangumi 单卷页，无条件留在单册这边。
+
+               必须**逐条**处理：以前把整串 VolumeUrl 当成一条插进 keep，串里若带两条链接
+               （如 `https://bgm.tv/subject/6153, https://www.evastore.jp/...`），
+               再和拆出来的 `https://bgm.tv/subject/6153` 用空格拼一次，就变成
+               「bgm…, 商店… bgm…」的脏串，而且每次重扫都会再长一截、清掉还会回来。 */
             var perFile = new Dictionary<ScrapeFile, List<string>>();
             foreach (var f in s.Files)
             {
@@ -499,9 +506,9 @@ namespace ComicManager
                 foreach (var l in solo)
                     if (!IsVolumeLink(l) && !common.Contains(l)) common.Add(l);
                 var keep = solo.Where(IsVolumeLink).ToList();
-                if (IsVolumeLink(f.VolumeUrl)
-                    && !keep.Any(l => string.Equals(l, f.VolumeUrl, StringComparison.OrdinalIgnoreCase)))
-                    keep.Insert(0, f.VolumeUrl);
+                foreach (var l in ComicInfo.SplitWebLinks(f.VolumeUrl).Where(IsVolumeLink))
+                    if (!keep.Any(x => string.Equals(x, l, StringComparison.OrdinalIgnoreCase)))
+                        keep.Insert(0, l);
                 perFile[f] = keep;
             }
 
@@ -518,7 +525,10 @@ namespace ComicManager
         /// </summary>
         static bool IsVolumeLink(string link)
         {
-            return Regex.IsMatch(link ?? "", @"^https?://(?:bgm|bangumi)\.tv/subject/\d+",
+            var t = (link ?? "").Trim();
+            // 整条就是一个 Bangumi 单卷页：带空格 / 逗号的拼接串不是（避免慢半拍地匹配整串前缀）
+            if (t.Length == 0 || t.IndexOf(' ') >= 0 || t.IndexOf(',') >= 0 || t.IndexOf('，') >= 0) return false;
+            return Regex.IsMatch(t, @"^https?://(?:bgm|bangumi)\.tv/subject/\d+/?(?:[?#]\S*)?$",
                                  RegexOptions.IgnoreCase);
         }
 
