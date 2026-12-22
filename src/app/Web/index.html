@@ -314,12 +314,19 @@ overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #f_fweb{width:100%;box-sizing:border-box}
 .fld input,.fld select,.fld textarea{font-size:12px;padding:4px 8px}
 .fld textarea{height:52px}
-/* 单册标题框下面的「抓取标题」预览：候选值 + 替换按钮，不自动覆盖手填标题 */
-.tprev{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin-top:4px;padding:4px 6px;
-border:1px dashed #D9D9D9;border-radius:4px;background:#FAFAFA}
+/* 单册标题框下面的「抓取标题」预览：悬浮在输入框正下方（绝对定位），
+   不参与网格排版 —— 出现 / 消失都不会把下面的日期、ISBN 等字段挤走。 */
+.fld.has-tprev{position:relative}
+.tprev{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:20;
+display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;padding:5px 7px;
+border:1px solid #D9D9D9;border-radius:5px;background:#fff;
+box-shadow:0 4px 14px rgba(16,24,40,.16)}
 .tprev .tptext{flex:1 1 100%;font-size:11px;line-height:1.35;color:#3A3A3A;word-break:break-all}
 .tprev .tpk{font-size:10.5px;color:var(--dim);flex:none}
-.tprev button{margin-left:auto;flex:none}
+.tprev #btnUseTitle{margin-left:auto;flex:none}
+.tprev .tpx{flex:none;margin-left:auto;border:none;background:transparent;color:var(--dim);
+min-height:0;padding:0 2px;font-size:14px;line-height:1}
+.tprev .tpx:hover{color:var(--ink);background:transparent}
 /* 简介是要读的，不是一行的备注：两个简介框都给到能看三四行的样子 */
 #f_summary{height:104px}
 #f_fsummary{height:88px}
@@ -345,6 +352,11 @@ border-bottom:1px solid var(--line2);font-size:11.5px}
 background:#F4F4F4;border-bottom:1px solid var(--line2)}
 .pre.html pre{margin:0;padding:8px 10px;white-space:pre;font-family:Consolas,"Cascadia Mono",monospace;
 font-size:11px;line-height:1.5}
+.pre.html pre.json{white-space:pre-wrap;word-break:break-word}
+.pre.html pre.json .jk{color:#0F6E56}
+.pre.html pre.json .js{color:#7A3E00}
+.pre.html pre.json .jn{color:#1B508E}
+.pre.html pre.json .jb{color:#8A2BE2}
 .pre.html .pill{font-size:10.5px}
 .subtabs{display:flex;gap:4px;margin-bottom:6px;flex:none}
 .subtabs button{flex:none;min-height:24px;padding:2px 10px;font-size:11.5px}
@@ -968,9 +980,10 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
                 <div class="fgrid">
                   <div class="fld"><label>卷 Volume</label><input type="text" id="f_volume"></div>
                   <div class="fld"><label>话 / 号 Number</label><input type="text" id="f_number"></div>
-                  <div class="fld"><label>单册标题</label><input type="text" id="f_title">
+                  <div class="fld has-tprev"><label>单册标题</label><input type="text" id="f_title">
                     <div class="tprev" id="titlePreview" hidden>
                       <span class="tpk">抓取标题</span>
+                      <button type="button" class="tpx" id="btnCloseTitle" onclick="clearTitlePreview()" title="关闭预览（不改标题）">×</button>
                       <span class="tptext" id="titlePreviewText"></span>
                       <button type="button" class="mini" id="btnUseTitle" onclick="applyTitlePreview()">替换标题</button>
                     </div></div>
@@ -3124,6 +3137,7 @@ function selectSeries(i, keepMulti){
   else { $('candCount').textContent = ''; $('candList').innerHTML = '<div class="empty">点「搜索」查这个系列</div>'; }
 
   clearIdPreview();
+  resetPrePanel(PRE_PLACEHOLDER);
   fillForm(META);
   fillLockBox(s);
   renderChips();
@@ -3624,6 +3638,10 @@ function fillForm(m){
           year: echoY, month: echoM, day: echoD};
   SHOWN_FILE = f ? f.path : '';    /* 记下这一屏属于哪一本，readForm 只认它 */
 
+  /* 表单里的封面链接和缓存预览对不上：那份缓存属于旧的链接 / 上一轮刮削，丢弃 */
+  const coverDir = SERIES[SEL] && SERIES[SEL].dir;
+  const pendCover = coverDir ? COVER_PENDING[coverDir] : null;
+  if (pendCover && String(m.coverUrl || '').trim() !== pendCover.url) delete COVER_PENDING[coverDir];
   syncPerFileFields();
   if (typeof renderTitlePreview === 'function') renderTitlePreview();
   if (typeof refreshSeriesCover === 'function') refreshSeriesCover();
@@ -3964,6 +3982,8 @@ function dbPath(source, id){
 }
 const IDF = {bangumi:'bangumiId', mangaupdates:'mangaUpdatesId', mangadex:'mangaDexId',
              kxx:'kxxId', mangabaka:'mangaBakaId', anilist:'aniListId', mal:'malId'};
+/* 抓取结果合并时只保留的「本地事实」字段（两个抓取入口共用） */
+const LOCAL_KEYS = ['volume','number','language','format','scanInformation'];
 
 /* Ctrl+点击库名：有 id 就跳到那一条，没填 id 就打开这个站的主页。
    为什么要按 Ctrl：这一行本来就窄，普通点击很容易误触，跑出去一个浏览器很打断思路。 */
@@ -4107,12 +4127,26 @@ function idsOf(m){
 
    填了 id → 按 id 直取那一条；
    空着   → 用系列名（KMOE 优先用它的站名）在这个库里搜一条，取回 id 再抓。 */
+const FETCH_BUSY = new Set();
 async function fetchById(source, field){
   const s = SERIES[SEL];
   if (!s){ toast('先选一个系列'); return; }
+  if (FETCH_BUSY.has(source)){
+    toast((SRC_LABEL[source] || source) + ' 正在抓取，请稍候…', 2400);
+    return;
+  }
+  FETCH_BUSY.add(source);
+  try { await fetchByIdNow(source, field); }
+  finally { FETCH_BUSY.delete(source); }
+}
+
+async function fetchByIdNow(source, field){
+  const s = SERIES[SEL];
+  if (!s) return;
   const rev = SELECTION_REV;
   const el = $('f_' + field);
   const label = SRC_LABEL[source] || source;
+  clearIdPreviewOne(source);
   let id = ((el && el.value) || '').trim();
 
   if (!id){
@@ -4152,28 +4186,57 @@ async function fetchById(source, field){
 
 /* 预览：把这个 id / 链接对应的**站点标题**取回来，贴在按钮右边。
    目的是核对「这个 id 是不是要的那本书」——错一个数字，标题一眼就不对。 */
+let ID_PREVIEW_SEQ = 0;
+
+function clearIdPreviewOne(source){
+  const out = $('pt_' + source);
+  if (!out) return;
+  out.textContent = '';
+  out.title = '';
+  out.className = 'idtitle';
+  delete out.dataset.seq;        /* 正在路上的旧请求回来也不认了 */
+}
+
 async function previewId(source, field){
-  if (!SERIES[SEL]){ toast('先选一个系列'); return; }
+  const s = SERIES[SEL];
+  if (!s){ toast('先选一个系列'); return false; }
+  return await previewIdFor(s, SELECTION_REV, source, field);
+}
+
+async function previewIdFor(s, rev, source, field){
   const el = $('f_' + field);
   const out = $('pt_' + source);
+  if (!out) return false;
   const term = ((el && el.value) || '').trim();
-  if (!term){ toast('先填 id 或链接再预览'); if (el) el.focus(); return; }
-
-  if (out){ out.textContent = '读取中…'; out.className = 'idtitle'; out.title = ''; }
-  const j = await api('/api/scrape/title', {source: source, term: term});
-  if (!out) return;
+  if (!term){ toast('先填 id 或链接再预览'); if (el) el.focus(); return false; }
+  const seq = ++ID_PREVIEW_SEQ;
+  out.dataset.seq = String(seq);
+  out.textContent = '读取中…';
+  out.className = 'idtitle'; out.title = '';
+  let j;
+  try {
+    j = await api('/api/scrape/title', {source: source, term: term});
+  } catch(e){
+    j = {ok: false, msg: '预览失败：' + ((e && e.message) || e)};
+  }
+  /* 切了系列 / 同一行又发起了新的一次预览：这次的结果作废 */
+  if (rev !== SELECTION_REV || SERIES[SEL] !== s || out.dataset.seq !== String(seq)) return false;
   if (!j || j.ok === false){
     out.textContent = (j && j.msg) || '取不到';
     out.title = out.textContent;
     out.className = 'idtitle bad';
-    return;
+    return false;
   }
-  /* 服务端会把 id 规范化（贴整条网址也能用），回填成裸 id 更省事 */
-  if (j.id && el && !/^https?:\/\//i.test(term)) el.value = j.id;
-  const extra = [j.year, j.writer].filter(Boolean).join(' · ');
+  /* 贴的是别家站点的链接：后端按链接认出了真正的来源。这一行对不上，
+     别把 id 回填进来，也别把结果显示成「这个库的条目」。 */
+  const other = !!(j.source && j.source !== source);
+  if (j.id && !other && el && !/^https?:\/\//i.test(term)) el.value = j.id;
+  const extra = [other ? (SRC_LABEL[j.source] || j.source) : '', j.year, j.writer].filter(Boolean).join(' · ');
   out.textContent = j.title || j.id;
   out.title = (j.title || '') + (extra ? '\n' + extra : '') + (j.url ? '\n' + j.url : '');
-  out.className = 'idtitle ok';
+  out.className = other ? 'idtitle bad' : 'idtitle ok';
+  if (other) toast('这是 ' + (SRC_LABEL[j.source] || j.source) + ' 的条目链接，请贴到对应的那一行再抓取', 5200);
+  return !other;
 }
 
 /* 搜索框的右边界要落在「抓取」按钮的右边：它跨的是「库名 + 输入框 + 抓取」三截，
@@ -4193,21 +4256,35 @@ function syncTermWidth(){
   if (w > 40) term.style.width = Math.round(w) + 'px';   /* 页面没显示时量出来是 0，别写进去 */
 }
 
-/* 预览全部：只跑已经填了 id 的那些库，一个接一个取（并发打七个库容易被限流），
+/* 预览全部：只跑当前显示（已启用）且已经填了 id 的那些库，一个接一个取（并发打七个库容易被限流），
    结果照旧贴在各自那一行右边。不改任何元数据，纯核对用。 */
 async function previewAll(){
-  if (!SERIES[SEL]){ toast('先选一个系列'); return; }
-  let n = 0;
-  for (const r of [['bangumi','bangumiId'], ['mangaupdates','mangaUpdatesId'],
-                   ['mangadex','mangaDexId'], ['kxx','kxxId'],
-                   ['mangabaka','mangaBakaId'], ['anilist','aniListId'], ['mal','malId']]){
-    const el = $('f_' + r[1]);
-    const v = ((el && el.value) || '').trim();
-    if (!v) continue;                 /* 没填 id 的库跳过，不动它那一格 */
-    n++;
-    await previewId(r[0], r[1]);
+  const s = SERIES[SEL];
+  if (!s){ toast('先选一个系列'); return; }
+  const btn = $('previewAll');
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
+  const rev = SELECTION_REV;
+  let n = 0, ok = 0;
+  try {
+    /* 按面板里的实际行序（启用顺序）走；隐藏的库不在这一轮里 */
+    const rows = [...document.querySelectorAll('#extIdPanel .idrow')].filter(r => !r.hidden);
+    for (const r of rows){
+      if (rev !== SELECTION_REV || SERIES[SEL] !== s) return;
+      const source = idRowSource(r);
+      const field = IDF[source];
+      if (!source || !field) continue;
+      const el = $('f_' + field);
+      if (!el || !String(el.value || '').trim()) continue;
+      n++;
+      if (await previewIdFor(s, rev, source, field)) ok++;
+    }
+    if (rev !== SELECTION_REV || SERIES[SEL] !== s) return;
+    toast(n ? '已预览 ' + n + ' 个库' + (ok < n ? '（' + (n - ok) + ' 个没取到或不是这个库的链接）' : '')
+            : '这些库都还没填 id');
+  } finally {
+    if (btn) btn.disabled = false;
   }
-  toast(n ? '已预览 ' + n + ' 个库的标题' : '这些库都还没填 id');
 }
 
 /* 表单里刚敲进去的 id / 站名还没进过 APPLIED（上次「应用」的快照）——
@@ -4358,7 +4435,7 @@ async function toggleKbMerge(on){
 async function fillAllSources(){
   const s = SERIES[SEL];
   if (!s){ toast('先选一个系列'); return; }
-  if (RESTORES[s.dir]){ toast('请先写入回退，或点「读回现有」取消回退'); return; }
+  if (RESTORES[s.dir]){ toast('请先写入回退，或点「取消预览」放弃回退'); return; }
   const rev = SELECTION_REV;
   syncLiveMeta();
   const src = curSources();
@@ -4431,14 +4508,9 @@ async function fillAllSources(){
     const j = await resp.json();
     if (!isScrapeCurrent(s, rev)) return;
     if (j && j.err){ await scrapeReport(s, kmTrace, j.trace || ['提示\t' + j.err]); toast(j.err, 3600); return; }
-    if (j && j.needConfirm){
-      toast((j.msg || '这个条目的书名与系列名对不上') + '。确认的话再点一次「刮削全部」。', 6500);
-      return;
-    }
-
     readForm();
     const local = {};
-    ['volume','number','language','format','scanInformation'].forEach(function(k){
+    LOCAL_KEYS.forEach(function(k){
       if ((META || {})[k]) local[k] = META[k];
     });
     const m = blankMeta();
@@ -4467,6 +4539,7 @@ async function fillAllSources(){
     keepFlags(m, s);
     s.files.forEach(f => rememberEdit(f));
 
+    SERIES_ONLY.delete(s.dir);   /* 全量刮削不再沿用之前「仅刮系列字段」的状态 */
     META = APPLIED[s.dir] = m;
     META_DIR = s.dir;
     fillForm(META); renderChips(); updateEditSrc();
@@ -4487,14 +4560,7 @@ async function fillAllSources(){
 function clearIdPreview(){
   const term = $('idTerm');
   if (term) term.value = '';
-  ['bangumi', 'mangaupdates', 'mangadex', 'kxx', 'mangabaka', 'anilist', 'mal']
-    .forEach(function(s){
-      const out = $('pt_' + s);
-      if (!out) return;
-      out.textContent = '';
-      out.title = '';
-      out.className = 'idtitle';
-    });
+  Object.keys(IDF).forEach(clearIdPreviewOne);
   CONFIRM_KEY = '';
 }
 
@@ -4551,7 +4617,7 @@ async function fetchEntry(c, replace, onlyThis, force, seriesOnly = false){
   const s0 = SERIES[SEL];
   if (!s0) return 'blocked';
   const rev = SELECTION_REV;
-  if (RESTORES[s0.dir]){ toast('请先写入回退，或点「读回现有」取消回退'); return 'blocked'; }
+  if (RESTORES[s0.dir]){ toast('请先写入回退，或点「取消预览」放弃回退'); return 'blocked'; }
   /* 多卷合一：多册目录必须先有 KMOE 条目 id 才允许抓元数据 —— 包括从搜索结果里
      点一条 Bangumi。以前这道闸只写在「自动刮削 / 刮削全部」里，点候选就绕过去了：
      结果拿 Bangumi 的数据配上一个没确认过的 KMOE 系列，逐卷全错。
@@ -4610,7 +4676,7 @@ async function fetchEntry(c, replace, onlyThis, force, seriesOnly = false){
   const before = {};
   if (onlyThis) Object.keys(META || {}).forEach(k => { before[k] = String(META[k] ?? '').trim(); });
   const local = {};
-  ['volume','number','language','format','scanInformation'].forEach(k => {
+  LOCAL_KEYS.forEach(k => {
     if ((META || {})[k]) local[k] = META[k];
   });
   const m = !replace || $('stKeepOld').checked ? Object.assign(blankMeta(), META) : blankMeta();
@@ -4655,8 +4721,6 @@ async function fetchEntry(c, replace, onlyThis, force, seriesOnly = false){
 
   /* 按 id 抓过的那一条，把 id 记回字段：写进 XML 与 series.json 之后，
      下次重扫就能直接按 id 取，不用再靠标题撞（这也是「抓取」的主要目的）。 */
-  const IDF = {bangumi:'bangumiId', mangaupdates:'mangaUpdatesId', mangadex:'mangaDexId',
-               kxx:'kxxId', mangabaka:'mangaBakaId', anilist:'aniListId', mal:'malId'};
   if (!replace && IDF[c.source]){
     /* 后端会把粘进来的整条网址收成纯 id（got 里就是那个干净值），别把原样再写回去 */
     META[IDF[c.source]] = got[IDF[c.source]] || c.id;
@@ -4717,6 +4781,16 @@ function loadExisting(){
 /* 清掉预览面板 + 这一组「已应用」的标记。「写入整组」读的是表单现值，
    所以清预览的意义在于：把「已应用」的勾去掉，让「写入已匹配」不再带上这一组。 */
 let DIFF_EMPTY = false;
+const PRE_PLACEHOLDER = '点「生成预览」看将要写进包里的 ComicInfo.xml';
+
+/* 预览面板回到纯文本占位：去掉 .html 布局类（否则清空后的提示会缩在无内边距的框里） */
+function resetPrePanel(text){
+  const pre = $('scPre');
+  if (!pre) return;
+  pre.classList.remove('html');
+  pre.innerHTML = '<span style="color:#8C8C8C">' + esc(text || PRE_PLACEHOLDER) + '</span>';
+  pre.scrollTop = 0;
+}
 
 /* 取消预览：取消当前系列选择，清空搜索结果、元数据、外部数据库 id 三处预览。
    只动界面与未写入草稿，不碰任何文件。 */
@@ -4741,11 +4815,7 @@ function cancelPreview(){
   const body = $('diffBody'); if (body) body.innerHTML = '';
   const sum = $('diffSum'); if (sum) sum.textContent = '';
   DIFF_EMPTY = false;
-  const pre = $('scPre');
-  if (pre){
-    pre.classList.remove('html');
-    pre.innerHTML = '<span style="color:#8C8C8C">点「生成预览」看将要写进包里的 ComicInfo.xml</span>';
-  }
+  resetPrePanel(PRE_PLACEHOLDER);
   fillForm(META);
   renderChips();
   renderSeries();
@@ -4758,13 +4828,16 @@ function cancelPreview(){
 
 function clearPreview(){
   const s = SERIES[SEL];
-  if (s && !RESTORES[s.dir]) delete APPLIED[s.dir];
-  const pre = $('scPre');
-  if (pre) pre.textContent = '（预览已清空。改完表单点「生成预览」重看，或直接写入。）';
+  if (s && !RESTORES[s.dir]){
+    delete APPLIED[s.dir];
+    /* 缓存里待写入的封面也是预览的一部分：一并丢弃，回到系列目录现有的封面 */
+    if (COVER_PENDING[s.dir]) delete COVER_PENDING[s.dir];
+  }
+  resetPrePanel('预览已清除。改完表单点「生成预览」重看，或直接写入。');
   const body = $('diffBody');
-  if (body) body.innerHTML = '';
+  if (body) body.innerHTML = '<tr><td colspan="3" style="color:#8C8C8C">预览已清除；再点「对比」可重新生成</td></tr>';
   const sum = $('diffSum');
-  if (sum) sum.textContent = '';
+  if (sum) sum.textContent = '预览已清除';
   DIFF_EMPTY = true;
   if (typeof renderSeries === 'function') renderSeries();
   toast(s ? '已清除预览：' + s.name : '已清除预览');
@@ -4792,6 +4865,9 @@ async function restoreOriginal(){
     run: function(){
       if (SERIES[SEL] !== s || rev !== SELECTION_REV) return;
       disarmWriteAll();
+      clearTitlePreview();
+      SERIES_ONLY.delete(s.dir);
+      delete COVER_PENDING[s.dir];
       const live = readForm();
       META = Object.assign(blankMeta(), j.meta, {locked: live.locked, multiVolume: live.multiVolume});
       if (!META.series) META.series = s.name;
@@ -4801,6 +4877,11 @@ async function restoreOriginal(){
       restorable.forEach(f => {
         const original = originals.get(norm(f.path));
         FILE_KEYS.forEach(k => { f[k] = original[k] || ''; });
+        FILE_SUMMARY_INPUTS.delete(f.path);
+        FILE_DATE_INPUTS.delete(f.path);
+        FILE_TITLE_INPUTS.delete(f.path);
+        FILE_WEB_INPUTS.delete(f.path);
+        MANUAL_VOLUME_FIELDS.delete(f.path);
         rememberEdit(f);
       });
       fillForm(META);
@@ -5206,26 +5287,13 @@ function pendingCoverToken(s, m){
   return (p && p.token && p.url === url) ? p.token : '';
 }
 
-function buildSeriesOnlyJob(s, meta){
-  const m = Object.assign({}, meta);
-  return {
-    dir: s.dir, series: m.series || s.name,
-    totalIssues: parseInt(m.count) || 0,
-    multi: s.files.length > 1,
-    restore: false, seriesOnly: true, seriesAssets: true,
-    coverCache: pendingCoverToken(s, m),
-    meta: m,
-    files: s.files.map(f => ({path: f.path}))
-  };
-}
-
-function buildJob(s, meta, onlyFile){
+function buildJob(s, meta, onlyFile, forceSeriesOnly){
   const restoring = RESTORES[s.dir];
   const selected = (onlyFile != null && onlyFile >= 0) ? [s.files[onlyFile]] : s.files;
   const files = restoring ? selected.filter(f => restoring.paths.has(f.path)) : selected;
   const m = Object.assign({}, meta);
   const many = s.files.length > 1;
-  if (!restoring && SERIES_ONLY.has(s.dir)) return {
+  if (!restoring && (forceSeriesOnly || SERIES_ONLY.has(s.dir))) return {
     dir: s.dir, series: m.series || s.name, totalIssues: parseInt(m.count) || 0,
     multi: many, restore: false, seriesOnly: true, seriesAssets: true,
     coverCache: pendingCoverToken(s, m), meta: m,
@@ -5282,20 +5350,30 @@ function buildJob(s, meta, onlyFile){
   };
 }
 
-/* 仅写入系列元数据：改 series.json，并把两边都有的系列字段同步进每册 ComicInfo.xml。
-   单册自己的卷 / 话 / 标题 / ISBN / 单册链接 / 简介 / 日期一个都不碰。 */
-async function applySeriesOnly(){
+/* 三个写入动作共用的第一步：把表单现值收进 META / APPLIED，刷新列表与对比。 */
+function stageForm(){
   const s = SERIES[SEL];
-  if (!s){ toast('先选一个系列'); return; }
-  disarmWriteAll();
+  if (!s){ toast('先选一个系列'); return null; }
   const m = readForm();
-  if (!m.series){ toast('系列名不能空'); return; }
+  if (!m.series){ toast('系列名不能空'); return null; }
   META = m;
   META_DIR = s.dir;
   APPLIED[s.dir] = m;
   renderSeries();
   if (ETAB === 'diff') renderDiff();
-  const job = buildSeriesOnlyJob(s, m);
+  return m;
+}
+
+/* 仅写入系列元数据：改 series.json，并把两边都有的系列字段同步进每册 ComicInfo.xml。
+   单册自己的卷 / 话 / 标题 / ISBN / 单册链接 / 简介 / 日期一个都不碰。 */
+async function applySeriesOnly(){
+  const s = SERIES[SEL];
+  if (!s){ toast('先选一个系列'); return; }
+  if (RESTORES[s.dir]){ toast('请先写入回退，或点「取消预览」放弃回退'); return; }
+  disarmWriteAll();
+  const m = stageForm();
+  if (!m) return;
+  const job = buildJob(s, m, null, true);
   if (!job.files.length){ toast('这个系列没有可写入的文件'); return; }
   await writeJobs([job]);
 }
@@ -5304,13 +5382,8 @@ async function applySeries(andWrite){
   const s = SERIES[SEL];
   if (!s){ toast('先选一个系列'); return; }
   disarmWriteAll();          /* 换动作了：把「应用全部」的待确认状态撤掉 */
-  const m = readForm();
-  if (!m.series){ toast('系列名不能空'); return; }
-  META = m;
-  META_DIR = s.dir;
-  APPLIED[s.dir] = m;
-  renderSeries();
-  if (ETAB === 'diff') renderDiff();
+  const m = stageForm();
+  if (!m) return;
 
   /* 单本系列没选号，那唯一一本就是「本册」 */
   const idx = FILE >= 0 ? FILE : (s.files.length === 1 ? 0 : -1);
@@ -5348,12 +5421,8 @@ function disarmWriteAll(){
 async function writeGroup(){
   const s = SERIES[SEL];
   if (!s){ toast('先选一个系列'); return; }
-
-  const m = readForm();
-  if (!m.series){ toast('系列名不能空'); return; }
-  META = m;
-  META_DIR = s.dir;
-  APPLIED[s.dir] = m;
+  const m = stageForm();
+  if (!m) return;
 
   /* 这一系列已经按过第一下：现在才是真写，先把按钮恢复原样再开跑 */
   if (WRITE_ARM.dir === s.dir){
@@ -5799,8 +5868,7 @@ function applySeriesDateToFiles(s, m){
    页面只负责显示与手动修正，不再提供单独的「获取 id」按钮。 */
 
 /* ---------- 预览 ---------- */
-/* 关键行：每本真正不一样的字段，汇总时只留这些 */
-const KEY_LINE = /^\s*<(Volume|Number|Title|Format|GTIN|PageCount)>/;
+let PREVIEW_META_BUSY = false;
 
 async function previewOne(s, m, f){
   const job = buildJob(s, m, s.files.indexOf(f));
@@ -5820,88 +5888,139 @@ async function previewOne(s, m, f){
 }
 
 async function doPreviewMeta(){
-  const m = readForm();
-  if (!m.series){ toast('系列名不能空'); return; }
   const s = SERIES[SEL];
   if (!s){ toast('先选一个系列'); return; }
+  if (PREVIEW_META_BUSY) return;
+  const m = readForm();
+  if (!m.series){ toast('系列名不能空'); return; }
 
-  const one = currentScope();
-  subTab('pre');
-  showPreText('正在渲染…');
+  /* 系列信息页预览整组（总览表 + 第一本 XML + series.json），单册页预览当前这一本。
+     以前一律按 currentScope() 判断，而 FILE 默认停在第一册，整组预览永远走不到。 */
+  const one = SCOPE === 'file' ? currentScope() : null;
+  const rev = SELECTION_REV;
+  const still = () => rev === SELECTION_REV && SERIES[SEL] === s;
+  PREVIEW_META_BUSY = true;
+  const btn = $('btnPre');
+  if (btn){ btn.disabled = true; btn.textContent = '生成中…'; }
+  try {
+    subTab('pre');
+    showPreText('正在渲染…');
 
-  const KEEP = ['Series','SeriesOriginal','SeriesEnglish','Volume','Number','Title',
-                'Format','GTIN','Year','Month','Day','Manga','LanguageISO','PageCount','SeriesGroup','Publisher','Summary'];
+    const KEEP = ['Series','SeriesOriginal','SeriesEnglish','Volume','Number','Title',
+                  'Format','GTIN','Year','Month','Day','Manga','LanguageISO','PageCount','SeriesGroup','Publisher','Summary'];
 
-  /* 分册：一张「字段 / 最终值」的表，加一份原始 XML */
-  if (one){
-    const j = await previewOne(s, m, one);
-    if (j.err){ toast(j.err, 3000); return; }
+    /* 分册：一张「字段 / 最终值」的表，加一份原始 XML */
+    if (one){
+      const j = await previewOne(s, m, one);
+      if (!still()) return;
+      if (j.err){ toast(j.err, 3000); showPreText('预览失败：' + j.err); return; }
 
-    let h = '<div class="phead">这一册：<b>' + esc(one.name) + '</b>　（左边列的字段就是包内 XML 会变成的值）</div>';
-    h += '<table class="prev"><thead><tr><th style="width:132px">字段</th><th>写入值</th></tr></thead><tbody>';
-    KEEP.forEach(function(t){
-      const v = xmlField(j.xml, t);
-      if (!v && t !== 'Volume') return;     // 空字段不占屏；Volume 空着要显式说「不写」
-      h += '<tr><td style="color:#6B6B6B">' + t + '</td><td class="mono">'
-         + (v ? esc(v) : '<span style="color:#B0B0B0">（不写）</span>') + '</td></tr>';
-    });
-    const web = xmlField(j.xml, 'Web');
-    if (web){
-      h += '<tr><td style="color:#6B6B6B">Web</td><td class="mono">'
-         + web.split(/\s*,\s*|\s+/).filter(Boolean).map(esc).join('<br>') + '</td></tr>';
+      let h = '<div class="phead">这一册：<b>' + esc(one.name) + '</b>　（左边列的字段就是包内 XML 会变成的值）</div>';
+      h += '<table class="prev"><thead><tr><th style="width:132px">字段</th><th>写入值</th></tr></thead><tbody>';
+      KEEP.forEach(function(t){
+        const v = xmlField(j.xml, t);
+        if (!v && t !== 'Volume') return;     // 空字段不占屏；Volume 空着要显式说「不写」
+        h += '<tr><td style="color:#6B6B6B">' + t + '</td><td class="mono">'
+           + (v ? esc(v) : '<span style="color:#B0B0B0">（不写）</span>') + '</td></tr>';
+      });
+      const web = xmlField(j.xml, 'Web');
+      if (web){
+        h += '<tr><td style="color:#6B6B6B">Web</td><td class="mono">'
+           + web.split(/\s*,\s*|\s+/).filter(Boolean).map(esc).join('<br>') + '</td></tr>';
+      }
+      h += '</tbody></table>';
+      h += '<div class="sub">ComicInfo.xml</div><pre>' + esc(j.xml) + '</pre>';
+      h += jsonBlock('series.json', j.seriesJson);
+      showPreHtml(h);
+      return;
     }
-    h += '</tbody></table>';
-    h += '<div class="sub">ComicInfo.xml</div><pre>' + esc(j.xml) + '</pre>';
-    h += '<div class="sub">series.json</div><pre>' + esc(j.seriesJson || '') + '</pre>';
-    showPreHtml(h);
-    return;
-  }
 
-  /* 整组：每本一行的总览表，再给第一本的完整 XML */
-  const rows = [];
-  let first = null;
-  const restoring = RESTORES[s.dir];
-  for (const f of s.files){
-    if (restoring && !restoring.paths.has(f.path)) continue;
-    const j = await previewOne(s, m, f);
-    if (j.err){ toast(j.err, 3000); return; }
-    if (!first) first = j;
-    const web = xmlField(j.xml, 'Web');
-    rows.push({
-      name: f.name,
-      vol: xmlField(j.xml, 'Volume'),
-      num: xmlField(j.xml, 'Number'),
-      title: xmlField(j.xml, 'Title'),
-      fmt: xmlField(j.xml, 'Format'),
-      gtin: xmlField(j.xml, 'GTIN'),
-      links: web ? web.split(/\s*,\s*|\s+/).filter(Boolean).length : 0
+    /* 整组：每本一行的总览表，再给第一本的完整 XML */
+    const rows = [];
+    let first = null;
+    const restoring = RESTORES[s.dir];
+    for (const f of s.files){
+      if (restoring && !restoring.paths.has(f.path)) continue;
+      const j = await previewOne(s, m, f);
+      if (!still()) return;
+      if (j.err){ toast(j.err, 3000); showPreText('预览失败：' + j.err); return; }
+      if (!first) first = j;
+      const web = xmlField(j.xml, 'Web');
+      rows.push({
+        name: f.name,
+        vol: xmlField(j.xml, 'Volume'),
+        num: xmlField(j.xml, 'Number'),
+        title: xmlField(j.xml, 'Title'),
+        fmt: xmlField(j.xml, 'Format'),
+        gtin: xmlField(j.xml, 'GTIN'),
+        links: web ? web.split(/\s*,\s*|\s+/).filter(Boolean).length : 0
+      });
+    }
+    if (!still()) return;
+
+    let h = '<div class="phead">整组预览　共 <b>' + s.files.length + '</b> 本　'
+          + '系列简介存入 series.json，各册简介存入各自的 ComicInfo.xml'
+          + '</div>';
+    h += '<table class="prev grid"><thead><tr>'
+       + '<th style="width:30px">#</th><th style="width:44px">卷</th><th style="width:44px">话</th>'
+       + '<th>标题</th><th style="width:76px">格式</th><th style="width:116px">ISBN</th>'
+       + '<th style="width:50px">链接</th></tr></thead><tbody>';
+    rows.forEach(function(r, i){
+      h += '<tr>'
+         + '<td style="color:#8C8C8C">' + (i + 1) + '</td>'
+         + '<td>' + (r.vol || '<span style="color:#C0C0C0">—</span>') + '</td>'
+         + '<td>' + (r.num || '<span style="color:#C0C0C0">—</span>') + '</td>'
+         + '<td class="mono ell" title="' + esc(r.title) + '">'
+         + (r.title ? esc(r.title) : '<span style="color:#C8C8C8">—</span>') + '</td>'
+         + '<td>' + (r.fmt === 'Special' ? '<span class="pill">番外</span>' : esc(r.fmt || '')) + '</td>'
+         + '<td class="mono">' + (r.gtin || '<span style="color:#C0C0C0">—</span>') + '</td>'
+         + '<td style="color:#8C8C8C">' + (r.links || 0) + '</td></tr>';
     });
+    h += '</tbody></table>';
+    if (!first){
+      h += '<div class="phead">没有可预览的册（当前回退范围为空）</div>';
+    } else {
+      h += '<div class="sub">第一本的完整 XML（其他册的简介、出版日期等请在单册预览中查看）</div>';
+      h += '<pre>' + esc(first.xml) + '</pre>';
+      h += jsonBlock('series.json（系列级，每本不重复）', first.seriesJson);
+    }
+    showPreHtml(h);
+  } catch(e){
+    if (still()){
+      const why = '预览生成失败：' + ((e && e.message) || e);
+      toast(why, 3600);
+      showPreText(why);
+    }
+  } finally {
+    PREVIEW_META_BUSY = false;
+    if (btn){ btn.disabled = false; btn.textContent = '生成预览'; }
   }
+}
 
-  let h = '<div class="phead">整组预览　共 <b>' + s.files.length + '</b> 本　'
-        + '系列简介存入 series.json，各册简介存入各自的 ComicInfo.xml'
-        + '</div>';
-  h += '<table class="prev grid"><thead><tr>'
-     + '<th style="width:30px">#</th><th style="width:44px">卷</th><th style="width:44px">话</th>'
-     + '<th>标题</th><th style="width:76px">格式</th><th style="width:116px">ISBN</th>'
-     + '<th style="width:50px">链接</th></tr></thead><tbody>';
-  rows.forEach(function(r, i){
-    h += '<tr>'
-       + '<td style="color:#8C8C8C">' + (i + 1) + '</td>'
-       + '<td>' + (r.vol || '<span style="color:#C0C0C0">—</span>') + '</td>'
-       + '<td>' + (r.num || '<span style="color:#C0C0C0">—</span>') + '</td>'
-       + '<td class="mono ell" title="' + esc(r.title) + '">'
-       + (r.title ? esc(r.title) : '<span style="color:#C8C8C8">—</span>') + '</td>'
-       + '<td>' + (r.fmt === 'Special' ? '<span class="pill">番外</span>' : esc(r.fmt || '')) + '</td>'
-       + '<td class="mono">' + (r.gtin || '<span style="color:#C0C0C0">—</span>') + '</td>'
-       + '<td style="color:#8C8C8C">' + (r.links || 0) + '</td></tr>';
-  });
-  h += '</tbody></table>';
-  h += '<div class="sub">第一本的完整 XML（其他册的简介、出版日期等请在单册预览中查看）</div>';
-  h += '<pre>' + esc(first ? first.xml : '') + '</pre>';
-  h += '<div class="sub">series.json（系列级，每本不重复）</div>';
-  h += '<pre>' + esc(first ? (first.seriesJson || '') : '') + '</pre>';
-  showPreHtml(h);
+/* series.json 预览：格式化缩进 + 轻量着色，长链接自动折行（以前一行挤着读不动） */
+function prettyJson(raw){
+  const t = String(raw || '').trim();
+  if (!t) return '';
+  try { return JSON.stringify(JSON.parse(t), null, 2); } catch(e){ return t; }
+}
+
+function jsonView(raw){
+  const text = prettyJson(raw);
+  if (!text) return '';
+  let out = '', last = 0, m;
+  const re = /("(?:[^"\\]|\\.)*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
+  while ((m = re.exec(text))){
+    out += esc(text.slice(last, m.index));
+    if (m[1]) out += '<span class="' + (m[2] ? 'jk' : 'js') + '">' + esc(m[1]) + '</span>' + esc(m[2] || '');
+    else if (m[3]) out += '<span class="jb">' + esc(m[3]) + '</span>';
+    else out += '<span class="jn">' + esc(m[4]) + '</span>';
+    last = m.index + m[0].length;
+  }
+  return out + esc(text.slice(last));
+}
+
+function jsonBlock(title, raw){
+  return '<div class="sub">' + esc(title) + '</div><pre class="json">' + jsonView(raw) + '</pre>';
 }
 
 function showPreHtml(h){
@@ -6164,9 +6283,9 @@ async function pollScrape(){
           if (job.restore || (s && job.files.length === s.files.length)) delete APPLIED[job.dir];
         });
       }
-      /* 写入任务已经处理了缓存的封面（成功落盘或本次没写成）：缓存预览作废，
-         重扫后直接看系列目录里的实际封面。 */
-      write.jobs.forEach(job => {
+      /* 写入任务已经处理了缓存的封面：只有整批成功才作废缓存预览；
+         失败（文件被占用等）时保留，重试还能把同一张缓存封面写进去，不必重新下载。 */
+      if (complete) write.jobs.forEach(job => {
         if (job.coverCache && COVER_PENDING[job.dir] && COVER_PENDING[job.dir].token === job.coverCache)
           delete COVER_PENDING[job.dir];
       });
@@ -6264,6 +6383,15 @@ $('out').addEventListener('input', updatePathSummary);
    表现就是「手动改的 id 存不住」。 */
 document.querySelectorAll('.form input,.form textarea,.idgrid input').forEach(el =>
   el.addEventListener('input', () => { META = readForm(); }));
+
+/* 外部 id 改了：这一行的「预览」结果立即失效，别留着上一个 id 的标题 */
+Object.keys(IDF).forEach(function(source){
+  const el = $('f_' + IDF[source]);
+  if (el) el.addEventListener('input', function(){ clearIdPreviewOne(source); CONFIRM_KEY = ''; });
+});
+/* 手改单册标题时同步「标题相同 / 替换标题」按钮状态 */
+const titleInput = $('f_title');
+if (titleInput) titleInput.addEventListener('input', function(){ if (TITLE_PREVIEW) renderTitlePreview(); });
 
 /* ---------- 键盘导航 ----------
    Tab：焦点在哪个「大框」（系列信息 / 单册）里就只在框内的输入项之间循环，
