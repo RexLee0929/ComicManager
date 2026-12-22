@@ -1014,6 +1014,8 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
                     title="清空下面的预览，并取消这一组「已应用」的标记；表单里的内容不动">清除预览</button>
             <button onclick="restoreOriginal()" id="btnRestore"
                     title="把「留档原 XML」里刮削之前的元数据填回表单（只改表单，不写盘）">元数据回退</button>
+            <button class="grow" onclick="applySeriesOnly()" id="btnSeriesOnly"
+                    title="只写入系列元数据：改 series.json，并把 series.json 里也有的字段同步修改到每一册的 ComicInfo.xml；单册的卷/话/标题/ISBN/链接/简介/日期不动">仅写入系列元数据</button>
             <button class="grow" onclick="applySeries(true)" id="btnApplyOne"
                     title="只把这一本写进文件（先在分册选一个 V01 / SP01；快捷键 Ctrl+S）。写完留在本册编辑页，不重扫列表">仅应用本册</button>
             <button class="grow primary" onclick="writeGroup()" id="btnWriteGroup"
@@ -3559,7 +3561,8 @@ function syncPerFileFields(){
    「应用全部」只要选了系列就能用 —— 各册改过的号 / 标题 / 书号 / 链接都会一起写下去。 */
 function syncWriteButtons(){
   const s = SERIES[SEL];
-  const b1 = $('btnApplyOne'), b2 = $('btnWriteGroup');
+  const b0 = $('btnSeriesOnly'), b1 = $('btnApplyOne'), b2 = $('btnWriteGroup');
+  if (b0) b0.disabled = !s;
   if (b1) b1.disabled = !(s && activeFile());
   if (b2) b2.disabled = !s;
 }
@@ -5025,6 +5028,18 @@ function keepFileSummary(s, f){
   return !!RESTORES[s.dir] || FILE_SUMMARY_INPUTS.has(f.path) || !!String(f.summary || '').trim();
 }
 
+function buildSeriesOnlyJob(s, meta){
+  const m = Object.assign({}, meta);
+  return {
+    dir: s.dir, series: m.series || s.name,
+    totalIssues: parseInt(m.count) || 0,
+    multi: s.files.length > 1,
+    restore: false, seriesOnly: true, seriesAssets: true,
+    meta: m,
+    files: s.files.map(f => ({path: f.path}))
+  };
+}
+
 function buildJob(s, meta, onlyFile){
   const restoring = RESTORES[s.dir];
   const selected = (onlyFile != null && onlyFile >= 0) ? [s.files[onlyFile]] : s.files;
@@ -5080,6 +5095,24 @@ function buildJob(s, meta, onlyFile){
       })(EDITS[s.dir] && EDITS[s.dir][f.path])
     }))
   };
+}
+
+/* 仅写入系列元数据：改 series.json，并把两边都有的系列字段同步进每册 ComicInfo.xml。
+   单册自己的卷 / 话 / 标题 / ISBN / 单册链接 / 简介 / 日期一个都不碰。 */
+async function applySeriesOnly(){
+  const s = SERIES[SEL];
+  if (!s){ toast('先选一个系列'); return; }
+  disarmWriteAll();
+  const m = readForm();
+  if (!m.series){ toast('系列名不能空'); return; }
+  META = m;
+  META_DIR = s.dir;
+  APPLIED[s.dir] = m;
+  renderSeries();
+  if (ETAB === 'diff') renderDiff();
+  const job = buildSeriesOnlyJob(s, m);
+  if (!job.files.length){ toast('这个系列没有可写入的文件'); return; }
+  await writeJobs([job]);
 }
 
 async function applySeries(andWrite){
@@ -5914,7 +5947,7 @@ async function pollScrape(){
     $('scBar').style.width = (j.total ? Math.min(100, j.done / j.total * 100) : 0) + '%';
     /* 跑着的时候写入按钮全禁用；停下来再按「单册 / 整组」互斥规则还原 */
     const busy = !!j.running;
-    ['btnApplyOne', 'btnWriteGroup', 'btnAuto', 'btnSelAll'].forEach(function(id){
+    ['btnSeriesOnly', 'btnApplyOne', 'btnWriteGroup', 'btnAuto', 'btnSelAll'].forEach(function(id){
       const e = $(id); if (e) e.disabled = busy;
     });
     if (!busy) syncWriteButtons();
@@ -5945,7 +5978,8 @@ async function pollScrape(){
         });
       }
       await doScan(true, true);
-      toast(complete ? (write.single ? '本册写入完成' : '写入完成，已从文件重读')
+      const onlySeries = write.jobs.length === 1 && write.jobs[0].seriesOnly;
+      toast(complete ? (onlySeries ? '系列元数据写入完成' : (write.single ? '本册写入完成' : '写入完成，已从文件重读'))
                      : '写入未全部完成，请查看日志', 2600);
     }
     report({phase: j.phase || '待命',

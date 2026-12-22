@@ -2006,6 +2006,7 @@ namespace ComicManager
             "Series", "SeriesSort", "LocalizedSeries", "SeriesChinese", "SeriesOriginal", "SeriesEnglish", "SeriesRomaji",
             "Count", "AlternateSeries", "Writer", "Penciller", "Inker", "Colorist", "Letterer", "CoverArtist", "Editor",
             "Translator", "Publisher", "Imprint", "Region", "Status", "Genre", "Tags", "Web", "SeriesGroup",
+            "Characters", "Teams", "Locations", "LanguageISO", "AgeRating", "MultiVolume", "Locked",
             "AniListId", "BangumiId", "MangaUpdatesId", "MangaUpdatesSlug", "MangaDexId", "KxxId", "KMOEName", "MalId",
             "MangaBakaId", "HardcoverId", "ComicVineId", "MetronId", "ComicBookRoundupId"
         };
