@@ -1539,6 +1539,7 @@ namespace ComicManager
             Put(o, "kmoeName", m.KmoeName);
             if (Metadata.IsOn(m.MultiVolume)) Put(o, "multiVolume", "true");
             if (Metadata.IsOn(m.Locked)) Put(o, "locked", "true");
+            WriteCoverInfo(o, m);
             return MiniJson.Serialize(o);
         }
 
@@ -1581,6 +1582,9 @@ namespace ComicManager
             if (Metadata.IsOn(m.MultiVolume)) Put(o, "multiVolume", "true");
             if (Metadata.IsOn(m.Locked)) Put(o, "locked", "true");
 
+            // 封面下载链接：Kavita 不认这些键，留着给「重新下载封面」按当前语言/尺寸设置取用
+            WriteCoverInfo(o, m);
+
             var total = TotalBooks(m, totalIssues);
             if (total > 0) o["totalBookCount"] = total;
 
@@ -1604,6 +1608,63 @@ namespace ComicManager
         static void Put(Dictionary<string, object> o, string key, string value)
         {
             if (!string.IsNullOrWhiteSpace(value)) o[key] = value.Trim();
+        }
+
+        /// <summary>把封面的下载链接（当前选中的那条 + 各语言候选）写进系列元数据。</summary>
+        static void WriteCoverInfo(Dictionary<string, object> o, Metadata m)
+        {
+            if (m == null) return;
+            Put(o, "coverUrl", m.CoverUrl);
+            Put(o, "coverUrlZh", m.CoverUrlZh);
+            Put(o, "coverUrlOriginal", m.CoverUrlOriginal);
+            Put(o, "coverUrls", m.CoverUrls);
+        }
+
+        /// <summary>
+        /// 只更新 series.json 里的封面链接（封面按钮换链接时用），其余键原样保留。
+        /// </summary>
+        public static void SaveCoverUrl(string seriesDir, string url, Metadata meta = null)
+        {
+            if (string.IsNullOrEmpty(seriesDir)) return;
+            var path = Path.Combine(seriesDir, FileName);
+            var o = new Dictionary<string, object>();
+            try
+            {
+                if (File.Exists(path))
+                {
+                    var old = MiniJson.Parse(File.ReadAllText(path, Encoding.UTF8)) as Dictionary<string, object>;
+                    if (old != null) o = old;
+                }
+            }
+            catch { }
+            var before = MiniJson.Serialize(o);
+            if (meta != null)
+            {
+                foreach (var k in new[] { "coverUrl", "coverUrlZh", "coverUrlOriginal", "coverUrls" }) o.Remove(k);
+                foreach (var kv in CoverInfo(meta)) o[kv.Key] = kv.Value;
+            }
+            if (!string.IsNullOrWhiteSpace(url)) o["coverUrl"] = url.Trim();
+            else o.Remove("coverUrl");
+            var after = MiniJson.Serialize(o);
+            if (after == before) return;
+            var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(tmp, after, new UTF8Encoding(false));
+                Core.CommitArchive(tmp, path);
+            }
+            finally { Core.RemoveTemp(tmp); }
+        }
+
+        static Dictionary<string, string> CoverInfo(Metadata m)
+        {
+            var d = new Dictionary<string, string>();
+            if (m == null) return d;
+            if (!string.IsNullOrWhiteSpace(m.CoverUrl)) d["coverUrl"] = m.CoverUrl.Trim();
+            if (!string.IsNullOrWhiteSpace(m.CoverUrlZh)) d["coverUrlZh"] = m.CoverUrlZh.Trim();
+            if (!string.IsNullOrWhiteSpace(m.CoverUrlOriginal)) d["coverUrlOriginal"] = m.CoverUrlOriginal.Trim();
+            if (!string.IsNullOrWhiteSpace(m.CoverUrls)) d["coverUrls"] = m.CoverUrls.Trim();
+            return d;
         }
 
         // ------------------------------------------------------ 外部 id
@@ -1697,6 +1758,12 @@ namespace ComicManager
                 if (overwrite) m.Locked = Metadata.IsOn(lkRaw) ? "true" : "";
                 else if (Metadata.IsOn(lkRaw)) m.Locked = "true";
 
+                /* 封面下载链接：侧车比包内 XML 新，没有对应的独立开关，读到就以侧车为准。 */
+                ReadCoverField(root, "coverUrl", ref m.CoverUrl, overwrite);
+                ReadCoverField(root, "coverUrlZh", ref m.CoverUrlZh, overwrite);
+                ReadCoverField(root, "coverUrlOriginal", ref m.CoverUrlOriginal, overwrite);
+                ReadCoverField(root, "coverUrls", ref m.CoverUrls, overwrite);
+
                 if (!root.TryGetValue("externalIds", out raw)) return 0;
                 var ids = raw as Dictionary<string, object>;
                 if (ids == null) return 0;
@@ -1716,6 +1783,16 @@ namespace ComicManager
             }
             catch { }
             return n;
+        }
+
+        static void ReadCoverField(Dictionary<string, object> root, string key, ref string field, bool overwrite)
+        {
+            object raw;
+            if (!root.TryGetValue(key, out raw)) return;
+            var v = (raw as string ?? Convert.ToString(raw) ?? "").Trim();
+            if (v.Length == 0) return;
+            if (!overwrite && field.Length > 0) return;
+            field = v;
         }
 
         static string FirstNonEmpty(string a, string b)
@@ -2069,12 +2146,22 @@ namespace ComicManager
         /// <summary>系列元数据写入失败须报错；封面是可选资源。</summary>
         public static void WriteSeriesAssets(string seriesDir, Metadata meta, int totalIssues, Options opt)
         {
+            /* 先按当前设置挑出这次要下载的封面链接：它既是下载地址，也要写进系列元数据，
+               供之后「重新下载封面」不再依赖界面表单内存里的那点数据。 */
+            var pickedUrl = PickCover(meta, opt.CoverPick);
+            var assetMeta = meta;
+            if (!string.IsNullOrEmpty(pickedUrl))
+            {
+                assetMeta = meta.Clone();
+                assetMeta.CoverUrl = pickedUrl;
+            }
+
             if (opt.WriteSeriesJson)
             {
                 try
                 {
                     var path = Path.Combine(seriesDir, SeriesJson.FileName);
-                    var json = SeriesJson.Build(meta, totalIssues,
+                    var json = SeriesJson.Build(assetMeta, totalIssues,
                         opt.Meta == null ? "both" : opt.Meta.Target);
                     // 内容相同就不落盘，避免每次都刷新 mtime 触发服务器重扫
                     if (!File.Exists(path) || File.ReadAllText(path, Encoding.UTF8) != json)
@@ -2095,12 +2182,11 @@ namespace ComicManager
             {
                 try
                 {
-                    var url = PickCover(meta, opt.CoverPick);
-                    if (string.IsNullOrEmpty(url)) return;
+                    if (string.IsNullOrEmpty(pickedUrl)) return;
 
                     var path = Path.Combine(seriesDir, "cover.jpg");
                     if (File.Exists(path) && !opt.OverwriteCover) return;
-                    var bytes = Cover.Fetch(url, opt.CoverMaxWidth);
+                    var bytes = Cover.Fetch(pickedUrl, opt.CoverMaxWidth);
                     if (bytes != null && bytes.Length > 0) File.WriteAllBytes(path, bytes);
                 }
                 catch (Exception ex) { App.Dump("封面写入失败 " + seriesDir + "：" + ex.Message); }

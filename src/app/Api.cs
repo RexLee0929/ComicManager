@@ -1335,6 +1335,91 @@ namespace ComicManager
                     }));
                     return;
                 }
+                /* 按系列元数据里记下的封面链接重新下载 cover.jpg：
+                   图片语言按设置里的封面语言（从保存的各语言链接里挑），尺寸按设置里的封面宽度。 */
+                if (req.Path == "/api/scrape/fetch-cover")
+                {
+                    body = MiniJson.Serialize(Guard(delegate
+                    {
+                        var dir = (Core.GetStr(data, "dir", "") ?? "").Trim();
+                        if (dir.Length == 0 || !Directory.Exists(dir))
+                            return new Dictionary<string, object> { { "err", "系列目录不存在" } };
+                        var pick = Core.GetStr(data, "coverPick", "auto");
+                        var width = Core.GetInt(data, "coverWidth", 800);
+                        var input = (Core.GetStr(data, "link", "") ?? "").Trim();
+
+                        var meta = new Metadata();
+                        try { SeriesJson.ReadExternalIds(dir, meta, true); } catch { }
+                        /* 还没写入过系列元数据时，页面把当前草稿里的封面候选一起带过来：
+                           这样语言设置同样能在这里挑中对应语言的封面链接。 */
+                        if (string.IsNullOrEmpty(meta.CoverUrl))
+                        {
+                            var draftCover = (Core.GetStr(data, "coverUrl", "") ?? "").Trim();
+                            if (draftCover.Length > 0)
+                            {
+                                meta.CoverUrl = draftCover;
+                                meta.CoverUrls = Core.GetStr(data, "coverUrls", "");
+                                meta.CoverUrlZh = Core.GetStr(data, "coverUrlZh", "");
+                                meta.CoverUrlOriginal = Core.GetStr(data, "coverUrlOriginal", "");
+                            }
+                        }
+                        var links = ComicInfo.SplitWebLinks(input)
+                            .Where(x => x.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                                     || x.StartsWith("https://", StringComparison.OrdinalIgnoreCase)).ToList();
+
+                        string url = "";
+                        bool custom = false;
+                        if (links.Count > 0)
+                        {
+                            var first = links[0];
+                            if (!string.IsNullOrEmpty(meta.CoverUrl) &&
+                                string.Equals(first, meta.CoverUrl, StringComparison.OrdinalIgnoreCase))
+                            {
+                                url = MetaWriter.PickCover(meta, pick);
+                                if (string.IsNullOrEmpty(url)) url = first;
+                            }
+                            else
+                            {
+                                url = first;
+                                custom = true;
+                            }
+                        }
+                        else
+                        {
+                            url = MetaWriter.PickCover(meta, pick);
+                        }
+                        if (string.IsNullOrEmpty(url))
+                            return new Dictionary<string, object> { { "err", "没有可用的封面链接" } };
+
+                        var bytes = Cover.Fetch(url, width);
+                        if (bytes == null || bytes.Length == 0)
+                            return new Dictionary<string, object> { { "err", "封面下载失败：" + Net.LastError } };
+
+                        var target = Path.Combine(dir, "cover.jpg");
+                        var tmp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                        try
+                        {
+                            File.WriteAllBytes(tmp, bytes);
+                            Core.CommitArchive(tmp, target);
+                        }
+                        finally { Core.RemoveTemp(tmp); }
+
+                        if (custom)
+                        {
+                            meta.CoverUrl = url;
+                            meta.CoverUrlZh = ""; meta.CoverUrlOriginal = ""; meta.CoverUrls = "";
+                        }
+                        else meta.CoverUrl = url;
+                        try { SeriesJson.SaveCoverUrl(dir, url, meta); } catch { }
+
+                        return new Dictionary<string, object>
+                        {
+                            {"ok", true}, {"url", url}, {"bytes", bytes.Length},
+                            {"cover", new ScrapeSeries { Dir = dir }.CoverStamp()}
+                        };
+                    }));
+                    return;
+                }
                 if (req.Path == "/api/scrape/fetch")
                 {
                     body = MiniJson.Serialize(Guard(delegate

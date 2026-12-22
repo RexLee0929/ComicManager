@@ -856,6 +856,10 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
                   <div class="fgrid-cover" id="seriesCover" hidden>
                     <img id="seriesCoverImg" alt="封面">
                   </div>
+                  <div class="fld full">
+                    <div class="fld-head"><label for="f_coverUrl">封面链接</label><button type="button" id="btnFetchCover" onclick="fetchCover()" title="按链接重新下载系列封面图；图片语言与尺寸按设置里的「写入与封面」">重新下载封面</button></div>
+                    <input type="text" id="f_coverUrl" placeholder="刮削后自动写入；也可粘贴封面图片链接">
+                  </div>
                   <div class="fld"><label>中文名</label><input type="text" id="f_seriesChinese"
                        title="中文译名。显示名不是中文时，Kavita 会用它当本地化别名"></div>
                   <div class="fld"><label>原名（日 / 韩）</label><input type="text" id="f_seriesOriginal"
@@ -2186,7 +2190,7 @@ const SHARED = ['series','seriesChinese','seriesOriginal','seriesEnglish','serie
   'storyArc','storyArcNumber',
   'bangumiId','mangaUpdatesId','mangaDexId','kxxId','kmoeName',
   'aniListId','malId','mangaBakaId',
-  'year','writer','penciller','translator','genre','tags','web','summary','notes'];
+  'year','writer','penciller','translator','genre','tags','web','summary','notes','coverUrl'];
 
 /* ============ 系列链接 = 各库 id 拼出来的条目页 + 手写的其他链接 ============
    用户的主诉是「填了 4 个 id，链接却只有 3 条」「删了 id 链接还在」。
@@ -3377,6 +3381,43 @@ async function fetchCurrentVolume(){
     const why = '抓取本册失败：' + (e.message || e);
     if (current()) toast(why, 4200);
     await report('提示\t' + book + '：' + why);
+  }
+}
+
+/* 按系列元数据里记下的封面链接重新下载 cover.jpg（语言、尺寸按设置来）。 */
+async function fetchCover(){
+  const s = SERIES[SEL];
+  if (!s){ toast('先选一个系列'); return; }
+  const input = $('f_coverUrl');
+  const link = input.value.trim();
+  const rev = SELECTION_REV;
+  const payload = {dir: s.dir, link, coverPick: $('stCoverPick').value,
+                   coverWidth: parseInt($('stCoverW').value) || 0};
+  /* 字段没被手改过时，把当前草稿里的多语言封面候选一起带上，语言设置才能生效 */
+  const savedCover = String((META && META.coverUrl) || '').trim();
+  if (savedCover && link === savedCover){
+    payload.coverUrl = savedCover;
+    payload.coverUrls = String(META.coverUrls || '');
+    payload.coverUrlZh = String(META.coverUrlZh || '');
+    payload.coverUrlOriginal = String(META.coverUrlOriginal || '');
+  }
+  toast('正在下载封面…');
+  try {
+    const j = await api('/api/scrape/fetch-cover', payload);
+    if (rev !== SELECTION_REV || SERIES[SEL] !== s) return;
+    if (!j || j.err){ toast('封面下载失败：' + ((j && j.err) || '未知错误'), 4200); return; }
+    if (j.url){
+      input.value = j.url;
+      if (META) META.coverUrl = j.url;
+      if (s.existing) s.existing.coverUrl = j.url;
+    }
+    if (j.cover) s.cover = j.cover;
+    COVER_KEY = ''; COVER_FAIL = '';
+    refreshSeriesCover();
+    toast('封面已重新下载', 2600);
+  } catch(e){
+    if (rev !== SELECTION_REV || SERIES[SEL] !== s) return;
+    toast('封面下载失败：' + ((e && e.message) || e), 4200);
   }
 }
 
