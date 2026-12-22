@@ -113,6 +113,8 @@ namespace ComicManager
         public bool Restore;
         public bool SeriesAssets = true;
         public bool SeriesOnly;
+        /// <summary>只写系列里的某几册（不是整组）：不顺手反查外部 id，避免一次单册写入做整组的网络操作。</summary>
+        public bool Partial;
         public readonly List<ScrapeWriteFile> Files = new List<ScrapeWriteFile>();
     }
 
@@ -256,21 +258,46 @@ namespace ComicManager
         /// 扫源目录，按「父文件夹 = 系列」分组。只收 .cbz：CBR 写不回去（RAR 不支持写入），
         /// 列出来也只是让人误点，不如在提示里说清楚。
         /// </summary>
-        public static List<ScrapeSeries> Scan(List<string> sources, Action<string> log)
+        public static List<ScrapeSeries> Scan(List<string> sources, Action<string> log,
+                                              List<string> onlyDirs = null)
         {            var map = new Dictionary<string, ScrapeSeries>(StringComparer.OrdinalIgnoreCase);
             var files = new List<string>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var s in sources)
+            /* 写完一册后只重读受影响的那几个系列目录，不再把整个库的 CBZ 全部拆包重扫。
+               onlyDirs 非空时只扫这些系列目录（只取其直接子文件，子目录是另一个系列）。 */
+            if (onlyDirs != null && onlyDirs.Count > 0)
             {
-                if (string.IsNullOrEmpty(s) || !Directory.Exists(s)) continue;
-                // 统一成完整路径：扫描目录可能写成 E:/lib、也可能写成 E:\lib，
-                // 混在一起会让后面的「改名前后的路径比较」永远不相等
-                foreach (var f in Directory.GetFiles(s, "*.cbz", SearchOption.AllDirectories))
+                var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var d in onlyDirs)
                 {
-                    string full;
-                    try { full = Path.GetFullPath(f); } catch { full = f; }
-                    if (seen.Add(full)) files.Add(full);
+                    if (string.IsNullOrEmpty(d)) continue;
+                    try { wanted.Add(Path.GetFullPath(d).TrimEnd('\\', '/')); } catch { }
+                }
+                foreach (var d in wanted)
+                {
+                    if (!Directory.Exists(d)) continue;
+                    foreach (var f in Directory.GetFiles(d, "*.cbz", SearchOption.TopDirectoryOnly))
+                    {
+                        string full;
+                        try { full = Path.GetFullPath(f); } catch { full = f; }
+                        if (seen.Add(full)) files.Add(full);
+                    }
+                }
+            }
+            else
+            {
+                foreach (var s in sources)
+                {
+                    if (string.IsNullOrEmpty(s) || !Directory.Exists(s)) continue;
+                    // 统一成完整路径：扫描目录可能写成 E:/lib、也可能写成 E:\lib，
+                    // 混在一起会让后面的「改名前后的路径比较」永远不相等
+                    foreach (var f in Directory.GetFiles(s, "*.cbz", SearchOption.AllDirectories))
+                    {
+                        string full;
+                        try { full = Path.GetFullPath(f); } catch { full = f; }
+                        if (seen.Add(full)) files.Add(full);
+                    }
                 }
             }
             files.Sort(StringComparer.Ordinal);
@@ -787,6 +814,7 @@ namespace ComicManager
             try
             {
                 if (threads < 1) threads = 1;
+                if (threads > jobs.Count) threads = jobs.Count;
                 Log("开始写入 " + jobs.Count + " 个系列，" + threads + " 并发", "i");
 
                 int idx = -1;
@@ -834,7 +862,7 @@ namespace ComicManager
                 // 外部 id 自动补齐（2.1.3）：写这个系列之前先反查一次 AniList / MangaBaka，
                 // 命中的 id 直接进这一批的元数据，随 ComicInfo 与 series.json 一起落盘。
                 // 只查「还缺 id」的系列，且一个系列只查一次 —— 每本查一遍会白跑几十次请求。
-                if (!job.Restore && opt.WriteExternalIds &&
+                if (!job.Partial && !job.Restore && opt.WriteExternalIds &&
                     (string.IsNullOrEmpty(job.Meta.AniListId) || string.IsNullOrEmpty(job.Meta.MangaBakaId)))
                 {
                     try

@@ -1066,8 +1066,11 @@ namespace ComicManager
                     {
                         // 扫描过程写进刮削日志：加了新文件却「没扫出来」时，
                         // 一眼就能看到这次到底扫到几个文件、归成几个系列
-                        var series = Scrape.Scan(Core.GetList(data, "sources"),
-                                                 delegate(string m) { Scrape.Log(m, "i"); });
+                        var dirs = Core.GetList(data, "dirs");
+                        Action<string> scanLog = Core.GetBool(data, "log", true)
+                            ? (Action<string>)delegate(string m) { Scrape.Log(m, "i"); } : null;
+                        var series = Scrape.Scan(Core.GetList(data, "sources"), scanLog,
+                                                 dirs.Count > 0 ? dirs : null);
                         var rows = new List<object>();
                         int files = 0;
                         foreach (var s in series) { rows.Add(s.ToJson()); files += s.Files.Count; }
@@ -1734,6 +1737,7 @@ namespace ComicManager
                                     Restore = Core.GetBool(d, "restore", false),
                                     SeriesAssets = Core.GetBool(d, "seriesAssets", true),
                                     SeriesOnly = Core.GetBool(d, "seriesOnly", false) && !Core.GetBool(d, "restore", false),
+                                    Partial = Core.GetBool(d, "partial", false),
                                     Meta = Scrape.MetaFromJson(d.ContainsKey("meta")
                                         ? d["meta"] as Dictionary<string, object> : null)
                                 };

@@ -2829,7 +2829,7 @@ function selectAllSeries(){
 
 /* quiet=true 时不显示「扫描中…」，用于写入/改名后自动同步
    keepApplied=true 时保留「已匹配」标记（写入完只是元数据变了，匹配结果还在） */
-async function doScan(quiet, keepApplied){
+async function doScan(quiet, keepApplied, onlyDirs){
   if (BATCHING) return;
   const src = scanSources();
   if (!src.length){ toast('请先在「设置 → 元数据刮削 → 扫描范围」里添加扫描目录'); settings('scan'); return; }
@@ -2842,8 +2842,12 @@ async function doScan(quiet, keepApplied){
   SERIES.forEach(s => before[s.dir] = s.files.length);
 
   if (!quiet) $('seriesList').innerHTML = '<div class="empty">扫描中…</div>';
+  /* 写入完后的自动重读只扫受影响的系列目录，并且不再往刮削日志里灌整库扫描记录；
+     只有用户主动点的扫描才写「找到 N 个 CBZ / 归成 N 个系列」这些日志。 */
+  const scanBody = {sources: src, log: !quiet};
+  if (onlyDirs && onlyDirs.length) scanBody.dirs = onlyDirs;
   const j = await (await fetch('/api/scrape/scan', {method:'POST',
-    headers:{'Content-Type':'application/json'}, body: JSON.stringify({sources: src})})).json();
+    headers:{'Content-Type':'application/json'}, body: JSON.stringify(scanBody)})).json();
   if (j.err){ $('seriesList').innerHTML = '<div class="empty">出错：' + esc(j.err) + '</div>'; return; }
 
   const current = SERIES[SEL];
@@ -2852,7 +2856,21 @@ async function doScan(quiet, keepApplied){
   const keepFile = ((current && current.files[FILE]) || {}).path || '';
   if (!keepApplied) SERIES.forEach(s => { if (!RESTORES[s.dir]) discardDraft(s); });
   const prevApplied = APPLIED;
-  SERIES = j.series || [];
+  const got = j.series || [];
+  if (onlyDirs && onlyDirs.length && SERIES.length){
+    /* 只重读了部分系列：按目录替换命中的项，其余系列保持原样（列表顺序不变） */
+    const key = d => String(d || '').toLowerCase();
+    const map = {};
+    got.forEach(x => { map[key(x.dir)] = x; });
+    const seen = {};
+    SERIES = SERIES.map(old => {
+      const hit = map[key(old.dir)];
+      if (!hit) return old;
+      seen[key(old.dir)] = 1;
+      return hit;
+    });
+    got.forEach(x => { if (!seen[key(x.dir)]) SERIES.push(x); });
+  } else SERIES = got;
   FILES0 = {};
   SERIES.forEach(snapshotFiles);
   APPLIED = {};
@@ -5078,6 +5096,8 @@ function buildJob(s, meta, onlyFile){
     multi: many,
     restore: !!restoring,
     seriesAssets: !restoring || (restoring.full && files.length === restoring.paths.size),
+    /* 多本系列里只写某一本：不算整组写入（不触发外部 id 反查等整组动作） */
+    partial: !restoring && many && files.length < s.files.length,
     meta: m,
     /* 有单册简介就写单册；缺失时沿用系列简介。回退和手动清空不继承。 */
     files: files.map(f => ({
@@ -5986,7 +6006,8 @@ async function pollScrape(){
           if (job.restore || (s && job.files.length === s.files.length)) delete APPLIED[job.dir];
         });
       }
-      await doScan(true, true);
+      /* 只重读这次写到的系列目录：只写一册时不该把整个书库重新拆包一遍 */
+      await doScan(true, true, write.jobs.map(x => x.dir));
       const onlySeries = write.jobs.length === 1 && write.jobs[0].seriesOnly;
       toast(complete ? (onlySeries ? '系列元数据写入完成' : (write.single ? '本册写入完成' : '写入完成，已从文件重读'))
                      : '写入未全部完成，请查看日志', 2600);
