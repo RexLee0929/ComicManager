@@ -685,8 +685,7 @@ namespace ComicManager
             // 不认识的标签，所以写出去不影响入库；本程序回读时能拿回来。
             Tag(sb, "Region", data.Region);
             Tag(sb, "Status", data.Status);
-            // 收藏完整度：系列级自定义标签，Kavita / Komga 忽略未知标签，本程序回读时恢复
-            Tag(sb, "SeriesCompleteness", Metadata.NormalizeCompleteness(data.Completeness));
+            // 收藏完整度只存在 series.json（系列级手动事实），不写进包内 ComicInfo.xml
             Tag(sb, "Genre", data.Genre);
             Tag(sb, "Tags", data.Tags);
             Tag(sb, "Web", BuildWeb(data, opt.WebSep));
@@ -1425,7 +1424,6 @@ namespace ComicManager
                     case "Imprint": m.Imprint = Metadata.IsPlaceholderValue(v) ? "" : v; break;
                     case "Region": m.Region = v; break;
                     case "Status": m.Status = v; break;
-                    case "SeriesCompleteness": m.Completeness = Metadata.NormalizeCompleteness(v); break;
                     case "Writer": m.Writer = v; break;
                     case "Penciller": m.Penciller = v; break;
                     case "Inker": m.Inker = v; break;
@@ -1787,7 +1785,7 @@ namespace ComicManager
                 if (overwrite) m.Locked = Metadata.IsOn(lkRaw) ? "true" : "";
                 else if (Metadata.IsOn(lkRaw)) m.Locked = "true";
 
-                /* 收藏完整度：侧车优先，老侧车没有这个键时保留包内 XML 读到的值。 */
+                /* 收藏完整度：只存 series.json（ComicInfo.xml 不写），缺键由 NormalizeCompleteness 兜底为「完整」。 */
                 if (root.ContainsKey("completeness"))
                 {
                     var cv = Convert.ToString(root["completeness"]) ?? "";
@@ -2042,7 +2040,7 @@ namespace ComicManager
         static readonly string[] SeriesFields = {
             "Series", "SeriesSort", "LocalizedSeries", "SeriesChinese", "SeriesOriginal", "SeriesEnglish", "SeriesRomaji",
             "Count", "AlternateSeries", "Writer", "Penciller", "Inker", "Colorist", "Letterer", "CoverArtist", "Editor",
-            "Translator", "Publisher", "Imprint", "Region", "Status", "SeriesCompleteness", "Genre", "Tags", "Web", "SeriesGroup",
+            "Translator", "Publisher", "Imprint", "Region", "Status", "Genre", "Tags", "Web", "SeriesGroup",
             "Characters", "Teams", "Locations", "LanguageISO", "AgeRating", "MultiVolume", "Locked",
             "AniListId", "BangumiId", "MangaUpdatesId", "MangaUpdatesSlug", "MangaDexId", "KxxId", "KMOEName", "MalId",
             "MangaBakaId", "HardcoverId", "ComicVineId", "MetronId", "ComicBookRoundupId"
@@ -2067,6 +2065,9 @@ namespace ComicManager
                 else if (node != null) node.Value = next.Value;
                 else root.Add(new XText("\n  "), new XElement(root.Name.Namespace + name, next.Value));
             }
+            // 收藏完整度只存 series.json：老包内若残留这个自定义标签，写入系列元数据时一并清掉
+            var legacy = root.Element(root.Name.Namespace + "SeriesCompleteness");
+            if (legacy != null) { legacy.Remove(); changed = true; }
             if (!changed) return raw;
             return "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" + doc.ToString(SaveOptions.DisableFormatting);
         }

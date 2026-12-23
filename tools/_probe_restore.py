@@ -90,6 +90,7 @@ window.addEventListener('load', () => setTimeout(async () => {
     const artTitle = '新世紀エヴァンゲリオン原画集 第1巻';
     const artRows = [3, 2, 1].map(i => ({volume:String(i), title:'新世紀エヴァンゲリオン原画集 第'+i+'巻'}));
     const volumeLogs = [];
+    const writeRequests = [];
     const candidate = {title:'Independent volume', gtin:'9784048544948', date:'2012-04', summary:'Bangumi volume summary'};
     let state = status();
     window.fetch = async (u,o) => {
@@ -103,6 +104,7 @@ window.addEventListener('load', () => setTimeout(async () => {
         return {seq:i+1, t:'12:00', l:({'系列':'group', '单册':'volume', '跳过':'s'})[kind], m:words.join('\t')};
       })};
       if (u === '/api/scrape/preview'){ sent = b; j = {xml:'<ComicInfo/>'}; }
+      if (u === '/api/scrape/write'){ writeRequests.push(b); j = {err:'stop-test'}; }
       if (u === '/api/scrape/fetch-volume-link'){
         volumeRequest = b;
         if (b.link.endsWith('/910002')) await new Promise(resolve => { releaseVolume = resolve; });
@@ -361,6 +363,20 @@ window.addEventListener('load', () => setTimeout(async () => {
     disk = [make('Complete', 1), comp];
     await doScan();
     selectSeries(0);
+    await applySeriesOnly();
+    check(writeRequests.length === 0 && $('toast').textContent.indexOf('无需应用') >= 0,
+      'series-only blocks when series metadata is unchanged');
+    await applySeries(true);
+    check(writeRequests.length === 0 && $('toast').textContent.indexOf('无需应用') >= 0,
+      'apply-one blocks when this volume and series metadata are unchanged');
+    await writeGroup();
+    check(writeRequests.length === 0 && $('toast').textContent.indexOf('无需应用') >= 0,
+      'apply-all blocks when nothing changed');
+    COVER_PENDING[SERIES[0].dir] = {token:'tok', url:String(META.coverUrl || '')};
+    check(pendingSummary(SERIES[0], META, null, true).any
+      && !pendingSummary(SERIES[0], META, null, false).any,
+      'pending cover only counts for actions that commit it');
+    delete COVER_PENDING[SERIES[0].dir];
     check($('f_completeness').value === '完整', 'completeness defaults to 完整');
     check(!$('seriesList').querySelectorAll('.srow')[0].querySelector('.pill.miss'), 'complete series has no missing badge');
     check($('f_language').compareDocumentPosition($('f_completeness')) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -374,6 +390,10 @@ window.addEventListener('load', () => setTimeout(async () => {
     check(readForm().completeness === '正卷和番外都缺', 'changing completeness updates metadata');
     check(buildJob(SERIES[1], readForm(), null).meta.completeness === '正卷和番外都缺',
       'write job carries completeness');
+    await applySeriesOnly();
+    check(writeRequests.length === 1 && writeRequests[0].jobs.length === 1
+      && writeRequests[0].jobs[0].seriesOnly && writeRequests[0].jobs[0].meta.completeness === '正卷和番外都缺',
+      'series-only with a real change reaches the write API');
     editTab('diff');
     check($('diffBody').textContent.includes('收藏完整度') && $('diffBody').textContent.includes('正卷和番外都缺'),
       'diff includes completeness');
@@ -615,7 +635,7 @@ def run(exe, work, live=False):
         else:
             raise AssertionError('isolated ComicManager did not start')
         folder = work / 'series-only'
-        old_xml = '<ComicInfo><Series>Old</Series><Title>Book</Title><Volume>03</Volume><Number>7</Number><Format>Special</Format><GTIN>123</GTIN><VolumeUrl>https://bgm.tv/subject/3</VolumeUrl><Year>2001</Year><Month>02</Month><Other attr="yes">Keep</Other></ComicInfo>'
+        old_xml = '<ComicInfo><Series>Old</Series><Title>Book</Title><Volume>03</Volume><Number>7</Number><Format>Special</Format><GTIN>123</GTIN><VolumeUrl>https://bgm.tv/subject/3</VolumeUrl><Year>2001</Year><Month>02</Month><SeriesCompleteness>缺正卷</SeriesCompleteness><Other attr="yes">Keep</Other></ComicInfo>'
         a, b = folder / 'a.cbz', folder / 'b.cbz'
         bundle(a, old_xml)
         bundle(b)
@@ -626,13 +646,13 @@ def run(exe, work, live=False):
         write(job(folder, meta, drafts, seriesOnly=True))
         actual = ET.fromstring(raw(a))
         assert ET.tostring(actual) == ET.tostring(ET.fromstring(p['xml']))
-        preserved = {n.tag: ET.tostring(n) for n in ET.fromstring(old_xml) if n.tag != 'Series'}
+        preserved = {n.tag: ET.tostring(n) for n in ET.fromstring(old_xml) if n.tag not in ('Series', 'SeriesCompleteness')}
         assert preserved == {n.tag: ET.tostring(n).strip() for n in actual if n.tag in preserved}
         assert actual.findtext('Series') == 'New' and actual.findtext('Publisher') == 'New pub'
         assert actual.find('Summary') is None and ET.fromstring(raw(b)).find('Title') is None
         side = json.loads((folder / 'series.json').read_text(encoding='utf-8-sig'))
         assert side['summary'] == 'Series summary'
-        assert actual.findtext('SeriesCompleteness') == '完整' and side['completeness'] == '完整'
+        assert actual.find('SeriesCompleteness') is None and side['completeness'] == '完整'
         once = digest(a)
         write(job(folder, meta, drafts, seriesOnly=True))
         assert digest(a) == once
@@ -640,8 +660,8 @@ def run(exe, work, live=False):
         marked = dict(meta, completeness='缺正卷')
         write(job(folder, marked, drafts, seriesOnly=True))
         actual = ET.fromstring(raw(a))
-        assert actual.findtext('SeriesCompleteness') == '缺正卷'
-        assert ET.fromstring(raw(b)).findtext('SeriesCompleteness') == '缺正卷'
+        assert actual.find('SeriesCompleteness') is None
+        assert ET.fromstring(raw(b)).find('SeriesCompleteness') is None
         side = json.loads((folder / 'series.json').read_text(encoding='utf-8-sig'))
         assert side['completeness'] == '缺正卷'
         assert scan(folder)['existing']['completeness'] == '缺正卷'

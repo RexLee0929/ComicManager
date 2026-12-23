@@ -3912,6 +3912,21 @@ function diffGrp(text, sub){
     + (sub ? '<span class="gsub">' + esc(sub) + '</span>' : '') + '</td></tr>';
 }
 
+/* 「对比」页与写入前置检查共用同一套差异判断：
+   系列级比 CUR（盘上现有）→ 当前表单 m；单册级比 FILES0（盘上现有）→ 当前 s.files。 */
+function seriesDiffRows(m){
+  return diffRows(FIELD_LABELS.filter(function(p){ return FILE_ONLY.indexOf(p[0]) < 0; }),
+                  CUR || blankMeta(), m || blankMeta());
+}
+function fileDiffRows(s, f, m){
+  const seriesSummary = (m || {}).summary || '';
+  const keepSummary = keepFileSummary(s, f);
+  const summary = keepSummary ? f.summary || '' : seriesSummary;
+  const fields = !keepSummary && seriesSummary ? FILE_DIFF.map(([k, label]) =>
+    [k, k === 'summary' ? '本册简介（沿用系列）' : label]) : FILE_DIFF;
+  return diffRows(fields, FILES0[f.path] || {}, {...f, title: fileTitle(s, f), summary});
+}
+
 /* 一次对比到底：先系列（整组共用），再按序号逐本。
    以前按「当前停在哪一页」二选一，改完系列想核单册得来回切页，
    而且切到单册页就看不见系列改了什么了。 */
@@ -3922,19 +3937,13 @@ function renderDiff(){
   if (!s){ sum.textContent = '先选一个系列。'; body.innerHTML = ''; return; }
 
   /* 系列级：整组共用的字段。每本各自的号 / 标题 / 书号不摆在这一组 —— 它们不会写进系列 */
-  const seriesRows = diffRows(FIELD_LABELS.filter(function(p){ return FILE_ONLY.indexOf(p[0]) < 0; }),
-                              CUR || blankMeta(), META || blankMeta());
+  const seriesRows = seriesDiffRows(META);
 
   /* 单册：逐本比，只摆有改动的那几本。
      18 卷里改了 2 卷，铺 18 个空组只会把真正的改动淹掉。 */
   const books = [];
-  const seriesSummary = (META || {}).summary || '';
   (SERIES_ONLY.has(s.dir) && !RESTORES[s.dir] ? [] : diffOrder(s)).forEach(function(f){
-    const keepSummary = keepFileSummary(s, f);
-    const summary = keepSummary ? f.summary || '' : seriesSummary;
-    const fields = !keepSummary && seriesSummary ? FILE_DIFF.map(([k, label]) =>
-      [k, k === 'summary' ? '本册简介（沿用系列）' : label]) : FILE_DIFF;
-    const rows = diffRows(fields, FILES0[f.path] || {}, {...f, title: fileTitle(s, f), summary});
+    const rows = fileDiffRows(s, f, META);
     if (rows.length) books.push({file: f, rows: rows});
   });
 
@@ -5373,6 +5382,16 @@ function buildJob(s, meta, onlyFile, forceSeriesOnly){
   };
 }
 
+/* 写入前置检查：这次操作真正会落盘的部分有没有改动。
+   files = 这次会写到的册（null 表示不看单册）；withCover = 这次会不会提交缓存封面。
+   返回 {series, files, cover, any}：系列差异项数、有改动的册数、有没有待写封面、是否值得写入。 */
+function pendingSummary(s, m, files, withCover){
+  const series = seriesDiffRows(m).length;
+  const fileCount = (files || []).reduce(function(n, f){ return n + (fileDiffRows(s, f, m).length ? 1 : 0); }, 0);
+  const cover = !!withCover && !!pendingCoverToken(s, m);
+  return {series: series, files: fileCount, cover: cover, any: series > 0 || fileCount > 0 || cover};
+}
+
 /* 三个写入动作共用的第一步：把表单现值收进 META / APPLIED，刷新列表与对比。 */
 function stageForm(){
   const s = SERIES[SEL];
@@ -5398,6 +5417,11 @@ async function applySeriesOnly(){
   if (!m) return;
   const job = buildJob(s, m, null, true);
   if (!job.files.length){ toast('这个系列没有可写入的文件'); return; }
+  /* 仅写系列元数据：只看系列级差异 + 待写封面，单册草稿不算 */
+  if (!pendingSummary(s, m, null, true).any){
+    toast('无需应用：系列元数据没有改动', 2600);
+    return;
+  }
   await writeJobs([job]);
 }
 
@@ -5412,6 +5436,17 @@ async function applySeries(andWrite){
   const idx = FILE >= 0 ? FILE : (s.files.length === 1 ? 0 : -1);
   if (idx < 0){ toast('先在分册里选一册（V01 / SP01）'); return; }
   const f0 = s.files[idx];
+  if (andWrite && !RESTORES[s.dir]){
+    /* 「仅系列」模式下本册也只写系列字段；普通模式写这一册（连同系列字段），不提交缓存封面 */
+    const onlySeries = SERIES_ONLY.has(s.dir);
+    const hasChange = onlySeries
+      ? pendingSummary(s, m, null, true).any
+      : pendingSummary(s, m, [f0], false).any;
+    if (!hasChange){
+      toast('无需应用：' + (onlySeries ? '系列元数据没有改动' : '本册没有改动'), 2600);
+      return;
+    }
+  }
   /* 报一下实际写下去的卷/话：「我以为清了」和「真的清了」差别就在这一句里 */
   toast('已应用 ' + f0.name + '（卷 ' + (f0.volume || '空') + ' / 话 ' + (f0.number || '空') + '）', 2600);
   if (andWrite) await writeJobs([buildJob(s, m, idx)], true);
@@ -5447,19 +5482,35 @@ async function writeGroup(){
   const m = stageForm();
   if (!m) return;
 
+  const armed = WRITE_ARM.dir === s.dir;
+  const job = buildJob(s, m, null);
+  const files = job.files;
+  const n = files.length;
+  if (!n){ disarmWriteAll(); toast('没有可写入的文件'); return; }
+
+  /* 前置检查：真正会落盘的部分（系列字段 / 所有册 / 缓存封面）都没改动就不写。
+     元数据回退是「必须提交的回退」，不做这条拦截。 */
+  if (!RESTORES[s.dir]){
+    const onlySeries = job.seriesOnly;
+    const hasChange = onlySeries
+      ? pendingSummary(s, m, null, true).any
+      : pendingSummary(s, m, s.files, true).any;
+    if (!hasChange){
+      disarmWriteAll();
+      toast('无需应用：' + (onlySeries ? '系列元数据没有改动' : '系列和单册都没有改动'), 2600);
+      return;
+    }
+  }
+
   /* 这一系列已经按过第一下：现在才是真写，先把按钮恢复原样再开跑 */
-  if (WRITE_ARM.dir === s.dir){
+  if (armed){
     disarmWriteAll();
-    await writeJobs([buildJob(s, m, null)]);
+    await writeJobs([job]);
     return;
   }
 
   /* 第一下：只「上膛」。把要写几册、有没有备份、号的情况一次说清，再让用户点第二下 */
   disarmWriteAll();
-  const job = buildJob(s, m, null);
-  const files = job.files;
-  const n = files.length;
-  if (!n){ toast('没有可写入的文件'); return; }
   const withNum = files.filter(f => f.volume || f.number).length;
   const numTxt = withNum === n ? '每一册都带卷/话号'
                : (withNum === 0 ? '全部都是空号' : withNum + ' 册带号、' + (n - withNum) + ' 册是空号');
