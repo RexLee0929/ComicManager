@@ -394,12 +394,34 @@ window.addEventListener('load', () => setTimeout(async () => {
     check(writeRequests.length === 1 && writeRequests[0].jobs.length === 1
       && writeRequests[0].jobs[0].seriesOnly && writeRequests[0].jobs[0].meta.completeness === '正卷和番外都缺',
       'series-only with a real change reaches the write API');
+    await applySeries(true);
+    check(writeRequests.length === 1 && $('toast').textContent.indexOf('无需应用') >= 0,
+      'apply-one ignores series-only changes even on a single-book series');
+    await writeGroup();
+    check(writeRequests.length === 2 && writeRequests[1].jobs.length === 1
+      && writeRequests[1].jobs[0].seriesOnly
+      && writeRequests[1].jobs[0].files.every(f => Object.keys(f).length === 1),
+      'apply-all with only series changes writes series metadata without volume fields');
     editTab('diff');
     check($('diffBody').textContent.includes('收藏完整度') && $('diffBody').textContent.includes('正卷和番外都缺'),
       'diff includes completeness');
     check((await fetchEntry({source:'bangumi', id:'186980'}, true)) === 'ok'
       && META.completeness === '正卷和番外都缺' && $('f_completeness').value === '正卷和番外都缺',
       'scrape preserves manual completeness');
+    // 应用全部只写有单册级改动的册
+    const multi = make('ApplyChanged', 3);
+    disk = [multi];
+    await doScan();
+    const applySet = SERIES[0];
+    applySet.files[1].title = '只改第二册';
+    const beforeWrites = writeRequests.length;
+    await writeGroup();
+    check(writeRequests.length === beforeWrites, 'first apply-all click only arms the button');
+    await writeGroup();
+    const sentJob = writeRequests.length === beforeWrites + 1 ? writeRequests[beforeWrites].jobs[0] : null;
+    check(sentJob && sentJob.files.length === 1 && sentJob.files[0].path === applySet.files[1].path
+      && sentJob.files[0].title === '只改第二册' && sentJob.partial === true,
+      'apply-all writes only the modified volume');
     report.textContent = 'PASS';
   } catch (e) { report.textContent = e.stack || String(e); }
   document.body.appendChild(report);

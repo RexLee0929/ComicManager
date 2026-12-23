@@ -1051,9 +1051,9 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
             <button class="grow" onclick="applySeriesOnly()" id="btnSeriesOnly"
                     title="只写入系列元数据：改 series.json，并把 series.json 里也有的字段同步修改到每一册的 ComicInfo.xml；单册的卷/话/标题/ISBN/链接/简介/日期不动">仅写入系列元数据</button>
             <button class="grow" onclick="applySeries(true)" id="btnApplyOne"
-                    title="只把这一本写进文件（先在分册选一个 V01 / SP01；快捷键 Ctrl+S）。写完留在本册编辑页，不重扫列表">仅应用本册</button>
+                    title="只把这一册自己的改动写进文件（先在分册选一个 V01 / SP01；快捷键 Ctrl+S）；系列字段改动请用「仅写入系列元数据」；本册没有改动则不会写入">仅应用本册</button>
             <button class="grow primary" onclick="writeGroup()" id="btnWriteGroup"
-                    title="把这一系列所有册（含各册单独改过的号 / 标题 / 书号 / 链接）一起写进文件">应用全部</button>
+                    title="只把有改动的单册写进文件（未改动的册不开包、不重写），系列元数据与待写封面一并提交">应用全部</button>
           </div>
         </div>
 
@@ -5437,13 +5437,15 @@ async function applySeries(andWrite){
   if (idx < 0){ toast('先在分册里选一册（V01 / SP01）'); return; }
   const f0 = s.files[idx];
   if (andWrite && !RESTORES[s.dir]){
-    /* 「仅系列」模式下本册也只写系列字段；普通模式写这一册（连同系列字段），不提交缓存封面 */
+    /* 普通模式只看这一册自己的字段差异：只改了系列级字段（如完整度 / 原名）时，
+       这里不该写任何一本 —— 系列字段归「仅写入系列元数据」。
+       「仅系列」模式下本册实际只写系列字段，才按系列差异判断。 */
     const onlySeries = SERIES_ONLY.has(s.dir);
     const hasChange = onlySeries
       ? pendingSummary(s, m, null, true).any
-      : pendingSummary(s, m, [f0], false).any;
+      : fileDiffRows(s, f0, m).length > 0;
     if (!hasChange){
-      toast('无需应用：' + (onlySeries ? '系列元数据没有改动' : '本册没有改动'), 2600);
+      toast('无需应用：' + (onlySeries ? '系列元数据没有改动' : '本册没有改动（系列字段请用「仅写入系列元数据」）'), 3200);
       return;
     }
   }
@@ -5452,7 +5454,8 @@ async function applySeries(andWrite){
   if (andWrite) await writeJobs([buildJob(s, m, idx)], true);
 }
 
-/* 应用全部：把这一系列每一册自己的号 / 标题 / 书号 / 链接一起写下去。
+/* 应用全部：只把有单册级改动的册（号 / 标题 / 书号 / 链接 / 简介 / 日期）写下去，
+   未改动的册不动；系列级改动与待写封面一并提交，若一册都没改则只走系列元数据写入。
    各册单独改过的值都留在 s.files 里（切册时 readForm 已经收进去了），
    所以停在某一册上也可以直接点这里 —— 不用先退回「整册」。
 
@@ -5466,7 +5469,7 @@ function armWriteAll(n, on){
   b.classList.toggle('armed', !!on);
   b.textContent = on ? ('再点一次写入 ' + n + ' 册') : '应用全部';
   b.title = on ? '再点一次就真的写入；切换系列、重新扫描或 8 秒后自动取消'
-               : '把这一系列所有册（含各册单独改过的号 / 标题 / 书号 / 链接）一起写进文件';
+               : '只把有改动的单册（各册单独改过的号 / 标题 / 书号 / 链接）写进文件，未改动的册不动';
 }
 
 function disarmWriteAll(){
@@ -5484,21 +5487,34 @@ async function writeGroup(){
 
   const armed = WRITE_ARM.dir === s.dir;
   const job = buildJob(s, m, null);
-  const files = job.files;
-  const n = files.length;
-  if (!n){ disarmWriteAll(); toast('没有可写入的文件'); return; }
+  if (!job.files.length){ disarmWriteAll(); toast('没有可写入的文件'); return; }
 
-  /* 前置检查：真正会落盘的部分（系列字段 / 所有册 / 缓存封面）都没改动就不写。
-     元数据回退是「必须提交的回退」，不做这条拦截。 */
+  /* 前置检查与范围收窄：
+     - 仅系列模式 / 元数据回退：保持原逻辑；
+     - 普通模式：应用全部只写「有单册级改动的册」，未改动的册不写；
+       一册都没改但有系列级改动或待写封面时，按「仅写入系列元数据」处理。 */
   if (!RESTORES[s.dir]){
-    const onlySeries = job.seriesOnly;
-    const hasChange = onlySeries
-      ? pendingSummary(s, m, null, true).any
-      : pendingSummary(s, m, s.files, true).any;
-    if (!hasChange){
-      disarmWriteAll();
-      toast('无需应用：' + (onlySeries ? '系列元数据没有改动' : '系列和单册都没有改动'), 2600);
-      return;
+    if (job.seriesOnly){
+      if (!pendingSummary(s, m, null, true).any){
+        disarmWriteAll();
+        toast('无需应用：系列元数据没有改动', 2600);
+        return;
+      }
+    } else {
+      const changed = s.files.filter(f => fileDiffRows(s, f, m).length > 0);
+      if (!changed.length){
+        if (!pendingSummary(s, m, null, true).any){
+          disarmWriteAll();
+          toast('无需应用：没有改动', 2600);
+          return;
+        }
+        disarmWriteAll();
+        await writeJobs([buildJob(s, m, null, true)]);
+        return;
+      }
+      const keep = new Set(changed.map(f => f.path));
+      job.files = job.files.filter(f => keep.has(f.path));
+      job.partial = s.files.length > 1 && job.files.length < s.files.length;
     }
   }
 
@@ -5511,16 +5527,21 @@ async function writeGroup(){
 
   /* 第一下：只「上膛」。把要写几册、有没有备份、号的情况一次说清，再让用户点第二下 */
   disarmWriteAll();
+  const files = job.files;
+  const n = files.length;
+  const total = s.files.length;
   const withNum = files.filter(f => f.volume || f.number).length;
   const numTxt = withNum === n ? '每一册都带卷/话号'
                : (withNum === 0 ? '全部都是空号' : withNum + ' 册带号、' + (n - withNum) + ' 册是空号');
+  const restTxt = (!RESTORES[s.dir] && !job.seriesOnly && n < total)
+    ? '，其余 ' + (total - n) + ' 册无改动不写入' : '';
   const backup = $('stBackup').checked ? '先存 .bak' : '未开备份';
 
   WRITE_ARM.dir = s.dir;
   WRITE_ARM.timer = setTimeout(function(){ disarmWriteAll(); }, 8000);
   armWriteAll(n, true);
-  toast('确认写入「' + (m.series || s.name) + '」共 ' + n + ' 册（' + (job.seriesOnly ? '仅系列字段' : numTxt) + '，' + backup
-        + '）？再点一次按钮生效', 4200);
+  toast('确认写入「' + (m.series || s.name) + '」共 ' + n + ' 册（' + (job.seriesOnly ? '仅系列字段' : numTxt) + restTxt
+        + '，' + backup + '）？再点一次按钮生效', 4200);
 }
 
 async function writeAll(){
