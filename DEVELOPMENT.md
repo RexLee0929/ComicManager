@@ -32,7 +32,7 @@ python tools/build.py --clean    # 先清 bin/obj 再编译
 - 三个页面都在同一个 `index.html` 里（`section.page#pg-home|pg-convert|pg-scrape`），靠 `go(page)` 切显示、不重新加载；加页面要同时改 `AppMenu.Build()` 的「页面」组与 `AppMenu` 里的 `page:*` 命令
 - 加界面开关时三处一起改：`Web/index.html` 的控件 + `getCfg()` + `loadCfg()`，`Api.cs` 的 `DefaultConfig()` 加默认值，`Core.cs` 里用 `GetBool` / `GetStr` 读（`t2s_label` 就是一个例子：控制括号里的原卷标签要不要跟着繁转简）
 - 版本号只改 `src/version.props`，主程序和安装器都导入它；安装器文件名（`ComicManager-<版本>-setup.exe`）跟着自动变
-- 刮削侧加字段：`Metadata` 加属性 → 表单 `index.html` 加输入 → `Scrape.MetaFromJson` / `MetaToJson` 补映射 → `ComicInfo.Render` 加 `Tag(...)`。少一环就会出现「界面上填了但没写进 XML」
+- 刮削侧加字段：`Metadata` 加属性 → 表单 `index.html` 加输入 → `Scrape.MetaFromJson` / `MetaToJson` 补映射 → `ComicInfo.Render` 加 `Tag(...)`。少一环就会出现「界面上填了但没写进 XML」（只存 `series.json` 的字段如收藏完整度是例外，见刮削链路）
 
 **README.md 和 LICENSE 会被编进安装器**（`src/installer/Installer.csproj` 里的 `EmbeddedResource`），装完写到安装目录，完成页可以打开。所以改完 README 要重新编译安装器，否则新编出来的安装包带的还是旧文案。也因为这个，README 要能脱离 GitHub 单独读懂，别放相对路径的图片。
 
@@ -118,8 +118,10 @@ MetaWriter.Write   按档位渲染 ComicInfo，只替换包内 XML；附带 .bak
 - **日期只从可信来源取**：`SetDate` 解析 `YYYY-MM-DD` / `YYYY/MM/DD` / `YYYY年M月D日` 三段，年空时整组不写；KMOE 的「最後出版」一律不读，`Core.BuildComicInfo` 里也不再拿 EPUB 的 `dc:date`（压制站制作日期）当出版年。
 - **写入后重扫**：`SC_WRITE` 记录本次受理的写入，轮询到完成后按路径清理草稿快照再 `doScan(true, true, dirs)` 只重扫受影响的系列目录；对比基线 `FILE_KEYS` 必须覆盖所有会写的字段（含 year / month / day），否则写完会凭空显示差异。
 - **只写入系列元数据**：job 带 `seriesOnly`，只写 `series.json` 并用 `SeriesFields` 把共有的系列字段同步进各册 `ComicInfo.xml`；不碰单册字段，也不触发外部 id 反查。
+- **收藏完整度只存 `series.json`**：`completeness` 在 Kavita Custom 与 Mylar 两种侧车里都写，不写进 `ComicInfo.xml`；`Metadata.NormalizeCompleteness` 把空值与旧称呼归一为「完整」。抓取、自动刮削、多卷合一通过前端 `LOCAL_KEYS` 保留它，回退也保留表单现值；`MergeSeriesXml` 会顺手清掉旧包残留的 `SeriesCompleteness` 标签。
+- **写入前置检查与按册收窄**：对比页与三个写入按钮共用 `seriesDiffRows` / `fileDiffRows`；`pendingSummary` 判断本次是否真有落盘内容（无改动时拦截并不发请求）。`应用全部` 按 `SERIES_XML_KEYS` 区分两种情况：只有单册改动时只写改动册（`partial`）；系列 XML 字段也有改动时，未改动的册以 `ScrapeWriteFile.SeriesOnly` 交给后端走 `MergeSeriesXml` 只合并系列字段；没有单册改动但有系列改动或待写封面时降级为仅系列写入。
 - **封面先缓存后落盘**：`/api/scrape/fetch-cover` 只把图下载到 `%TEMP%/ComicManager/CoverCache` 并返回 token（`/api/cover?cache=` 预览）；前端把 token 放在 `COVER_PENDING` 与 job 的 `coverCache` 里，`WriteSeriesAssets` 只在「仅写入系列元数据」或「应用全部」时写 `cover.jpg`。`series.json` 的 `coverUrl*` 字段由 `SeriesJson` 读写。
-- **局部重扫与并发**：`Scrape.Scan(..., onlyDirs)` 支持只扫指定系列目录，写完由 `doScan(true, true, dirs)` 触发；`partial` 与 `seriesOnly` 跳过外部 id 反查，写入线程数按任务数截断。
+- **局部重扫与并发**：`Scrape.Scan(..., onlyDirs)` 支持只扫指定系列目录，写完由 `doScan(true, true, dirs)` 触发；`partial` 与 `seriesOnly` 跳过外部 id 反查；写入线程数只保底为 1、不设上限，实际线程数不超过本次写入的系列数。
 - **标题候选不直接落表单**：`TITLE_PREVIEW` 只在抓取本册后存于前端，标题框下方以 `.tprev` 浮层显示，点「替换标题」才写进草稿；单册链接框的多条链接由 `FetchBangumiVolumeLink` 逐条拆出 Bangumi `/subject/数字`。
 - **简介分两级**：系列简介只存 `series.json`（Custom 档的 `summary` / `description_text`），单册简介存包内 `ComicInfo.xml` 的 `<Summary>`；`ReadExternalIds` 读侧车时把系列简介读进 `m.Summary`，没写简介的 Custom 侧车按空处理。`buildJob` 用 `keepFileSummary` 判断这一册是否发自己的简介并带 `summaryOverride`：手动编辑 / 清空、回退、或已有简介才发自己的；否则发空让写入端沿用系列简介；`previewOne` 要带 `seriesMeta`，整组预览的 `series.json` 才不会被单册简介污染。
 - **刮削日志分组**：`Scrape.Log` 给每条记录递增 `seq`；前端统一走 `/api/log` 的 `lines`（`类别\t文本`），后端 `LogReport` 按 系列 / 命中 / 未命中 / 跳过 / 获取 / 补充 / 替换 / 单册 / 提示 的固定次序补 `[类别]` 前缀写入。`Scrape.StartWrite` 不再 `Logs.Clear()`（自动写入不能清掉刮削阶段的日志）；日志栏「清空」只是前端把 `SC_LOG_HIDDEN_THROUGH` 设到当前最大 `seq`，不删后台记录，轮询按 `seq` 判断增量。
