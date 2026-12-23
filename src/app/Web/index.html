@@ -1365,7 +1365,7 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
                   <option value="2000">2000 宽</option>
                 </select></div>
               <div class="fld"><label>写入并发</label>
-                <input type="number" id="stThreads" min="1" max="8" title="同时写入的系列数"></div>
+                <input type="number" id="stThreads" min="1" title="同时写入的系列数（无上限，实际线程数不超过本次写入的系列数）"></div>
             </div>
           </div>
         </section>
@@ -3927,6 +3927,23 @@ function fileDiffRows(s, f, m){
   return diffRows(fields, FILES0[f.path] || {}, {...f, title: fileTitle(s, f), summary});
 }
 
+/* 会被同步进每册 ComicInfo.xml 的系列级字段（与后端 MetaWriter.SeriesFields 对齐）。
+   像简介 / 年份 / 收藏完整度 / 封面链接这些只写 series.json 的不在其中。
+   「应用全部」靠它判断：只有这类字段变了，才需要把未改动的册也做一次「仅系列字段」合并。 */
+const SERIES_XML_KEYS = [
+  'series','seriesSort','localizedSeries','seriesChinese','seriesOriginal','seriesEnglish','seriesRomaji',
+  'count','alternateSeries','writer','penciller','inker','colorist','letterer','coverArtist','editor',
+  'translator','publisher','imprint','region','status','genre','tags','web','seriesGroup',
+  'storyArc','storyArcNumber','manga','notes',
+  'characters','teams','locations','language','ageRating','multiVolume','locked',
+  'aniListId','bangumiId','mangaUpdatesId','mangaUpdatesSlug','mangaDexId','kxxId','kmoeName','malId',
+  'mangaBakaId','hardcoverId','comicVineId','metronId','comicBookRoundupId'
+];
+function seriesXmlChanged(m){
+  const old = CUR || blankMeta(), nw = m || blankMeta();
+  return SERIES_XML_KEYS.some(function(k){ return !sameVal(old[k], nw[k]); });
+}
+
 /* 一次对比到底：先系列（整组共用），再按序号逐本。
    以前按「当前停在哪一页」二选一，改完系列想核单册得来回切页，
    而且切到单册页就看不见系列改了什么了。 */
@@ -5493,6 +5510,7 @@ async function writeGroup(){
      - 仅系列模式 / 元数据回退：保持原逻辑；
      - 普通模式：应用全部只写「有单册级改动的册」，未改动的册不写；
        一册都没改但有系列级改动或待写封面时，按「仅写入系列元数据」处理。 */
+  let volumeCount = job.files.length, seriesSyncCount = 0;
   if (!RESTORES[s.dir]){
     if (job.seriesOnly){
       if (!pendingSummary(s, m, null, true).any){
@@ -5513,8 +5531,16 @@ async function writeGroup(){
         return;
       }
       const keep = new Set(changed.map(f => f.path));
-      job.files = job.files.filter(f => keep.has(f.path));
-      job.partial = s.files.length > 1 && job.files.length < s.files.length;
+      if (seriesXmlChanged(m)){
+        /* 系列字段也改了：改过的册整册写入，未改动的册只把系列字段合并进原 XML，
+           保留各册自己的卷/话/标题/ISBN/链接/日期，不会整本重写 */
+        job.files = job.files.map(f => keep.has(f.path) ? f : {path: f.path, seriesOnly: true});
+        seriesSyncCount = job.files.length - changed.length;
+      } else {
+        job.files = job.files.filter(f => keep.has(f.path));
+      }
+      job.partial = s.files.length > 1 && changed.length < s.files.length;
+      volumeCount = changed.length;
     }
   }
 
@@ -5528,13 +5554,17 @@ async function writeGroup(){
   /* 第一下：只「上膛」。把要写几册、有没有备份、号的情况一次说清，再让用户点第二下 */
   disarmWriteAll();
   const files = job.files;
-  const n = files.length;
+  const volumeFiles = files.filter(f => !f.seriesOnly);
+  const n = volumeCount;
   const total = s.files.length;
-  const withNum = files.filter(f => f.volume || f.number).length;
+  const withNum = volumeFiles.filter(f => f.volume || f.number).length;
   const numTxt = withNum === n ? '每一册都带卷/话号'
                : (withNum === 0 ? '全部都是空号' : withNum + ' 册带号、' + (n - withNum) + ' 册是空号');
   const restTxt = (!RESTORES[s.dir] && !job.seriesOnly && n < total)
-    ? '，其余 ' + (total - n) + ' 册无改动不写入' : '';
+    ? (seriesSyncCount > 0
+        ? '，其余 ' + (total - n) + ' 册仅同步系列字段'
+        : '，其余 ' + (total - n) + ' 册无改动不写入')
+    : '';
   const backup = $('stBackup').checked ? '先存 .bak' : '未开备份';
 
   WRITE_ARM.dir = s.dir;

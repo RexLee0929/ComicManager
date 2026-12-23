@@ -123,6 +123,8 @@ namespace ComicManager
     {
         public string Path, Volume, Number, Title, Format, Gtin, Web, Summary, Year, Month, Day;
         public bool DateOverride, SummaryOverride, Manual;
+        /// <summary>这一册只把系列级字段合并进原有 XML（不写卷/话/标题等单册字段）：「应用全部」里没有改动的册。</summary>
+        public bool SeriesOnly;
 
         public void ApplyTo(Metadata m, bool restore)
         {
@@ -857,7 +859,7 @@ namespace ComicManager
             {
                 if (!Directory.Exists(job.Dir)) throw new Exception("系列目录不存在");
 
-                int changed = 0, skipped = 0, failed = 0;
+                int changed = 0, skipped = 0, failed = 0, synced = 0;
                 var stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");   // 这一次刮削写入的时间
 
                 // 外部 id 自动补齐（2.1.3）：写这个系列之前先反查一次 AniList / MangaBaka，
@@ -891,6 +893,8 @@ namespace ComicManager
 
                 foreach (var f in job.Files)
                 {
+                    // 整个任务仅系列字段，或这一册只同步系列字段：走 MergeSeriesXml，不碰单册自己的字段
+                    bool seriesFile = job.SeriesOnly || f.SeriesOnly;
                     var m = job.Meta.Clone();
                     f.ApplyTo(m, job.Restore);
 
@@ -914,7 +918,7 @@ namespace ComicManager
                     /* 「已刮削」的凭据：第一次写这个文件时打上时间戳，之后一直沿用。
                        不能每次写入都刷新时间 —— 那样每次「应用」都会因为时间戳不同
                        判定为「内容有变」，把每个包重新打包一遍（几十 MB 的书很贵）。 */
-                    if (!job.Restore && !job.SeriesOnly) m.ScrapedAt = hadStamp.Trim().Length > 0 ? hadStamp.Trim() : stamp;
+                    if (!job.Restore && !seriesFile) m.ScrapedAt = hadStamp.Trim().Length > 0 ? hadStamp.Trim() : stamp;
 
                     // 用户明确发满了 7 段 → 这一段发的就是最终值，缺号互补必须关掉。
                     // 否则「清空话、留着卷」会被互补抄回来，渲染和磁盘一模一样 → 判定未变化 → 不写盘。
@@ -937,14 +941,14 @@ namespace ComicManager
                         oneOpt.Meta.ManualEdit = true;
                     }
 
-                    var r = MetaWriter.WriteCbz(f.Path, job.SeriesOnly ? job.Meta : m, oneOpt, pages, job.SeriesOnly);
+                    var r = MetaWriter.WriteCbz(f.Path, seriesFile ? job.Meta : m, oneOpt, pages, seriesFile);
                     // 每本一行：把「实际写进去的卷 / 话」摊在日志里。
                     // 界面上看不出来到底发了什么，只报「成功 N 本」时，
                     // 清空号没清掉根本无从判断是没发出去还是没写进去。
                     var shown = Path.GetFileName(r.File);
                     var volTxt = string.IsNullOrEmpty(m.Volume) ? "(空)" : m.Volume;
                     var numTxt = string.IsNullOrEmpty(m.Number) ? "(空)" : m.Number;
-                    var tail = job.SeriesOnly ? "　仅系列字段" : "　卷 " + volTxt + "　话 " + numTxt;
+                    var tail = seriesFile ? "　仅系列字段" : "　卷 " + volTxt + "　话 " + numTxt;
                     if (r.Err != null)
                     {
                         failed++;
@@ -953,14 +957,15 @@ namespace ComicManager
                     else if (r.Skipped)
                     {
                         skipped++;
-                        // 仅系列元数据：没变的册不再逐本刷「跳过」，汇总里带一句数量就够了
-                        if (!job.SeriesOnly) Log(shown + tail + "　跳过（文件里已经是这样）", "i");
+                        // 仅系列元数据 / 只同步系列字段：没变的册不再逐本刷「跳过」，汇总里带一句数量就够了
+                        if (!job.SeriesOnly && !f.SeriesOnly) Log(shown + tail + "　跳过（文件里已经是这样）", "i");
                     }
                     else
                     {
                         changed++;
-                        // 仅系列元数据：逐本明细不刷屏，汇总行里给出更新数量
-                        if (!job.SeriesOnly) Log(shown + tail, "i");
+                        if (f.SeriesOnly && !job.SeriesOnly) synced++;
+                        // 只同步系列字段的册不逐本刷行，汇总里报告数量；真正改了单册字段的册照旧逐本一行
+                        if (!job.SeriesOnly && !f.SeriesOnly) Log(shown + tail, "i");
                     }
                 }
 
@@ -995,7 +1000,9 @@ namespace ComicManager
                 }
                 else
                 {
-                    Log("写入 " + name + "：" + changed + " 本", "i");
+                    var bits = "写入 " + name + "：" + (changed - synced) + " 本";
+                    if (synced > 0) bits += "，系列字段同步 " + synced + " 本";
+                    Log(bits, "i");
                 }
             }
             catch (Exception ex)

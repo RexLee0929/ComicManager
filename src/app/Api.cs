@@ -1763,7 +1763,8 @@ namespace ComicManager
                                             Year = Core.GetStr(fd, "year", "").Trim(), Month = Core.GetStr(fd, "month", "").Trim(),
                                             Day = Core.GetStr(fd, "day", "").Trim(),
                                             DateOverride = Core.GetBool(fd, "dateOverride", false),
-                                            Manual = Core.GetBool(fd, "manual", false)
+                                            Manual = Core.GetBool(fd, "manual", false),
+                                            SeriesOnly = Core.GetBool(fd, "seriesOnly", false)
                                         });
                                     }
                                 }
@@ -1778,7 +1779,8 @@ namespace ComicManager
                         }
 
                         if (jobs.Count == 0) return new Dictionary<string, object> { { "err", "没有可写入的系列" } };
-                        int threads = Math.Max(1, Math.Min(8, Core.GetInt(data, "threads", 3)));
+                        // 写入并发只保底为 1，不设上限（真正启动的线程数会被系列数夹住，见 Scrape.RunWrite）
+                        int threads = Math.Max(1, Core.GetInt(data, "threads", 3));
                         lock (StartGate)
                         {
                             if (ArchiveTaskRunning()) return new Dictionary<string, object> { { "err", "已有转换或刮削写入任务在跑" } };

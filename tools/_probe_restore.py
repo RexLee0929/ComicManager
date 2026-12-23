@@ -422,6 +422,21 @@ window.addEventListener('load', () => setTimeout(async () => {
     check(sentJob && sentJob.files.length === 1 && sentJob.files[0].path === applySet.files[1].path
       && sentJob.files[0].title === '只改第二册' && sentJob.partial === true,
       'apply-all writes only the modified volume');
+    // 系列字段 + 两册标题同时改：改过的册整册写入，未改动的册带 seriesOnly 只同步系列字段
+    await doScan();
+    const mixSet = SERIES[0];
+    $('f_publisher').value = 'NewPub';
+    mixSet.files[1].title = '改二';
+    mixSet.files[2].title = '改三';
+    const mixAt = writeRequests.length;
+    await writeGroup();
+    await writeGroup();
+    const mixJob = writeRequests.length === mixAt + 1 ? writeRequests[mixAt].jobs[0] : null;
+    check(mixJob && mixJob.files.length === 3 && mixJob.partial === true && mixJob.meta.publisher === 'NewPub'
+      && mixJob.files[0].seriesOnly === true && !('title' in mixJob.files[0])
+      && mixJob.files[1].title === '改二' && !mixJob.files[1].seriesOnly
+      && mixJob.files[2].title === '改三' && !mixJob.files[2].seriesOnly,
+      'apply-all syncs series fields to untouched volumes via seriesOnly while writing changed volumes');
     report.textContent = 'PASS';
   } catch (e) { report.textContent = e.stack || String(e); }
   document.body.appendChild(report);
@@ -661,7 +676,8 @@ def run(exe, work, live=False):
         a, b = folder / 'a.cbz', folder / 'b.cbz'
         bundle(a, old_xml)
         bundle(b)
-        meta = dict(series='New', summary='Series summary', year='2020', publisher='New pub')
+        meta = dict(series='New', summary='Series summary', year='2020', publisher='New pub',
+                    storyArc='Arc', storyArcNumber='2', manga='Yes', notes='Read me')
         drafts = [file(a, volume='19', summary='Never written'), file(b, title='Never written')]
         p = call('scrape/preview', dict(meta=meta, filePath=str(a), seriesOnly=True, skipNumber=True))
         assert 'xml' in p, p
@@ -671,6 +687,8 @@ def run(exe, work, live=False):
         preserved = {n.tag: ET.tostring(n) for n in ET.fromstring(old_xml) if n.tag not in ('Series', 'SeriesCompleteness')}
         assert preserved == {n.tag: ET.tostring(n).strip() for n in actual if n.tag in preserved}
         assert actual.findtext('Series') == 'New' and actual.findtext('Publisher') == 'New pub'
+        assert actual.findtext('StoryArc') == 'Arc' and actual.findtext('StoryArcNumber') == '2'
+        assert actual.findtext('Manga') == 'Yes' and 'Read me' in (actual.findtext('Notes') or '')
         assert actual.find('Summary') is None and ET.fromstring(raw(b)).find('Title') is None
         side = json.loads((folder / 'series.json').read_text(encoding='utf-8-sig'))
         assert side['summary'] == 'Series summary'
@@ -687,7 +705,26 @@ def run(exe, work, live=False):
         side = json.loads((folder / 'series.json').read_text(encoding='utf-8-sig'))
         assert side['completeness'] == '缺正卷'
         assert scan(folder)['existing']['completeness'] == '缺正卷'
-        print('PASS: series-only preview/write, XML/JSON, completeness persistence and rescan')
+        mixed = work / 'mixed-apply'
+        ma, mb, mc = mixed / 'a.cbz', mixed / 'b.cbz', mixed / 'c.cbz'
+        for pth, name in ((ma, 'A'), (mb, 'B'), (mc, 'C')):
+            bundle(pth, f'<ComicInfo><Series>Old</Series><Title>{name}</Title><Volume>1</Volume><Number>1</Number></ComicInfo>')
+        mmeta = dict(series='NewSeries', publisher='NewPub', summary='Mixed', year='2020')
+        mfiles = [
+            dict(path=str(ma), seriesOnly=True),
+            file(mb, volume='2', number='2', title='Changed', format='', gtin='', web=''),
+            dict(path=str(mc), seriesOnly=True),
+        ]
+        write(job(mixed, mmeta, mfiles, partial=True))
+        ra, rb, rc = (ET.fromstring(raw(x)) for x in (ma, mb, mc))
+        assert ra.findtext('Series') == 'NewSeries' and ra.findtext('Publisher') == 'NewPub' \
+            and ra.findtext('Title') == 'A' and ra.findtext('Volume') == '1', ET.tostring(ra)
+        assert rb.findtext('Series') == 'NewSeries' and rb.findtext('Title') == 'Changed', ET.tostring(rb)
+        assert rc.findtext('Series') == 'NewSeries' and rc.findtext('Publisher') == 'NewPub' \
+            and rc.findtext('Title') == 'C', ET.tostring(rc)
+        mside = json.loads((mixed / 'series.json').read_text(encoding='utf-8-sig'))
+        assert mside['summary'] == 'Mixed' and mside['publisher'] == 'NewPub', mside
+        print('PASS: series-only preview/write, XML/JSON, completeness persistence, mixed apply and rescan')
         check_rename_sequence(call, work / 'rename-sequence')
         report = ['系列\t示例', '替换\tKMOE：简介', '单册\tBangumi：简介 2 条', '获取\tBangumi：作者',
                   '未命中\tMangaDex：相似度不足', '命中\tBangumi #6133', '补充\tMangaUpdates：阅读方向']
