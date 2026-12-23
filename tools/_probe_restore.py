@@ -355,6 +355,31 @@ window.addEventListener('load', () => setTimeout(async () => {
     fillRenPickers(); $('renPickFile').value = '1'; renderRenTokens();
     const seqRow = Array.from($('renTokBody').rows).find(r => r.cells[0].textContent === '{seq}');
     check(seqRow && seqRow.cells[1].textContent === '07' && $('renTplResult').textContent.includes('SP07.cbz'), 'settings show seq and the live filename for the selected special');
+    // 收藏完整度：默认值、表单位置、缺失列表标签、对比与写入载荷
+    const comp = make('Completeness', 1);
+    comp.existing.completeness = '缺正卷';
+    disk = [make('Complete', 1), comp];
+    await doScan();
+    selectSeries(0);
+    check($('f_completeness').value === '完整', 'completeness defaults to 完整');
+    check(!$('seriesList').querySelectorAll('.srow')[0].querySelector('.pill.miss'), 'complete series has no missing badge');
+    check($('f_language').compareDocumentPosition($('f_completeness')) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'completeness field follows language');
+    selectSeries(1);
+    check($('f_completeness').value === '缺正卷', 'completeness loaded from metadata');
+    check([...$('seriesList').querySelectorAll('.pill.miss')].some(e => e.textContent === '缺正卷'),
+      'missing completeness shown as list badge');
+    $('f_completeness').value = '正卷和番外都缺';
+    $('f_completeness').dispatchEvent(new Event('change', {bubbles:true}));
+    check(readForm().completeness === '正卷和番外都缺', 'changing completeness updates metadata');
+    check(buildJob(SERIES[1], readForm(), null).meta.completeness === '正卷和番外都缺',
+      'write job carries completeness');
+    editTab('diff');
+    check($('diffBody').textContent.includes('收藏完整度') && $('diffBody').textContent.includes('正卷和番外都缺'),
+      'diff includes completeness');
+    check((await fetchEntry({source:'bangumi', id:'186980'}, true)) === 'ok'
+      && META.completeness === '正卷和番外都缺' && $('f_completeness').value === '正卷和番外都缺',
+      'scrape preserves manual completeness');
     report.textContent = 'PASS';
   } catch (e) { report.textContent = e.stack || String(e); }
   document.body.appendChild(report);
@@ -605,11 +630,22 @@ def run(exe, work, live=False):
         assert preserved == {n.tag: ET.tostring(n).strip() for n in actual if n.tag in preserved}
         assert actual.findtext('Series') == 'New' and actual.findtext('Publisher') == 'New pub'
         assert actual.find('Summary') is None and ET.fromstring(raw(b)).find('Title') is None
-        assert json.loads((folder / 'series.json').read_text(encoding='utf-8-sig'))['summary'] == 'Series summary'
+        side = json.loads((folder / 'series.json').read_text(encoding='utf-8-sig'))
+        assert side['summary'] == 'Series summary'
+        assert actual.findtext('SeriesCompleteness') == '完整' and side['completeness'] == '完整'
         once = digest(a)
         write(job(folder, meta, drafts, seriesOnly=True))
         assert digest(a) == once
-        print('PASS: series-only preview/write, XML/JSON, no single-volume fallback or normalization')
+        assert scan(folder)['existing']['completeness'] == '完整'
+        marked = dict(meta, completeness='缺正卷')
+        write(job(folder, marked, drafts, seriesOnly=True))
+        actual = ET.fromstring(raw(a))
+        assert actual.findtext('SeriesCompleteness') == '缺正卷'
+        assert ET.fromstring(raw(b)).findtext('SeriesCompleteness') == '缺正卷'
+        side = json.loads((folder / 'series.json').read_text(encoding='utf-8-sig'))
+        assert side['completeness'] == '缺正卷'
+        assert scan(folder)['existing']['completeness'] == '缺正卷'
+        print('PASS: series-only preview/write, XML/JSON, completeness persistence and rescan')
         check_rename_sequence(call, work / 'rename-sequence')
         report = ['系列\t示例', '替换\tKMOE：简介', '单册\tBangumi：简介 2 条', '获取\tBangumi：作者',
                   '未命中\tMangaDex：相似度不足', '命中\tBangumi #6133', '补充\tMangaUpdates：阅读方向']

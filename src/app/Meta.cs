@@ -58,6 +58,8 @@ namespace ComicManager
         // 出处与进度（ComicInfo 没有标准字段，写成自定义标签，服务器会忽略未知标签）
         public string Region = "";            // 地区：国家的中文名，如「日本」「中国台湾」
         public string Status = "";            // 更新状态：连载中 / 已完结
+        /// <summary>收藏完整度（手动标记，只用于本地统计，不从来源覆盖）：完整 / 缺正卷 / 缺番外 / 正卷和番外都缺。</summary>
+        public string Completeness = "";
 
         // 人物
         public string Writer = "", Penciller = "", Inker = "", Colorist = "",
@@ -265,10 +267,29 @@ namespace ComicManager
                 Imprint = "";
         }
 
-        /// <summary>
-        /// 「未知 / 不明 / N/A」这类占位词。来源站缺这一项时常直接这么写，
-        /// 写进文件在服务器上显示的也是「未知」，跟留空一样没用 —— 还会把下次真抓到的值挡住。
-        /// </summary>
+        // 收藏完整度的标准值（手动标记，不从来源覆盖）。
+        public const string CompletenessFull = "完整";
+        public const string CompletenessMissingMain = "缺正卷";
+        public const string CompletenessMissingExtras = "缺番外";
+        public const string CompletenessMissingBoth = "正卷和番外都缺";
+
+        /// <summary>收藏完整度的标准值：空值与旧称呼归一为「完整」，未知写法原样保留。</summary>
+        public static string NormalizeCompleteness(string v)
+        {
+            var t = (v ?? "").Trim();
+            if (t.Length == 0) return CompletenessFull;
+            switch (t)
+            {
+                case "完整": case "不缺少": case "不缺": case "齐全": case "已收齐": case "无缺失":
+                    return CompletenessFull;
+                case "缺正卷": case "缺正卷（缺册）": return CompletenessMissingMain;
+                case "缺番外": return CompletenessMissingExtras;
+                case "正卷和番外都缺": case "正卷番外都缺": case "正卷、番外都缺": case "都缺":
+                    return CompletenessMissingBoth;
+            }
+            return t;
+        }
+
         /// <summary>布尔型标记的读法：true / 1 / yes / on / 是 都算开，其余（含空串）算关。</summary>
         public static bool IsOn(string v)
         {
@@ -276,6 +297,10 @@ namespace ComicManager
             return t == "true" || t == "1" || t == "yes" || t == "on" || t == "是";
         }
 
+        /// <summary>
+        /// 「未知 / 不明 / N/A」这类占位词。来源站缺这一项时常直接这么写，
+        /// 写进文件在服务器上显示的也是「未知」，跟留空一样没用 —— 还会把下次真抓到的值挡住。
+        /// </summary>
         public static bool IsPlaceholderValue(string v)
         {
             var t = (v ?? "").Trim();
@@ -660,6 +685,8 @@ namespace ComicManager
             // 不认识的标签，所以写出去不影响入库；本程序回读时能拿回来。
             Tag(sb, "Region", data.Region);
             Tag(sb, "Status", data.Status);
+            // 收藏完整度：系列级自定义标签，Kavita / Komga 忽略未知标签，本程序回读时恢复
+            Tag(sb, "SeriesCompleteness", Metadata.NormalizeCompleteness(data.Completeness));
             Tag(sb, "Genre", data.Genre);
             Tag(sb, "Tags", data.Tags);
             Tag(sb, "Web", BuildWeb(data, opt.WebSep));
@@ -1398,6 +1425,7 @@ namespace ComicManager
                     case "Imprint": m.Imprint = Metadata.IsPlaceholderValue(v) ? "" : v; break;
                     case "Region": m.Region = v; break;
                     case "Status": m.Status = v; break;
+                    case "SeriesCompleteness": m.Completeness = Metadata.NormalizeCompleteness(v); break;
                     case "Writer": m.Writer = v; break;
                     case "Penciller": m.Penciller = v; break;
                     case "Inker": m.Inker = v; break;
@@ -1537,6 +1565,7 @@ namespace ComicManager
             Put(o, "kmoeName", m.KmoeName);
             if (Metadata.IsOn(m.MultiVolume)) Put(o, "multiVolume", "true");
             if (Metadata.IsOn(m.Locked)) Put(o, "locked", "true");
+            Put(o, "completeness", Metadata.NormalizeCompleteness(m.Completeness));
             WriteCoverInfo(o, m);
             return MiniJson.Serialize(o);
         }
@@ -1579,6 +1608,8 @@ namespace ComicManager
             // 多卷合一：Kavita 不认这个键，留着只给我们自己读回（换系列/重扫以后开关还在）
             if (Metadata.IsOn(m.MultiVolume)) Put(o, "multiVolume", "true");
             if (Metadata.IsOn(m.Locked)) Put(o, "locked", "true");
+            // 收藏完整度：Kavita 不认这个键，留给本程序回读并在系列列表显示缺失标签
+            Put(o, "completeness", Metadata.NormalizeCompleteness(m.Completeness));
 
             // 封面下载链接：Kavita 不认这些键，留着给「重新下载封面」按当前语言/尺寸设置取用
             WriteCoverInfo(o, m);
@@ -1755,6 +1786,14 @@ namespace ComicManager
                 var lkRaw = root.ContainsKey("locked") ? Convert.ToString(root["locked"]) : "";
                 if (overwrite) m.Locked = Metadata.IsOn(lkRaw) ? "true" : "";
                 else if (Metadata.IsOn(lkRaw)) m.Locked = "true";
+
+                /* 收藏完整度：侧车优先，老侧车没有这个键时保留包内 XML 读到的值。 */
+                if (root.ContainsKey("completeness"))
+                {
+                    var cv = Convert.ToString(root["completeness"]) ?? "";
+                    if (overwrite || string.IsNullOrEmpty(m.Completeness))
+                        m.Completeness = Metadata.NormalizeCompleteness(cv);
+                }
 
                 /* 封面下载链接：侧车比包内 XML 新，没有对应的独立开关，读到就以侧车为准。 */
                 ReadCoverField(root, "coverUrl", ref m.CoverUrl, overwrite);
@@ -2003,7 +2042,7 @@ namespace ComicManager
         static readonly string[] SeriesFields = {
             "Series", "SeriesSort", "LocalizedSeries", "SeriesChinese", "SeriesOriginal", "SeriesEnglish", "SeriesRomaji",
             "Count", "AlternateSeries", "Writer", "Penciller", "Inker", "Colorist", "Letterer", "CoverArtist", "Editor",
-            "Translator", "Publisher", "Imprint", "Region", "Status", "Genre", "Tags", "Web", "SeriesGroup",
+            "Translator", "Publisher", "Imprint", "Region", "Status", "SeriesCompleteness", "Genre", "Tags", "Web", "SeriesGroup",
             "Characters", "Teams", "Locations", "LanguageISO", "AgeRating", "MultiVolume", "Locked",
             "AniListId", "BangumiId", "MangaUpdatesId", "MangaUpdatesSlug", "MangaDexId", "KxxId", "KMOEName", "MalId",
             "MangaBakaId", "HardcoverId", "ComicVineId", "MetronId", "ComicBookRoundupId"

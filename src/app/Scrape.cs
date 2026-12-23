@@ -1012,7 +1012,7 @@ namespace ComicManager
             "seriesChinese", "seriesOriginal", "seriesEnglish", "seriesRomaji",
             "volume", "number", "count",
             "title", "summary", "year", "month", "day", "pageCount",
-            "publisher", "imprint", "region", "status",
+            "publisher", "imprint", "region", "status", "completeness",
             "writer", "penciller", "inker", "colorist", "letterer", "coverArtist", "editor", "translator",
             "genre", "tags", "characters", "teams", "locations", "web", "volumeUrl",
             "language", "ageRating", "format", "manga", "gtin", "scanInformation", "notes",
@@ -1046,6 +1046,7 @@ namespace ComicManager
             m.Year = g("year"); m.Month = g("month"); m.Day = g("day"); m.PageCount = g("pageCount");
             m.Publisher = g("publisher"); m.Imprint = g("imprint");
             m.Region = g("region"); m.Status = g("status");
+            m.Completeness = Metadata.NormalizeCompleteness(g("completeness"));
             m.Writer = g("writer"); m.Penciller = g("penciller"); m.Inker = g("inker");
             m.Colorist = g("colorist"); m.Letterer = g("letterer"); m.CoverArtist = g("coverArtist");
             m.Editor = g("editor"); m.Translator = g("translator");
@@ -1092,6 +1093,7 @@ namespace ComicManager
             d["year"] = m.Year; d["month"] = m.Month; d["day"] = m.Day; d["pageCount"] = m.PageCount;
             d["publisher"] = m.Publisher; d["imprint"] = m.Imprint;
             d["region"] = m.Region; d["status"] = m.Status;
+            d["completeness"] = Metadata.NormalizeCompleteness(m.Completeness);
             d["writer"] = m.Writer; d["penciller"] = m.Penciller; d["inker"] = m.Inker;
             d["colorist"] = m.Colorist; d["letterer"] = m.Letterer; d["coverArtist"] = m.CoverArtist;
             d["editor"] = m.Editor; d["translator"] = m.Translator;

@@ -235,6 +235,7 @@ table.prev td.dir{white-space:nowrap}
 color:var(--warn);font-weight:600}
 .pill.ok{background:var(--soft);color:var(--accent)}
 .pill.lock{background:#FFF3D6;color:#8A5A00}
+.pill.miss{background:#FDECEC;color:#B42318}
 .pill.src{background:#EEF1F6;color:#4A5A72}
 .tabs{display:flex;gap:4px}
 .tabs button{flex:1;font-size:12px;padding:5px 0}
@@ -923,6 +924,13 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
                       <option value="ja">ja 日文</option>
                       <option value="en">en 英文</option>
                       <option value="ko">ko 韩文</option>
+                    </select></div>
+                  <div class="fld"><label>收藏完整度</label>
+                    <select id="f_completeness" title="手动标记这套书的收藏是否齐全：有新卷或新话没下载选「缺正卷」，缺番外选「缺番外」。只写进系列元数据，不参与自动刮削。">
+                      <option value="完整">完整</option>
+                      <option value="缺正卷">缺正卷</option>
+                      <option value="缺番外">缺番外</option>
+                      <option value="正卷和番外都缺">正卷和番外都缺</option>
                     </select></div>
                 </div>
               </div>
@@ -2332,7 +2340,7 @@ const FIELD_LABELS = [
   ['mangaDexId','MangaDex id'], ['kxxId','KMOE id'],
   ['aniListId','AniList'], ['malId','MAL'], ['mangaBakaId','MangaBaka'],
   ['volume','卷'], ['number','话'], ['title','单册标题'], ['format','特殊类型'], ['year','年份'],
-  ['language','语言'], ['writer','作者'], ['penciller','画师'], ['translator','译者'],
+  ['language','语言'], ['completeness','收藏完整度'], ['writer','作者'], ['penciller','画师'], ['translator','译者'],
   ['genre','类型'], ['tags','标签'], ['manga','阅读方向'], ['ageRating','分级'],
   ['gtin','ISBN'], ['web','链接'], ['notes','备注'], ['summary','简介'],
   ['coverUrl','封面链接'], ['multiVolume','多卷合一'], ['locked','锁定']
@@ -2969,12 +2977,16 @@ function renderSeries(){
     const done = s.scraped ? '<span class="pill ok" title="这个系列已经被刮削写入过（包内有 ScrapedAt 标记或外部库 id）">已刮削</span>' : '';
     /* 锁定：只影响「自动刮削」，手动改 / 应用照旧。值存在系列目录的 .locked 标记里 */
     const lock = s.locked ? '<span class="pill lock" title="已锁定：自动刮削会跳过这个系列（手动修改不受影响）">锁定</span>' : '';
+    /* 收藏完整度：只在有缺失时标出来，完整的不占位 */
+    const comp = normCompleteness(s.existing && s.existing.completeness);
+    const miss = comp !== COMPLETENESS_FULL
+      ? '<span class="pill miss" title="收藏完整度：' + esc(comp) + '">' + esc(comp) + '</span>' : '';
     const sub = s.existing ? (s.existing.seriesOriginal || s.existing.localizedSeries) : '';
     const alt = sub && sub !== s.name ? '<div class="n2">' + esc(sub) + '</div>' : '';
     h += '<div class="srow' + (i === SEL ? ' on' : '') + (MULTI.has(s.dir) ? ' sel' : '')
        + '" onclick="seriesClick(event,' + i + ')">'
        + '<div class="nm"><div class="n1">' + esc(s.name) + '</div>' + alt + '</div>'
-       + done + lock + '<span class="ct">' + s.files.length + ' 本</span></div>';
+       + done + lock + miss + '<span class="ct">' + s.files.length + ' 本</span></div>';
   });
   $('seriesList').innerHTML = h;
   refreshSeriesCover();
@@ -3176,10 +3188,11 @@ function blankMeta(){
    'month','day','publisher','imprint','region','status','writer','penciller','inker','colorist','letterer',
    'coverArtist','editor','translator','genre','tags','characters','teams','locations','web',
    'seriesRomaji','volumeUrl','kmoeName','bangumiId','mangaUpdatesId','mangaDexId','kxxId',
-   'language','ageRating','format','manga','gtin','scanInformation','notes','seriesGroup',
+   'language','completeness','ageRating','format','manga','gtin','scanInformation','notes','seriesGroup',
    'storyArc','storyArcNumber','alternateSeries','alternateNumber','coverUrl','coverUrlZh',
    'aniListId','malId','mangaBakaId','hardcoverId','comicVineId','metronId','comicBookRoundupId',
    'coverUrlOriginal','sourceName','sourceId','sourceUrl','multiVolume','locked'].forEach(k => m[k] = '');
+  m.completeness = '完整';
   return m;
 }
 
@@ -3255,6 +3268,14 @@ const ZH_FIELDS = ['series','localizedSeries','seriesChinese','title','summary',
                    'imprint','region','status','genre','tags','characters','locations',
                    'seriesGroup','storyArc'];
 function hasCjk(s){ return /[\u4e00-\u9fa5]/.test(String(s || '')); }
+/* 收藏完整度：空值与旧称呼归一为「完整」；未知写法原样保留，由下拉框临时加选项显示 */
+const COMPLETENESS_FULL = '完整';
+function normCompleteness(v){
+  const t = String(v == null ? '' : v).trim();
+  if (!t || /^(完整|不缺少|不缺|齐全|已收齐|无缺失)$/.test(t)) return COMPLETENESS_FULL;
+  if (/^(正卷番外都缺|正卷、番外都缺|都缺)$/.test(t)) return '正卷和番外都缺';
+  return t;
+}
 /* 布尔标记的读法，与后端 Metadata.IsOn 一致：空串 / "false" 都算关 */
 function isOnFlag(v){ return /^(true|1|yes|on|是)$/i.test(String(v == null ? '' : v).trim()); }
 /* 有汉字但其实不是中文：日文（假名占一定比例）/ 韩文。
@@ -3599,6 +3620,7 @@ function fillForm(m){
   const wr = $('wrapRomaji');
   if (wr) wr.hidden = !String(m.seriesRomaji || '').trim();
   setSelect('f_language', m.language);
+  setSelect('f_completeness', normCompleteness(m.completeness));
   setSelect('f_manga', m.manga);
   setSelect('f_ageRating', m.ageRating);
   setSelect('f_status', m.status);
@@ -3757,6 +3779,7 @@ function readForm(){
   /* Kavita 的本地化名不是独立输入框：显示名不是中文时自动等于中文名，否则留空 */
   m.localizedSeries = (m.seriesChinese && m.seriesChinese !== m.series) ? m.seriesChinese : '';
   m.language = $('f_language').value;
+  m.completeness = normCompleteness($('f_completeness').value);
   m.manga = $('f_manga').value;
   m.ageRating = $('f_ageRating').value;
   m.status = $('f_status').value;
@@ -3983,7 +4006,7 @@ function dbPath(source, id){
 const IDF = {bangumi:'bangumiId', mangaupdates:'mangaUpdatesId', mangadex:'mangaDexId',
              kxx:'kxxId', mangabaka:'mangaBakaId', anilist:'aniListId', mal:'malId'};
 /* 抓取结果合并时只保留的「本地事实」字段（两个抓取入口共用） */
-const LOCAL_KEYS = ['volume','number','language','format','scanInformation'];
+const LOCAL_KEYS = ['volume','number','language','completeness','format','scanInformation'];
 
 /* Ctrl+点击库名：有 id 就跳到那一条，没填 id 就打开这个站的主页。
    为什么要按 Ctrl：这一行本来就窄，普通点击很容易误触，跑出去一个浏览器很打断思路。 */
@@ -4869,7 +4892,7 @@ async function restoreOriginal(){
       SERIES_ONLY.delete(s.dir);
       delete COVER_PENDING[s.dir];
       const live = readForm();
-      META = Object.assign(blankMeta(), j.meta, {locked: live.locked, multiVolume: live.multiVolume});
+      META = Object.assign(blankMeta(), j.meta, {locked: live.locked, multiVolume: live.multiVolume, completeness: live.completeness});
       if (!META.series) META.series = s.name;
       META_DIR = s.dir;
       APPLIED[s.dir] = META;
@@ -5664,7 +5687,7 @@ async function runAutoScrape(targets, src){
         if (kn) m.kmoeName = kn;
       }
       /* 本地事实不跟着来源清空 */
-      ['volume','number','language','format','scanInformation'].forEach(k => {
+      LOCAL_KEYS.forEach(k => {
         if (s.existing && s.existing[k]) m[k] = s.existing[k];
       });
       inferMeta(m);
@@ -5742,7 +5765,7 @@ async function fetchKb(s, anchorId, seriesOnly = false){
   const cur = readForm() || {};
   const bId = String(anchorId || idsOf(cur).bangumi || '').trim();
   const local = {};
-  ['volume','number','language','format','scanInformation'].forEach(function(k){
+  LOCAL_KEYS.forEach(function(k){
     if (cur[k]) local[k] = cur[k];
   });
 
