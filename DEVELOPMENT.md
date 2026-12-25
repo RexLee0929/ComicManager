@@ -29,7 +29,7 @@ python tools/build.py --clean    # 先清 bin/obj 再编译
 - 菜单项在 `src/app/AppMenu.cs` 的数据表里加，命令实现在 `MainWindow.Run` 里加一个 `case`
 - 「帮助 → 关于」的文案在 `src/app/ABOUT.md`，Markdown 格式，占位符 `{NAME}` `{VERSION}` `{AUTHOR}` `{TAGLINE}` 启动时替换
 - 界面本体是 `src/app/Web/index.html`，一个文件装完 HTML、CSS 和 JS，经本地 HTTP 服务加载
-- 三个页面都在同一个 `index.html` 里（`section.page#pg-home|pg-convert|pg-scrape`），靠 `go(page)` 切显示、不重新加载；加页面要同时改 `AppMenu.Build()` 的「页面」组与 `AppMenu` 里的 `page:*` 命令
+- 四个页面都在同一个 `index.html` 里（`section.page#pg-home|pg-convert|pg-scrape|pg-reader`），靠 `go(page)` 切显示、不重新加载；加页面要同时改 `AppMenu.Build()` 的「页面」组与 `AppMenu` 里的 `page:*` 命令
 - 加界面开关时三处一起改：`Web/index.html` 的控件 + `getCfg()` + `loadCfg()`，`Api.cs` 的 `DefaultConfig()` 加默认值，`Core.cs` 里用 `GetBool` / `GetStr` 读（`t2s_label` 就是一个例子：控制括号里的原卷标签要不要跟着繁转简）
 - 版本号只改 `src/version.props`，主程序和安装器都导入它；安装器文件名（`ComicManager-<版本>-setup.exe`）跟着自动变
 - 刮削侧加字段：`Metadata` 加属性 → 表单 `index.html` 加输入 → `Scrape.MetaFromJson` / `MetaToJson` 补映射 → `ComicInfo.Render` 加 `Tag(...)`。少一环就会出现「界面上填了但没写进 XML」（只存 `series.json` 的字段如收藏完整度是例外，见刮削链路）
@@ -54,20 +54,20 @@ src/app/           主程序
   WindowChrome.cs  原生标题栏的 DWM 配色（主窗口 / 关于框 / 错误框共用）
   MsgDialog.xaml   程序自己的错误框（唯一允许的弹窗），别再用系统 MessageBox
   Icons.cs         24×24 线性图标路径
-  Core.cs          扫描、页序、命名、ComicInfo、打包
+  Core.cs          扫描、页序、命名、ComicInfo、打包、转换覆盖与互转扫描
   Repack.cs        CBZ 互转
   Chinese.cs       OpenCC 词表繁转简（Data/ 下三张表）
   Meta.cs          元数据模型（ComicInfo 超集）→ 渲染 XML / series.json；MetaWriter 写包、备份、封面；Net 网络层与链接拆分
-  Sources.cs       七个来源（Bangumi / MangaUpdates / MangaDex / MangaBaka / AniList / MAL / KMOE）：仅 Bangumi 出搜索候选，其余按语言优先级补空；匹配打分、按 id 直取
+  Sources.cs       七个来源（Bangumi / MangaUpdates / MangaDex / MangaBaka / AniList / MAL / KMOE）：仅 Bangumi 出搜索候选，其余按语言优先级补空；匹配打分、按 id 直取；搜索与抓取排除小说
   Scrape.cs        刮削编排：扫目录成系列、册号与排序、预览渲染、批量写入、读回留档
   Rename.cs        按模板重命名（预览与执行共用同一套渲染）
-  Api.cs           本地 HTTP 接口与任务调度（转换与刮削各一套状态）
+  Api.cs           本地 HTTP 接口与任务调度（转换、刮削与在线阅读；转换扫描/命名、阅读页与阅读元数据）
   Page.cs          下发 index.html，替换品牌色
   AboutDialog.xaml 关于窗
   AboutDoc.cs      Markdown → FlowDocument
   BrandIcon.cs     从 app.ico 挑最大帧当品牌图标（启动画面 / 窗口图标）
   Brand.cs         程序名 / 版本 / 作者的唯一出口
-  Web/index.html   界面（三页：首页 / 格式转换 / 元数据刮削）
+  Web/index.html   界面（四页：首页 / 格式转换 / 元数据刮削 / 漫画在线阅读）
   app.ico          程序图标（与 src/installer/app.ico 保持一致）
 src/installer/     安装 / 卸载向导（WinForms）
   WizardShell.cs   向导外壳（页面切换、按钮布局）
@@ -124,6 +124,10 @@ MetaWriter.Write   按档位渲染 ComicInfo，只替换包内 XML；附带 .bak
 - **局部重扫与并发**：`Scrape.Scan(..., onlyDirs)` 支持只扫指定系列目录，写完由 `doScan(true, true, dirs)` 触发；`partial` 与 `seriesOnly` 跳过外部 id 反查；写入线程数只保底为 1、不设上限，实际线程数不超过本次写入的系列数。
 - **标题候选不直接落表单**：`TITLE_PREVIEW` 只在抓取本册后存于前端，标题框下方以 `.tprev` 浮层显示，点「替换标题」才写进草稿；单册链接框的多条链接由 `FetchBangumiVolumeLink` 逐条拆出 Bangumi `/subject/数字`。
 - **简介分两级**：系列简介只存 `series.json`（Custom 档的 `summary` / `description_text`），单册简介存包内 `ComicInfo.xml` 的 `<Summary>`；`ReadExternalIds` 读侧车时把系列简介读进 `m.Summary`，没写简介的 Custom 侧车按空处理。`buildJob` 用 `keepFileSummary` 判断这一册是否发自己的简介并带 `summaryOverride`：手动编辑 / 清空、回退、或已有简介才发自己的；否则发空让写入端沿用系列简介；`previewOne` 要带 `seriesMeta`，整组预览的 `series.json` 才不会被单册简介污染。
+- **刮削排除小说**：`Sources.cs` 的 `IsNovelWork` 统一识别 novel / book / text / prose 类型，`IsBangumiNovelPlatform` 识别 Bangumi 的「小说 / 小說」平台；Bangumi 搜索按 `platform` 过滤、抓取直接拒绝，MangaBaka 按 `type`，AniList 查询带 `format`、MAL 查询带 `media_type`，搜索与抓取两条路径都过滤。
+- **号位规则按格式**：`ComicInfo.IsNormalFormat` / `IsOneShot` / `IsTpb` 供 `Meta.Normalize` 与前端 `fileFormatKind` 共用同一套语义：`SkipNumber` 只在 Kavita 系 + 普通格式生效；番外（非 Komga 档）卷号固定 `0`、话号保留；One-Shot 清空卷号与话号；TPB 不拆分、不补号。`MetaOptions.SpecialVolumeZero` 已移除，改号时前端 `syncPerFileFields` 负责实时清空 / 置灰 / 恢复输入框。
+- **转换页按选中项执行**：`/api/convert/scan` 列出源文件，`items` 随 `/api/preview` 与 `/api/start` 提交（`/api/start` 不把 `items` 写进配置）；`Core.ApplyOverrides` 按完整路径套用前端手改的 `series / vol / special / title / label / folder / file` 与 `folderEdited / fileEdited`，`/api/convert/names` 只重算未手改的输出名；`Core.Item.OutFolder` / `OutFile` 参与输出路径计算。表格列宽用 `table-layout:fixed` + `<colgroup>`，拖动 `.crsz` 改列宽并写 `localStorage['cm.convcols']`，双击恢复该列默认。
+- **在线阅读**：`/api/read/pages` 列出包内图片条目（按名称排序，跳过 `__MACOSX` 与点文件），`/api/read/page` 按索引输出图片字节，`/api/read/meta` 返回 `Scrape.MetaToJson` 字段、原始 XML 与 `series.json`；前端 `RD` 保存系列 / 册 / 页码 / 模式 / 缩放。缩放：滚动模式用 `--rdz` 缩放 `.rdpage` 宽度；左右翻页模式由 `readerApplyZoom` 按「适配舞台尺寸 × 缩放」写 `#rdImg` 宽高，`.rdpan` 负责滚动，`readerImgFit` 在图片加载与换页后重算。三栏布局存 `cm.layout.reader`，转换页布局存 `cm.layout.convert`。
 - **刮削日志分组**：`Scrape.Log` 给每条记录递增 `seq`；前端统一走 `/api/log` 的 `lines`（`类别\t文本`），后端 `LogReport` 按 系列 / 命中 / 未命中 / 跳过 / 获取 / 补充 / 替换 / 单册 / 提示 的固定次序补 `[类别]` 前缀写入。`Scrape.StartWrite` 不再 `Logs.Clear()`（自动写入不能清掉刮削阶段的日志）；日志栏「清空」只是前端把 `SC_LOG_HIDDEN_THROUGH` 设到当前最大 `seq`，不删后台记录，轮询按 `seq` 判断增量。
 
 ## 看界面长什么样
@@ -177,6 +181,9 @@ dotnet run -c Release --project tools/ui_render -- tools/_shots/ui
 - **面板搬出原容器会丢后代选择器给的布局**。进度面板挪进 `.bottomrow` 后少了 `.col3 .panel` 的 flex 列布局，日志框只剩几行。挪完要重新确认内部还能伸展。
 - **`WriteExternalIds` 会改写入内容**：默认开，写入前 AniList / MangaBaka 的 id 空着就按名字反查一次；测试比对 XML 时要先固定这个开关。
 - **工具版本只写版本props + Brand.cs**：2.1.3 是开发期代号，发布时版本号定为 2.2.0 并把 `IsDev` 改回 `false`；源码注释和页面提示里残留的「2.1.3」是当时的说明，不要当成现行版本。
+- **固定列宽表格用 `<colgroup>` + `table-layout:fixed`**：只改 `th` 宽度不会带动整列；表头 `th` 要保留 `position:sticky` 且不要在 `th` 上设 `overflow:hidden`（会把右侧拖动条裁掉），省略号放到内部 `.tht`。
+- **滚动容器里居中会裁掉溢出侧**：flex 的 `justify-content:center` / `align-items:center` 在子项比容器宽时，左侧内容滚不到。阅读器缩放后改用 `margin:auto` 居中（溢出时自动退化为 0），左右翻页用独立 `.rdpan` 负责滚动，翻页按钮留在不滚动的外层。
+- **设置页间距只由 `.ssec` 规则控制**：`#sec-convopt` 重排时把 inline margin / 固定宽度全部去掉，统一用 `.fgrid two`、`.switches`、`.hint`；开关补充说明用 `.thint` 跟在开关右侧，不再另占一行。
 - **行尾**：仓库里的文本文件是 LF。用 Windows 上的编辑器改完记得确认没被转成 CRLF。
 
 ## 同步到发布目录
