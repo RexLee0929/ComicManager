@@ -863,6 +863,23 @@ namespace ComicManager
             if (v.Length >= 2 && !list.Contains(v, StringComparer.OrdinalIgnoreCase)) list.Add(v);
         }
 
+        // ------------------------------------------------------------ 类型过滤
+        /// <summary>这些来源会混进小说 / 轻小说，抓取前要先剔除，否则会把小说条目当成漫画。</summary>
+        static bool IsNovelWork(string kind)
+        {
+            var t = (kind ?? "").Trim().ToLowerInvariant().Replace('-', '_').Replace(' ', '_');
+            if (t.Length == 0) return false;
+            return t.Contains("novel") || t == "book" || t == "text" || t == "prose";
+        }
+
+        /// <summary>Bangumi 书籍条目里的小说 / 轻小说（platform 可能是「小说」「小說」「轻小说」等）。</summary>
+        static bool IsBangumiNovelPlatform(string platform)
+        {
+            var t = (platform ?? "").Trim();
+            return t.IndexOf("小说", StringComparison.Ordinal) >= 0
+                || t.IndexOf("小說", StringComparison.Ordinal) >= 0;
+        }
+
         // ------------------------------------------------------------ 匹配度
         /// <summary>
         /// 关键词与标题的相似度。中文没有词边界，做不了分词，所以用「去掉标点后的整串比较 + 二元组重合度」，
@@ -2113,7 +2130,7 @@ namespace ComicManager
         }
 
         const string AniListQuery =
-            "query($s:String){Page(perPage:6){media(search:$s,type:MANGA){id idMal "
+            "query($s:String){Page(perPage:6){media(search:$s,type:MANGA){id idMal format "
             + "title{romaji english native}}}}";
 
         /// <summary>AniList 公开 GraphQL，不用 key；顺带把 idMal 带回来，MAL 那条也就有了。</summary>
@@ -2134,6 +2151,7 @@ namespace ComicManager
                     double best = 0; Dictionary<string, object> pick = null;
                     foreach (var it in Objs(Get(page, "media")))
                     {
+                        if (IsNovelWork(S(it, "format"))) continue;
                         var t = Get(it, "title");
                         var score = Score(term, S(t, "romaji"), S(t, "english"), S(t, "native"));
                         if (score > best) { best = score; pick = it; }
@@ -2171,6 +2189,7 @@ namespace ComicManager
                     double best = 0; Dictionary<string, object> pick = null;
                     foreach (var it in Objs(Get(root, "data")))
                     {
+                        if (IsNovelWork(S(it, "type"))) continue;
                         var alts = new List<string>();
                         alts.Add(S(it, "native_title"));
                         var sec = Get(it, "secondary_titles") as Dictionary<string, object>;
@@ -2505,6 +2524,8 @@ namespace ComicManager
             var list = new List<Candidate>();
             foreach (var it in rows)
             {
+                var platform = S(it, "platform");
+                if (IsBangumiNovelPlatform(platform)) continue;   // 小说 / 轻小说不是漫画
                 var nameCn = S(it, "name_cn");
                 var name = S(it, "name");
                 list.Add(new Candidate
@@ -2515,7 +2536,7 @@ namespace ComicManager
                     TitleAlt = string.IsNullOrEmpty(nameCn) || nameCn == name ? "" : name,
                     Aliases = BangumiAliases(it, nameCn, name),
                     Year = YearOf(S(it, "date")),
-                    Type = S(it, "platform"),
+                    Type = platform,
                     CoverUrl = S(Get(it, "images"), "large"),
                     Summary = S(it, "summary")
                 });
@@ -2685,6 +2706,9 @@ namespace ComicManager
             if (string.IsNullOrEmpty(txt)) return null;
             var d = MiniJson.Parse(txt) as Dictionary<string, object>;
             if (d == null) return null;
+            var platform = S(d, "platform");
+            if (IsBangumiNovelPlatform(platform))
+                throw new InvalidOperationException("Bangumi #" + id + " 是小说（" + platform + "），不是漫画");
 
             var m = new Metadata { SourceName = LabelOf(Bangumi), SourceId = id, BangumiId = id };
             var nameCn = S(d, "name_cn");
@@ -3393,6 +3417,8 @@ namespace ComicManager
             var list = new List<Candidate>();
             foreach (var it in Objs(Get(root, "data")))
             {
+                var workType = S(it, "type");
+                if (IsNovelWork(workType)) continue;
                 var names = MangaBakaNames(it);
                 list.Add(new Candidate
                 {
@@ -3402,7 +3428,7 @@ namespace ComicManager
                     TitleAlt = names.Count > 1 ? names[1] : "",
                     Aliases = string.Join("|", names.ToArray()),
                     Year = S(it, "year"),
-                    Type = S(it, "type"),
+                    Type = workType,
                     CoverUrl = MangaBakaCover(it),
                     Summary = Clean(S(it, "description"))
                 });
@@ -3417,6 +3443,9 @@ namespace ComicManager
             var root = MiniJson.Parse(txt) as Dictionary<string, object>;
             var it = Get(root, "data") as Dictionary<string, object> ?? root;
             if (it == null) return null;
+            var workType = S(it, "type");
+            if (IsNovelWork(workType))
+                throw new InvalidOperationException("MangaBaka #" + id + " 是小说（" + workType + "），不是漫画");
 
             var m = new Metadata { SourceName = LabelOf(MangaBaka), SourceId = id, MangaBakaId = id };
             var zh = MangaBakaSecondary(it, "zh", "zh-hans", "zh-hant", "zh-cn", "zh-tw");
@@ -3562,7 +3591,7 @@ namespace ComicManager
         // ------------------------------------------------------------ AniList
         const string AniListSearchQuery =
             "query($s:String,$p:Int){Page(page:$p,perPage:12){media(search:$s,type:MANGA,sort:SEARCH_MATCH){" +
-            "id title{romaji english native} description(asHtml:false) startDate{year} status genres " +
+            "id format title{romaji english native} description(asHtml:false) startDate{year} status genres " +
             "coverImage{large} staff(perPage:3){edges{role node{name{full}}}}}}}";
 
         static List<Candidate> SearchAniList(string term, Action<string> log)
@@ -3576,6 +3605,7 @@ namespace ComicManager
             var list = new List<Candidate>();
             foreach (var it in Objs(Get(Get(Get(root, "data"), "Page"), "media")))
             {
+                if (IsNovelWork(S(it, "format"))) continue;
                 var title = Get(it, "title");
                 list.Add(new Candidate
                 {
@@ -3596,7 +3626,7 @@ namespace ComicManager
         static Metadata FetchAniList(string id)
         {
             const string q =
-                "query($id:Int){Media(id:$id,type:MANGA){id title{romaji english native} description(asHtml:false) " +
+                "query($id:Int){Media(id:$id,type:MANGA){id format title{romaji english native} description(asHtml:false) " +
                 "startDate{year} status genres coverImage{extraLarge large medium} staff(perPage:4){edges{role node{name{full}}}} " +
                 "volumes chapters}}";
             var body = "{\"query\":" + MiniJson.Serialize(q)
@@ -3608,6 +3638,9 @@ namespace ComicManager
             var it = Get(root, "data") as Dictionary<string, object>;
             it = Get(it, "Media") as Dictionary<string, object>;
             if (it == null) return null;
+            var fmt = S(it, "format");
+            if (IsNovelWork(fmt))
+                throw new InvalidOperationException("AniList #" + id + " 是小说（" + fmt + "），不是漫画");
 
             var m = new Metadata { SourceName = LabelOf(AniList), SourceId = id, AniListId = id };
             var title = Get(it, "title");
@@ -3692,7 +3725,7 @@ namespace ComicManager
                 return null;
             }
             var url = MalBase + "/manga?limit=12&nsfw=true&q=" + Uri.EscapeDataString(term)
-                    + "&fields=id,title,main_picture,alternative_titles,start_date,synopsis,status,num_volumes";
+                    + "&fields=id,title,main_picture,alternative_titles,start_date,synopsis,status,num_volumes,media_type";
             var txt = Net.GetJson(url, 15000, MalHeaders());
             if (string.IsNullOrEmpty(txt)) { if (log != null) log("MAL 没有响应：" + Net.LastError); return null; }
 
@@ -3701,6 +3734,7 @@ namespace ComicManager
             foreach (var it in Objs(Get(root, "data")))
             {
                 var node = Get(it, "node") as Dictionary<string, object> ?? it;
+                if (IsNovelWork(S(node, "media_type"))) continue;
                 var alt = Get(node, "alternative_titles");
                 list.Add(new Candidate
                 {
@@ -3728,6 +3762,9 @@ namespace ComicManager
             if (string.IsNullOrEmpty(txt)) return null;
             var it = MiniJson.Parse(txt) as Dictionary<string, object>;
             if (it == null) return null;
+            var mediaType = S(it, "media_type");
+            if (IsNovelWork(mediaType))
+                throw new InvalidOperationException("MAL #" + id + " 是小说（" + mediaType + "），不是漫画");
 
             var m = new Metadata { SourceName = LabelOf(Mal), SourceId = id, MalId = id };
             var alt = Get(it, "alternative_titles");
