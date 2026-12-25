@@ -109,12 +109,18 @@ main.convert>section:nth-of-type(3){grid-column:5;grid-row:1}
 main.convert>.spx[data-sp="c1"]{grid-column:2;grid-row:1}
 main.convert>.spx[data-sp="c2"]{grid-column:4;grid-row:1}
 main.convert .panel.act{flex:none}
-table.convedit{width:100%;border-collapse:collapse;font-size:11.5px}
-table.convedit th{text-align:left;padding:5px 5px;color:var(--muted);font-weight:600;
-border-bottom:1px solid var(--line);position:sticky;top:0;background:#F4F4F4;z-index:1;white-space:nowrap}
+/* 列宽可拖：table-layout:fixed + <colgroup>，宽度由 CONV_COLS 写入（cm.convcols） */
+table.convedit{table-layout:fixed;border-collapse:collapse;font-size:11.5px}
+table.convedit th{text-align:left;padding:0;color:var(--muted);font-weight:600;
+border-bottom:1px solid var(--line);position:sticky;top:0;background:#F4F4F4;z-index:2;white-space:nowrap}
+table.convedit th .tht{display:block;padding:5px 9px 5px 5px;overflow:hidden;text-overflow:ellipsis}
+table.convedit th .crsz{position:absolute;top:0;right:0;width:9px;height:100%;cursor:col-resize;z-index:3}
+table.convedit th .crsz::after{content:"";position:absolute;top:5px;bottom:5px;right:3px;width:2px;
+border-radius:1px;background:transparent;transition:background .12s}
+table.convedit th .crsz:hover::after,table.convedit th .crsz.drag::after{background:var(--accent)}
 table.convedit td{padding:3px 4px;border-bottom:1px solid var(--line2);vertical-align:middle}
 table.convedit td.mono{font-family:Consolas,"Courier New",monospace;font-size:11px;
-max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 table.convedit td.n{color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
 table.convedit input[type=text]{min-height:24px;padding:2px 5px;font-size:11.5px;width:100%}
 table.convedit input[type=checkbox]{width:13px;height:13px;margin:0}
@@ -127,16 +133,22 @@ main.reader>section:nth-of-type(2){grid-column:3;grid-row:1}
 main.reader>section:nth-of-type(3){grid-column:5;grid-row:1}
 main.reader>.spx[data-sp="c1"]{grid-column:2;grid-row:1}
 main.reader>.spx[data-sp="c2"]{grid-column:4;grid-row:1}
-.rdbar{display:flex;align-items:center;gap:8px;margin-bottom:6px;flex:none}
+.rdbar{display:flex;align-items:center;gap:8px;margin-bottom:6px;flex:none;flex-wrap:wrap}
 .rdbar .seg{flex:none}
-.rdbar .hint{margin:0}
+.rdbar .hint{margin:0;flex:1 1 120px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rdzoom{display:flex;align-items:center;gap:4px;flex:none;margin-left:auto}
+.rdzoom button{min-height:24px;padding:1px 7px;font-size:11.5px;line-height:1.3}
+.rdzoom .rdzoomv{min-width:52px;text-align:center;font-variant-numeric:tabular-nums;color:var(--accent);font-weight:600}
 .rdstage{flex:1 1 0;min-height:0;display:flex;border:1px solid var(--line);border-radius:6px;background:#FAFAFA;overflow:hidden}
 .rdview{flex:1;min-width:0;min-height:0}
-.rdview.scroll{overflow-y:auto;padding:10px;display:flex;flex-direction:column;align-items:center;gap:10px}
-.rdview.scroll .rdpage{position:relative;width:100%;max-width:100%;display:flex;justify-content:center}
-.rdview.scroll img{max-width:100%;height:auto;display:block;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.08)}
-.rdview.horiz{display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden;height:100%}
-.rdview.horiz img{max-width:100%;max-height:100%;object-fit:contain;display:block;user-select:none}
+/* 缩放：--rdz 由 readerApplyZoom 写入（1 = 100%）。滚动模式按容器宽度的倍数缩放每页；
+   左右翻页模式由 JS 按「适配舞台的尺寸 × 缩放」写 img 宽高，.rdpan 负责滚动。 */
+.rdview.scroll{overflow:auto;padding:10px;display:flex;flex-direction:column;align-items:flex-start;gap:10px}
+.rdview.scroll .rdpage{position:relative;flex:none;width:calc(100% * var(--rdz,1));margin:0 auto;display:flex;justify-content:center}
+.rdview.scroll img{width:100%;max-width:100%;height:auto;display:block;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.08)}
+.rdview.horiz{position:relative;overflow:hidden;height:100%}
+.rdview.horiz .rdpan{position:absolute;inset:0;overflow:auto;padding:10px;display:flex}
+.rdview.horiz img{max-width:none;max-height:none;flex:none;margin:auto;display:block;user-select:none}
 .rdview .rdnav{position:absolute;top:50%;transform:translateY(-50%);width:34px;height:64px;border-radius:6px;
   background:rgba(255,255,255,.86);border:1px solid var(--line);font-size:22px;line-height:1;display:flex;
   align-items:center;justify-content:center;cursor:pointer;z-index:2;padding:0}
@@ -586,6 +598,9 @@ font-family:Consolas,"Courier New",monospace;resize:vertical}
 .ssec .dbs{grid-template-columns:repeat(3,minmax(0,1fr));max-width:430px}
 .ssec .switches{max-width:none}
 .ssec .switch{justify-content:flex-start}
+/* 开关行里的补充说明：跟在开关右边，不额外占一行 */
+.ssec .switch .thint{font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+flex:1 1 auto;min-width:0;margin-left:2px}
 /* 字符替换：一行 = 说明 + 下拉 + 右侧开关；整行限宽，开关才不会飘到卡片最右 */
 .ssec .rules{margin-top:9px;padding-top:8px;border-top:1px solid var(--line2);max-width:560px}
 .ssec .rule{gap:7px;min-height:30px}
@@ -735,7 +750,7 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
       <section class="col">
         <div class="panel stack" style="flex:1 1 0;min-height:0">
           <h2>转换结果<span class="cnt" id="convItemCount"></span><span class="rt" id="convSelHint"></span></h2>
-          <div class="hint" id="convEditHint">选中左侧要转换的系列（Ctrl / Shift 可多选）；这里只列出会被转换和识别到的信息，可直接修改系列名、卷号、番外、标题、原卷标签与输出名称。</div>
+          <div class="hint" id="convEditHint">选中左侧要转换的系列（Ctrl / Shift 可多选）；这里只列出会被转换和识别到的信息，可直接修改系列名、卷号、番外、标题、原卷标签与输出名称；拖动表头边线可调列宽（双击恢复）。</div>
           <div class="prevwrap" id="convEditBox" style="margin-top:4px"><div class="empty">先在左侧选中要转换的系列</div></div>
         </div>
       </section>
@@ -1203,7 +1218,12 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
               <input type="radio" name="rdmode" id="rdm_scroll" value="scroll" checked onchange="readerSetMode('scroll')"><label for="rdm_scroll">上下滚动</label>
               <input type="radio" name="rdmode" id="rdm_horiz" value="horiz" onchange="readerSetMode('horiz')"><label for="rdm_horiz">左右翻页</label>
             </div>
-            <span class="hint" id="rdModeHint">上下滚动：滚轮或拖动底部进度条切换页数</span>
+            <span class="hint" id="rdModeHint">滚轮或拖动底部进度条切换页数</span>
+            <div class="rdzoom" title="缩放（Ctrl + 滚轮也可以调整）">
+              <button class="mini" id="rdZoomOut" onclick="readerZoomStep(-10)" title="缩小">−</button>
+              <button class="mini rdzoomv" id="rdZoomVal" onclick="readerZoomReset()" title="点击恢复 100%">100%</button>
+              <button class="mini" id="rdZoomIn" onclick="readerZoomStep(10)" title="放大">+</button>
+            </div>
           </div>
           <div class="rdstage" id="rdStage">
             <div class="rdview" id="rdView"><div class="empty">先在左侧选系列，再在中间选一册</div></div>
@@ -1544,63 +1564,68 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
         </section>
 
         <section class="ssec" id="sec-convopt">
-          <div class="sdesc"><b>转换选项</b><span>目标服务器、文件名模板、文字与番外以及打包与性能</span></div>
+          <div class="sdesc"><b>转换选项</b><span>目标服务器、文件名模板、繁简与番外处理、打包选项</span></div>
 
           <div class="panel">
-            <h2>目标服务器</h2>
-            <div class="seg">
-              <input type="radio" name="target" id="tg_both" value="both"><label for="tg_both">双兼容</label>
-              <input type="radio" name="target" id="tg_kav" value="kavita"><label for="tg_kav">Kavita</label>
-              <input type="radio" name="target" id="tg_kom" value="komga"><label for="tg_kom">Komga</label>
+            <h2>目标与命名</h2>
+            <div class="fgrid two">
+              <div class="fld">
+                <label>目标服务器</label>
+                <div class="seg">
+                  <input type="radio" name="target" id="tg_both" value="both"><label for="tg_both">双兼容</label>
+                  <input type="radio" name="target" id="tg_kav" value="kavita"><label for="tg_kav">Kavita</label>
+                  <input type="radio" name="target" id="tg_kom" value="komga"><label for="tg_kom">Komga</label>
+                </div>
+              </div>
+              <div class="fld">
+                <label>文件名模板</label>
+                <input type="text" id="tpl">
+              </div>
             </div>
             <div class="hint" id="targetHint"></div>
-            <div class="fld" style="margin-top:9px">
-              <label>文件名模板</label>
-              <input type="text" id="tpl">
-              <div class="hint">变量：{series} {vol} {vol3}　·　原卷标签自动加在末尾括号内</div>
-            </div>
           </div>
 
           <div class="panel">
-            <h2>文字与番外</h2>
-            <div class="fld">
-              <label>繁转简</label>
-              <div class="seg">
-                <input type="radio" name="t2s" id="cc_none" value=""><label for="cc_none">不转</label>
-                <input type="radio" name="t2s" id="cc_tw" value="tw2s"><label for="cc_tw">台湾正体</label>
-                <input type="radio" name="t2s" id="cc_t" value="t2s"><label for="cc_t">通用繁体</label>
+            <h2>文字与番外<span class="rt" title="阅读方向（左开 / 右开）不在这里判定，由「元数据刮削」按来源资料写入 ComicInfo 的 Manga 字段">阅读方向由刮削写入</span></h2>
+            <div class="fgrid two">
+              <div class="fld">
+                <label>繁转简</label>
+                <div class="seg">
+                  <input type="radio" name="t2s" id="cc_none" value=""><label for="cc_none">不转</label>
+                  <input type="radio" name="t2s" id="cc_tw" value="tw2s"><label for="cc_tw">台湾正体</label>
+                  <input type="radio" name="t2s" id="cc_t" value="t2s"><label for="cc_t">通用繁体</label>
+                </div>
+                <div class="hint">含假名的日文标题整条保留。</div>
               </div>
-              <div class="hint">含假名的日文标题整条保留。</div>
-              <div class="switch" style="margin-top:6px"><span class="t">卷名 / 话名也转换</span>
-                <input type="checkbox" id="t2sLabel"><label class="track" for="t2sLabel"></label></div>
-              <div class="hint">关掉就保留原始字形，例如 <code>(馮寶寶03)</code>。</div>
-            </div>
-            <div class="fld">
-              <label>番外 / 特别篇</label>
-              <div class="seg">
-                <input type="radio" name="special" id="sp_series" value="series"><label for="sp_series">独立成系列</label>
-                <input type="radio" name="special" id="sp_num" value="number"><label for="sp_num">接在正传后</label>
+              <div class="fld">
+                <label>番外 / 特别篇</label>
+                <div class="seg" title="「接在正传后」把番外写成 3 → 2.5 这类号，插在正传中间（Komga 档用）">
+                  <input type="radio" name="special" id="sp_series" value="series"><label for="sp_series">独立成系列</label>
+                  <input type="radio" name="special" id="sp_num" value="number"><label for="sp_num">接在正传后</label>
+                </div>
+                <div class="hint">「接在正传后」写成 3 → 2.5 这类号，插在正传中间。</div>
               </div>
-              <div class="hint">「接在正传后」把番外写成 3 → 2.5 这类号，插在正传中间（Komga 档用）。</div>
             </div>
-            <div class="hint" style="padding-top:2px;border-top:1px solid var(--line2);margin-top:8px">
-              阅读方向（左开 / 右开）不在这里判定：转换只写书名、卷号与页数，
-              方向交给「元数据刮削」按来源资料写进 ComicInfo 的 Manga 字段。
+            <div class="switches one">
+              <div class="switch" title="关掉就保留原始字形，例如 (馮寶寶03)。">
+                <span class="t">卷名 / 话名也转换</span>
+                <input type="checkbox" id="t2sLabel"><label class="track" for="t2sLabel"></label>
+                <span class="thint">关掉时保留原始字形，如 (馮寶寶03)</span></div>
             </div>
           </div>
 
           <div class="panel">
             <h2>打包与性能</h2>
-            <div class="row" style="align-items:flex-end">
-              <div class="grow">
-                <label class="lbl">压缩方式</label>
+            <div class="fgrid two">
+              <div class="fld">
+                <label>压缩方式</label>
                 <div class="seg">
                   <input type="radio" name="compress" id="cp_store" value="store"><label for="cp_store">不压缩</label>
                   <input type="radio" name="compress" id="cp_def" value="deflate"><label for="cp_def">Deflate</label>
                 </div>
               </div>
-              <div style="width:78px">
-                <label class="lbl">并发数</label>
+              <div class="fld">
+                <label>并发数</label>
                 <input type="number" id="jobs" min="1" max="32">
               </div>
             </div>
@@ -1614,7 +1639,8 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
               <div class="switch"><span class="t">只处理前 N 个</span>
                 <input type="checkbox" id="useLimit"><label class="track" for="useLimit"></label></div>
             </div>
-            <div class="fld" id="limitWrap" style="display:none;margin-top:7px">
+            <div class="fld" id="limitWrap" style="display:none">
+              <label>处理数量上限</label>
               <input type="number" id="limit" min="1">
             </div>
           </div>
@@ -2095,9 +2121,10 @@ function report(extra){
 function setTargetHint(){
   const t = document.querySelector('input[name=target]:checked').value;
   const h = $('targetHint');
-  if (t === 'both'){ h.textContent = 'Volume 与 Number 都写，番外单独归类，两边都能正确排序。'; $('tpl').value = '{series} v{vol:02d}'; }
-  if (t === 'kavita'){ h.textContent = '按 Volume 排序，文件名用 v01 形式。'; $('tpl').value = '{series} v{vol:02d}'; }
-  if (t === 'komga'){ h.textContent = '按 Number 排序，文件名用 #001 形式，番外可用小数号插入正传。'; $('tpl').value = '{series} #{vol3}'; }
+  const tail = '　模板变量 {series} {vol} {vol3}；原卷标签自动加在末尾括号内。';
+  if (t === 'both'){ h.textContent = 'Volume 与 Number 都写，番外单独归类，两边都能正确排序。' + tail; $('tpl').value = '{series} v{vol:02d}'; }
+  if (t === 'kavita'){ h.textContent = '按 Volume 排序，文件名用 v01 形式。' + tail; $('tpl').value = '{series} v{vol:02d}'; }
+  if (t === 'komga'){ h.textContent = '按 Number 排序，文件名用 #001 形式，番外可用小数号插入正传。' + tail; $('tpl').value = '{series} #{vol3}'; }
   if ($('tplMirror')) $('tplMirror').value = $('tpl').value;
 }
 
@@ -2327,6 +2354,89 @@ async function convRefreshNames(it){
     }
   } catch(e){}
 }
+/* ---------- 转换结果表格：列宽可拖（表头右边线），记在 localStorage，双击恢复该列默认 ---------- */
+const CONV_COLS = [
+  {k:'src', t:'源文件', w:130, min:70},
+  {k:'series', t:'系列名', w:130, min:70},
+  {k:'vol', t:'卷', w:54, min:40},
+  {k:'special', t:'番外', w:46, min:38},
+  {k:'title', t:'标题', w:140, min:60},
+  {k:'label', t:'原卷标签', w:88, min:52},
+  {k:'folder', t:'输出文件夹', w:130, min:70},
+  {k:'file', t:'输出文件名', w:160, min:80},
+  {k:'pages', t:'页数', w:48, min:38}
+];
+const CONV_COL_KEY = 'cm.convcols';
+let CONV_COL_W = null;
+function convColInit(){
+  if (CONV_COL_W) return CONV_COL_W;
+  CONV_COL_W = {};
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(CONV_COL_KEY) || '{}') || {}; } catch(e){ saved = {}; }
+  CONV_COLS.forEach(function(c){
+    const v = Number(saved[c.k]);
+    CONV_COL_W[c.k] = (saved[c.k] != null && isFinite(v)) ? Math.round(clampNum(v, c.min, 600)) : c.w;
+  });
+  return CONV_COL_W;
+}
+function convColSave(){
+  try { localStorage.setItem(CONV_COL_KEY, JSON.stringify(CONV_COL_W || {})); } catch(e){}
+}
+function convColTotal(){
+  const w = convColInit();
+  return CONV_COLS.reduce(function(n, c){ return n + (w[c.k] || c.w); }, 0);
+}
+function convColBind(){
+  const box = $('convEditBox');
+  if (!box || box._colBound) return;
+  box._colBound = true;
+  box.addEventListener('pointerdown', function(e){
+    const hd = e.target && e.target.closest ? e.target.closest('.crsz') : null;
+    if (!hd || e.button !== 0) return;
+    const table = box.querySelector('table.convedit');
+    const meta = CONV_COLS.find(function(c){ return c.k === hd.dataset.col; });
+    if (!table || !meta) return;
+    const col = table.querySelector('col[data-col="' + meta.k + '"]');
+    if (!col) return;
+    const w = convColInit();
+    const x0 = e.clientX, w0 = w[meta.k];
+    hd.classList.add('drag');
+    document.body.classList.add('col-resize');
+    try { hd.setPointerCapture(e.pointerId); } catch(err){}
+    function move(ev){
+      const nw = Math.round(clampNum(w0 + (ev.clientX - x0), meta.min, 600));
+      w[meta.k] = nw;
+      col.style.width = nw + 'px';
+      table.style.width = convColTotal() + 'px';
+    }
+    function up(){
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      hd.classList.remove('drag');
+      document.body.classList.remove('col-resize');
+      convColSave();
+    }
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    e.preventDefault();
+  });
+  box.addEventListener('dblclick', function(e){
+    const hd = e.target && e.target.closest ? e.target.closest('.crsz') : null;
+    if (!hd) return;
+    e.preventDefault();
+    const meta = CONV_COLS.find(function(c){ return c.k === hd.dataset.col; });
+    const table = box.querySelector('table.convedit');
+    if (!meta || !table) return;
+    const w = convColInit();
+    w[meta.k] = meta.w;
+    const col = table.querySelector('col[data-col="' + meta.k + '"]');
+    if (col) col.style.width = meta.w + 'px';
+    table.style.width = convColTotal() + 'px';
+    convColSave();
+  });
+}
 function renderConvEdits(){
   const box = $('convEditBox');
   const groups = convSelectedGroups();
@@ -2342,11 +2452,15 @@ function renderConvEdits(){
     return;
   }
   const dis = MODE === 'repack' ? ' disabled' : '';
-  let h = '<table class="convedit"><thead><tr>'
-        + '<th style="min-width:110px">源文件</th><th style="min-width:120px">系列名</th>'
-        + '<th style="width:52px">卷</th><th style="width:42px">番外</th><th style="min-width:130px">标题</th>'
-        + '<th style="min-width:80px">原卷标签</th><th style="min-width:120px">输出文件夹</th>'
-        + '<th style="min-width:150px">输出文件名</th><th style="width:44px">页数</th></tr></thead><tbody>';
+  const cw = convColInit();
+  let h = '<table class="convedit" style="width:' + convColTotal() + 'px"><colgroup>';
+  CONV_COLS.forEach(function(c){ h += '<col data-col="' + c.k + '" style="width:' + cw[c.k] + 'px">'; });
+  h += '</colgroup><thead><tr>';
+  CONV_COLS.forEach(function(c){
+    h += '<th><span class="tht">' + esc(c.t) + '</span>'
+      + '<span class="crsz" data-col="' + c.k + '" title="拖动调整列宽，双击恢复默认"></span></th>';
+  });
+  h += '</tr></thead><tbody>';
   groups.forEach(function(g){
     g.items.forEach(function(it){
       const idx = CONV_ITEMS.indexOf(it);
@@ -6957,7 +7071,7 @@ async function pollScrape(){
 /* ================================================================
    漫画在线阅读页：系列扫描 → 选册 → 阅读（上下滚动 / 左右翻页）与元数据
    ================================================================ */
-const RD = { series: [], sel: -1, file: -1, pages: [], page: 1, mode: 'scroll', tab: 'read',
+const RD = { series: [], sel: -1, file: -1, pages: [], page: 1, mode: 'scroll', tab: 'read', zoom: 100,
              meta: null, metaRev: 0, loadRev: 0, scanBusy: false };
 let RD_SCROLL_LOCK = 0;
 
@@ -6997,9 +7111,16 @@ function renderReaderSeries(){
   $('rdSeriesCount').textContent = '　' + RD.series.length + ' 个';
   let h = '';
   RD.series.forEach(function(s, i){
+    /* 与刮削页系列列表同一套标签：已刮削 / 收藏完整度（缺失时才标）；锁定只拦自动刮削，这里不显示 */
+    const done = s.scraped ? '<span class="pill ok" title="这个系列已经被刮削写入过（包内有 ScrapedAt 标记或外部库 id）">已刮削</span>' : '';
+    const comp = normCompleteness(s.existing && s.existing.completeness);
+    const miss = comp !== COMPLETENESS_FULL
+      ? '<span class="pill miss" title="收藏完整度：' + esc(comp) + '">' + esc(comp) + '</span>' : '';
+    const sub = s.existing ? (s.existing.seriesOriginal || s.existing.localizedSeries) : '';
+    const alt = sub && sub !== s.name ? '<div class="n2">' + esc(sub) + '</div>' : '';
     h += '<div class="srow' + (i === RD.sel ? ' on' : '') + '" onclick="readerPickSeries(' + i + ')">'
-      + '<div class="nm"><div class="n1">' + esc(s.name) + '</div></div>'
-      + '<span class="ct">' + (s.files ? s.files.length : 0) + ' 本</span></div>';
+      + '<div class="nm"><div class="n1">' + esc(s.name) + '</div>' + alt + '</div>'
+      + done + miss + '<span class="ct">' + (s.files ? s.files.length : 0) + ' 本</span></div>';
   });
   box.innerHTML = h;
 }
@@ -7109,10 +7230,11 @@ function renderReaderView(){
     RD.page = Math.max(1, Math.min(n, RD.page || 1));
     v.className = 'rdview horiz';
     v.onscroll = null;
-    v.innerHTML = '<button class="rdnav prev" onclick="readerTurn(-1)" title="上一页">‹</button>'
-      + '<img id="rdImg" alt="第 ' + RD.page + ' 页" src="/api/read/page?path=' + enc + '&index=' + (RD.page - 1) + '">'
+    v.innerHTML = '<div class="rdpan" id="rdPan"><img id="rdImg" alt="第 ' + RD.page + ' 页" onload="readerImgFit()"'
+      + ' src="/api/read/page?path=' + enc + '&index=' + (RD.page - 1) + '"></div>'
+      + '<button class="rdnav prev" onclick="readerTurn(-1)" title="上一页">‹</button>'
       + '<button class="rdnav next" onclick="readerTurn(1)" title="下一页">›</button>';
-    $('rdModeHint').textContent = '左右翻页：用两侧箭头或键盘 ← → 翻页';
+    $('rdModeHint').textContent = '用两侧箭头或 ← → 键翻页';
   } else {
     v.className = 'rdview scroll';
     let h = '';
@@ -7123,7 +7245,7 @@ function renderReaderView(){
     v.innerHTML = h;
     v.scrollTop = 0;
     v.onscroll = readerOnScroll;
-    $('rdModeHint').textContent = '上下滚动：滚轮或拖动底部进度条切换页数';
+    $('rdModeHint').textContent = '滚轮或拖动底部进度条切换页数';
     const p = Math.max(1, Math.min(n, RD.page || 1));
     if (p > 1){
       const rev = RD.loadRev, path = f.path;
@@ -7131,6 +7253,7 @@ function renderReaderView(){
     }
   }
   updateRdProgress();
+  readerApplyZoom(false);
 }
 function updateRdProgress(){
   const n = RD.pages.length || 0;
@@ -7152,7 +7275,11 @@ function readerGoPage(p, fromUser){
   if (RD.tab !== 'read'){ updateRdProgress(); return; }
   if (RD.mode === 'horiz'){
     const img = $('rdImg'); const f = readerFile();
-    if (img && f) img.src = '/api/read/page?path=' + encodeURIComponent(f.path) + '&index=' + (p - 1);
+    if (img && f){
+      /* 换页时先清掉上一页的缩放尺寸，等新图加载后由 readerImgFit 按新宽高比重算 */
+      img.style.width = ''; img.style.height = '';
+      img.src = '/api/read/page?path=' + encodeURIComponent(f.path) + '&index=' + (p - 1);
+    }
   } else {
     const v = $('rdView');
     const el = v.querySelector('.rdpage[data-index="' + (p - 1) + '"]');
@@ -7202,6 +7329,49 @@ function readerSetMode(mode){
   if (rs) rs.checked = RD.mode === 'scroll';
   if (rh) rh.checked = RD.mode === 'horiz';
   renderReaderView();
+}
+/* ---------- 阅读缩放：默认 100%，可拉大 / 拉小（按钮或 Ctrl + 滚轮；点百分比恢复 100%） ---------- */
+function readerZoomSet(z, center){
+  RD.zoom = Math.round(clampNum(z, 25, 400));
+  readerApplyZoom(center !== false);
+  /* 滚动模式缩放后停留在当前页：重新对齐到这一页的页首 */
+  if (RD.mode === 'scroll' && RD.tab === 'read' && RD.pages.length && (RD.page || 1) > 1) readerGoPage(RD.page, true);
+}
+function readerZoomStep(d){ readerZoomSet((RD.zoom || 100) + d, true); }
+function readerZoomReset(){ readerZoomSet(100, true); }
+function readerImgFit(){ readerApplyZoom(true); }
+function readerApplyZoom(center){
+  const v = $('rdView');
+  if (!v) return;
+  const z = (RD.zoom || 100) / 100;
+  v.style.setProperty('--rdz', String(z));
+  const zv = $('rdZoomVal');
+  if (zv) zv.textContent = (RD.zoom || 100) + '%';
+  if (RD.mode !== 'horiz' || RD.tab !== 'read') return;
+  const pan = $('rdPan'), img = $('rdImg');
+  if (!pan || !img || !img.naturalWidth || !img.naturalHeight) return;
+  /* 100% = 整页适配舞台（不放大超过原始像素）；缩放按比例乘在适配后的宽高上 */
+  const aw = Math.max(20, pan.clientWidth - 20), ah = Math.max(20, pan.clientHeight - 20);
+  const fit = Math.min(1, aw / img.naturalWidth, ah / img.naturalHeight);
+  img.style.width = Math.max(1, Math.round(img.naturalWidth * fit * z)) + 'px';
+  img.style.height = Math.max(1, Math.round(img.naturalHeight * fit * z)) + 'px';
+  if (center){
+    pan.scrollLeft = Math.max(0, Math.round((pan.scrollWidth - pan.clientWidth) / 2));
+    pan.scrollTop = Math.max(0, Math.round((pan.scrollHeight - pan.clientHeight) / 2));
+  }
+}
+function readerZoomBind(){
+  const stage = $('rdStage');
+  if (!stage || stage._zoomBound) return;
+  stage._zoomBound = true;
+  stage.addEventListener('wheel', function(e){
+    if (!e.ctrlKey || PAGE !== 'reader' || RD.tab !== 'read' || !RD.pages.length) return;
+    e.preventDefault();
+    readerZoomStep(e.deltaY < 0 ? 10 : -10);
+  }, {passive:false});
+  window.addEventListener('resize', function(){
+    if (PAGE === 'reader' && RD.tab === 'read') readerApplyZoom(false);
+  });
 }
 async function loadReaderMeta(){
   const f = readerFile();
@@ -7632,7 +7802,9 @@ window.UI = {
 loadCfg().then(() => { report(); syncTermWidth(); renderRenTokens(); });
 layoutBind();     /* 轨道绑定与页面无关，先绑好；真正量尺寸在进入刮削页时做 */
 convLayoutBind();
+convColBind();
 readerLayoutBind();
+readerZoomBind();
 /* 外部 id 改动后，系列链接框跟着重算：删 id → 那条链接消失，补 id → 链接出现 */
 ['bangumiId', 'mangaUpdatesId', 'mangaDexId', 'kxxId', 'aniListId', 'malId', 'mangaBakaId']
   .forEach(function(k){
