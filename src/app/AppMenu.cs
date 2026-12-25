@@ -61,7 +61,8 @@ namespace ComicManager
             {
                 Check("首页(_H)", "page:home", "page", "home"),
                 Check("格式转换(_C)", "page:convert", "page", "convert"),
-                Check("元数据刮削(_S)", "page:scrape", "page", "scrape")
+                Check("元数据刮削(_S)", "page:scrape", "page", "scrape"),
+                Check("漫画在线阅读(_R)", "page:reader", "page", "reader")
             }));
 
             tree.Add(Pair("格式转换(_C)", new List<Item>

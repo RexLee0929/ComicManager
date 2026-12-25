@@ -118,6 +118,43 @@ max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 table.convedit td.n{color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
 table.convedit input[type=text]{min-height:24px;padding:2px 5px;font-size:11.5px;width:100%}
 table.convedit input[type=checkbox]{width:13px;height:13px;margin:0}
+/* 在线阅读页：三栏（系列 / 选册 / 阅读与元数据），同样可拖分割 */
+main.reader{--c1:240px;--c2:270px;
+  grid-template-columns:var(--c1) 11px var(--c2) 11px minmax(0,1fr);
+  column-gap:0;row-gap:0}
+main.reader>section:nth-of-type(1){grid-column:1;grid-row:1}
+main.reader>section:nth-of-type(2){grid-column:3;grid-row:1}
+main.reader>section:nth-of-type(3){grid-column:5;grid-row:1}
+main.reader>.spx[data-sp="c1"]{grid-column:2;grid-row:1}
+main.reader>.spx[data-sp="c2"]{grid-column:4;grid-row:1}
+.rdbar{display:flex;align-items:center;gap:8px;margin-bottom:6px;flex:none}
+.rdbar .seg{flex:none}
+.rdbar .hint{margin:0}
+.rdstage{flex:1 1 0;min-height:0;display:flex;border:1px solid var(--line);border-radius:6px;background:#FAFAFA;overflow:hidden}
+.rdview{flex:1;min-width:0;min-height:0}
+.rdview.scroll{overflow-y:auto;padding:10px;display:flex;flex-direction:column;align-items:center;gap:10px}
+.rdview.scroll .rdpage{position:relative;width:100%;max-width:100%;display:flex;justify-content:center}
+.rdview.scroll img{max-width:100%;height:auto;display:block;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.08)}
+.rdview.horiz{display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden;height:100%}
+.rdview.horiz img{max-width:100%;max-height:100%;object-fit:contain;display:block;user-select:none}
+.rdview .rdnav{position:absolute;top:50%;transform:translateY(-50%);width:34px;height:64px;border-radius:6px;
+  background:rgba(255,255,255,.86);border:1px solid var(--line);font-size:22px;line-height:1;display:flex;
+  align-items:center;justify-content:center;cursor:pointer;z-index:2;padding:0}
+.rdview .rdnav.prev{left:8px}
+.rdview .rdnav.next{right:8px}
+.rdprog{display:flex;align-items:center;gap:8px;margin-top:8px;flex:none}
+.rdprog input[type=range]{flex:1;min-width:80px;width:auto;min-height:0;height:20px;padding:0;border:none;
+  background:transparent;accent-color:var(--accent);cursor:pointer;box-shadow:none}
+.rdprog input[type=range]:focus{border:none;padding:0;background:transparent}
+.rdprog .rdlabel{font-size:11.5px;color:var(--muted);white-space:nowrap;min-width:72px;text-align:right;font-variant-numeric:tabular-nums}
+.rdmeta{flex:1 1 0;min-height:0;overflow:auto;margin-top:2px;user-select:text}
+.rdmeta table.prev{width:100%;table-layout:fixed}
+.rdmeta table.prev td:first-child{width:120px;color:var(--muted);white-space:nowrap}
+.rdmeta table.prev td.mono{font-family:inherit;white-space:pre-wrap;word-break:break-word}
+.rdmeta details{margin-top:8px;border-top:1px solid var(--line2);padding-top:6px}
+.rdmeta summary{cursor:pointer;font-size:11.5px;color:var(--muted);padding:2px 0}
+.rdxml{white-space:pre-wrap;word-break:break-all;font-family:Consolas,"Courier New",monospace;font-size:11px;
+  background:#FAFAFA;border:1px solid var(--line);border-radius:6px;padding:8px;margin:4px 0 0;line-height:1.45;user-select:text}
 /* 需要「头部固定 + 列表自己滚」的面板：系列列表、搜索结果都用它 */
 .panel.stack{display:flex;flex-direction:column}
 .panel.stack>*:last-child{min-height:0}
@@ -619,8 +656,9 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
       <span class="tab on" onclick="go('home')">首页</span>
       <span class="tab" onclick="go('convert')">出版漫画格式转换</span>
       <span class="tab" onclick="go('scrape')">出版漫画元数据刮削</span>
+      <span class="tab" onclick="go('reader')">漫画在线阅读</span>
       <span class="sp"></span>
-      <span class="tip">两个功能共用同一份源目录设置</span>
+      <span class="tip">格式转换、元数据刮削与在线阅读共用同一份目录设置</span>
       <span class="tab" onclick="settings()" title="设置（Ctrl+,）">设置</span>
     </div>
 
@@ -652,6 +690,7 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
       <span class="tab" onclick="go('home')">首页</span>
       <span class="tab on" onclick="go('convert')">出版漫画格式转换</span>
       <span class="tab" onclick="go('scrape')">出版漫画元数据刮削</span>
+      <span class="tab" onclick="go('reader')">漫画在线阅读</span>
       <span class="sp"></span>
       <span class="tip" id="convTip"></span>
       <span class="tab" onclick="settings()" title="设置（Ctrl+,）">设置</span>
@@ -742,6 +781,7 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
       <span class="tab" onclick="go('home')">首页</span>
       <span class="tab" onclick="go('convert')">出版漫画格式转换</span>
       <span class="tab on" onclick="go('scrape')">出版漫画元数据刮削</span>
+      <span class="tab" onclick="go('reader')">漫画在线阅读</span>
       <span class="sp"></span>
       <span class="tip">Ctrl+E 打开选中漫画所在目录</span>
       <span class="tab" onclick="settings()" title="设置（Ctrl+,）">设置</span>
@@ -1114,6 +1154,72 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
           </div>
         </div>
 
+    </main>
+  </section>
+
+  <!-- ============================ 漫画在线阅读 ============================ -->
+  <section class="page" id="pg-reader">
+    <div class="nav">
+      <span class="tab" onclick="go('home')">首页</span>
+      <span class="tab" onclick="go('convert')">出版漫画格式转换</span>
+      <span class="tab" onclick="go('scrape')">出版漫画元数据刮削</span>
+      <span class="tab on" onclick="go('reader')">漫画在线阅读</span>
+      <span class="sp"></span>
+      <span class="tip">左侧选系列 → 中间选册 → 右侧阅读或查看元数据</span>
+      <span class="tab" onclick="settings()" title="设置（Ctrl+,）">设置</span>
+    </div>
+
+    <main class="reader">
+      <section class="col">
+        <div class="panel stack" style="flex:1 1 0;min-height:0">
+          <h2>系列<span class="cnt" id="rdSeriesCount"></span><span class="rt" id="rdSeriesHint"></span></h2>
+          <div class="row" style="margin-bottom:6px;align-items:center;flex-wrap:wrap">
+            <button class="mini" id="btnRdScan" onclick="readerScan()" title="扫描扫描范围里的 CBZ 系列">扫描目录</button>
+            <button class="mini" onclick="settings('scan')" title="打开设置里的扫描范围">扫描范围</button>
+          </div>
+          <div class="slist" id="rdSeriesList"><div class="empty">点「扫描目录」查找漫画系列</div></div>
+        </div>
+      </section>
+
+      <section class="col">
+        <div class="panel stack" style="flex:1 1 0;min-height:0">
+          <h2>选册<span class="cnt" id="rdFileCount"></span><span class="rt" id="rdSeriesName"></span></h2>
+          <div class="slist" id="rdFileList"><div class="empty">先在左侧选一个系列</div></div>
+        </div>
+      </section>
+
+      <section class="col col3">
+        <div class="panel stack" style="flex:1 1 0;min-height:0">
+          <h2>阅读<span class="cnt" id="rdTitle"></span>
+            <span class="rt">
+              <span class="tabs sm" style="display:inline-flex">
+                <button id="rdTabRead" class="on" onclick="readerTab('read')">阅读</button>
+                <button id="rdTabMeta" onclick="readerTab('meta')">元数据</button>
+              </span>
+            </span>
+          </h2>
+          <div class="rdbar" id="rdModeBar">
+            <div class="seg" style="width:190px;flex:none">
+              <input type="radio" name="rdmode" id="rdm_scroll" value="scroll" checked onchange="readerSetMode('scroll')"><label for="rdm_scroll">上下滚动</label>
+              <input type="radio" name="rdmode" id="rdm_horiz" value="horiz" onchange="readerSetMode('horiz')"><label for="rdm_horiz">左右翻页</label>
+            </div>
+            <span class="hint" id="rdModeHint">上下滚动：滚轮或拖动底部进度条切换页数</span>
+          </div>
+          <div class="rdstage" id="rdStage">
+            <div class="rdview" id="rdView"><div class="empty">先在左侧选系列，再在中间选一册</div></div>
+          </div>
+          <div class="rdprog" id="rdProg">
+            <button class="mini" id="rdPrev" onclick="readerTurn(-1)" title="上一页">‹</button>
+            <input type="range" id="rdSlider" min="1" max="1" step="1" value="1" oninput="readerSlide(this.value)" aria-label="阅读进度（按页）">
+            <button class="mini" id="rdNext" onclick="readerTurn(1)" title="下一页">›</button>
+            <span class="rdlabel" id="rdPageLabel">0 / 0 页</span>
+          </div>
+          <div class="rdmeta" id="rdMeta" style="display:none"><div class="empty">点「元数据」读取</div></div>
+        </div>
+      </section>
+
+      <div class="spx" data-sp="c1" title="拖动调整「系列」栏宽度（双击恢复默认）"></div>
+      <div class="spx" data-sp="c2" title="拖动调整「选册」栏宽度（双击恢复默认）"></div>
     </main>
   </section>
 </div>
@@ -1725,9 +1831,9 @@ function clampScore(v){
 
 /* 页面切换：三页都在 DOM 里，只切显示 —— 不重新加载，切回来时状态还在 */
 function go(page){
-  if (page !== 'convert' && page !== 'scrape') page = 'home';
+  if (page !== 'convert' && page !== 'scrape' && page !== 'reader') page = 'home';
   PAGE = page;
-  ['home','convert','scrape'].forEach(p => {
+  ['home','convert','scrape','reader'].forEach(p => {
     $('pg-' + p).classList.toggle('on', p === page);
   });
   closeConfirm();
@@ -1740,6 +1846,11 @@ function go(page){
     pollScrape();
     layoutBind();
     requestAnimationFrame(function(){ layoutInit(); syncTermWidth(); });
+  }
+  if (page === 'reader'){
+    readerLayoutBind();
+    requestAnimationFrame(function(){ readerLayoutInit(); });
+    if (!RD.series.length) renderReaderAll();
   }
   report();
 }
@@ -6741,6 +6852,7 @@ function layoutBind(){
 window.addEventListener('resize', function(){
   if (PAGE === 'convert') convLayoutApply();
   else if (PAGE === 'scrape') layoutApply();
+  else if (PAGE === 'reader') readerLayoutApply();
 });
 
 /* ---------- 刮削进度 ---------- */
@@ -6832,6 +6944,395 @@ async function pollScrape(){
       current: j.current || ''});
     renderScrapeLog(j.log);
   }catch(e){}
+}
+
+/* ================================================================
+   漫画在线阅读页：系列扫描 → 选册 → 阅读（上下滚动 / 左右翻页）与元数据
+   ================================================================ */
+const RD = { series: [], sel: -1, file: -1, pages: [], page: 1, mode: 'scroll', tab: 'read',
+             meta: null, metaRev: 0, loadRev: 0, scanBusy: false };
+let RD_SCROLL_LOCK = 0;
+
+function readerSeries(){ return (RD.sel >= 0 && RD.series[RD.sel]) ? RD.series[RD.sel] : null; }
+function readerFile(){
+  const s = readerSeries();
+  return (s && RD.file >= 0 && s.files && s.files[RD.file]) ? s.files[RD.file] : null;
+}
+function readerScan(){
+  if (RD.scanBusy) return;
+  const src = scanSources();
+  if (!src.length){ toast('请先在「设置 → 元数据刮削 → 扫描范围」里添加扫描目录'); settings('scan'); return; }
+  RD.scanBusy = true;
+  $('rdSeriesList').innerHTML = '<div class="empty">扫描中…</div>';
+  $('rdSeriesHint').textContent = '';
+  api('/api/scrape/scan', {sources: src, log: false}).then(function(j){
+    RD.scanBusy = false;
+    if (!j || j.err){ $('rdSeriesList').innerHTML = '<div class="empty">出错：' + esc((j && j.err) || '扫描失败') + '</div>'; return; }
+    RD.series = j.series || [];
+    RD.sel = -1; RD.file = -1; RD.pages = []; RD.meta = null; RD.page = 1; RD.loadRev++; RD.metaRev++;
+    $('rdSeriesHint').textContent = RD.series.length ? RD.series.length + ' 个系列 · ' + (j.files || 0) + ' 本' : '没有找到 CBZ';
+    renderReaderSeries();
+    renderReaderFiles();
+    renderReaderStage();
+  }).catch(function(e){
+    RD.scanBusy = false;
+    $('rdSeriesList').innerHTML = '<div class="empty">出错：' + esc((e && e.message) || e) + '</div>';
+  });
+}
+function renderReaderSeries(){
+  const box = $('rdSeriesList');
+  if (!RD.series.length){
+    box.innerHTML = '<div class="empty">' + (RD.scanBusy ? '扫描中…' : '点「扫描目录」查找漫画系列') + '</div>';
+    $('rdSeriesCount').textContent = '';
+    return;
+  }
+  $('rdSeriesCount').textContent = '　' + RD.series.length + ' 个';
+  let h = '';
+  RD.series.forEach(function(s, i){
+    h += '<div class="srow' + (i === RD.sel ? ' on' : '') + '" onclick="readerPickSeries(' + i + ')">'
+      + '<div class="nm"><div class="n1">' + esc(s.name) + '</div></div>'
+      + '<span class="ct">' + (s.files ? s.files.length : 0) + ' 本</span></div>';
+  });
+  box.innerHTML = h;
+}
+function renderReaderFiles(){
+  const s = readerSeries();
+  const box = $('rdFileList');
+  $('rdSeriesName').textContent = s ? s.name : '';
+  $('rdFileCount').textContent = s ? '　' + ((s.files || []).length) + ' 本' : '';
+  if (!s){
+    box.innerHTML = '<div class="empty">先在左侧选一个系列</div>';
+    return;
+  }
+  const files = s.files || [];
+  if (!files.length){
+    box.innerHTML = '<div class="empty">这个系列没有 CBZ</div>';
+    return;
+  }
+  let h = '';
+  files.forEach(function(f, i){
+    const title = f.localTitle || f.title || f.name || '';
+    h += '<div class="srow' + (i === RD.file ? ' on' : '') + '" onclick="readerPickFile(' + i + ')">'
+      + '<div class="nm"><div class="n1">' + esc((f.label ? f.label + '　' : '') + title) + '</div>'
+      + '<div class="n2">' + esc(f.name || '') + '</div></div>'
+      + '<span class="ct">' + (f.pages || 0) + ' 页</span></div>';
+  });
+  box.innerHTML = h;
+}
+function readerPickSeries(i){
+  if (i === RD.sel) return;
+  RD.sel = i; RD.file = -1; RD.pages = []; RD.meta = null; RD.page = 1;
+  RD.loadRev++; RD.metaRev++;
+  renderReaderSeries();
+  renderReaderFiles();
+  renderReaderStage();
+  readerTab('read');
+}
+function readerPickFile(i){
+  const s = readerSeries();
+  if (!s || !s.files || !s.files[i]) return;
+  RD.file = i; RD.page = 1; RD.pages = []; RD.meta = null;
+  RD.jumpTarget = -1; RD.jumpUntil = 0;
+  RD.loadRev++; RD.metaRev++;
+  renderReaderFiles();
+  readerUpdateHeader();
+  readerTab('read');
+  loadReaderPages();
+}
+function readerUpdateHeader(){
+  const f = readerFile();
+  if (!f){ $('rdTitle').textContent = ''; $('rdTitle').title = ''; return; }
+  const title = f.label ? (f.label + ' · ' + (f.localTitle || f.title || f.name || '')) : (f.localTitle || f.title || f.name || '');
+  $('rdTitle').textContent = '　' + title;
+  $('rdTitle').title = f.path || '';
+}
+async function loadReaderPages(){
+  const f = readerFile();
+  if (!f){ renderReaderStage(); return; }
+  const rev = ++RD.loadRev;
+  const v = $('rdView'); v.className = 'rdview';
+  v.innerHTML = '<div class="empty">载入页面中…</div>';
+  RD.pages = []; RD.page = 1; RD.jumpTarget = -1; RD.jumpUntil = 0;
+  updateRdProgress();
+  try {
+    const j = await api('/api/read/pages', {path: f.path});
+    if (rev !== RD.loadRev) return;
+    if (!j || j.err){ v.innerHTML = '<div class="empty">打开失败：' + esc((j && j.err) || '未知错误') + '</div>'; return; }
+    RD.pages = j.entries || [];
+    RD.page = 1;
+    renderReaderView();
+  } catch(e){
+    if (rev === RD.loadRev) v.innerHTML = '<div class="empty">打开失败：' + esc((e && e.message) || e) + '</div>';
+  }
+}
+function renderReaderStage(){
+  if (RD.tab === 'meta'){
+    loadReaderMeta();
+    return;
+  }
+  renderReaderView();
+}
+function readerTab(tab){
+  RD.tab = tab === 'meta' ? 'meta' : 'read';
+  const isMeta = RD.tab === 'meta';
+  $('rdTabRead').classList.toggle('on', !isMeta);
+  $('rdTabMeta').classList.toggle('on', isMeta);
+  $('rdModeBar').style.display = isMeta ? 'none' : '';
+  $('rdStage').style.display = isMeta ? 'none' : '';
+  $('rdProg').style.display = isMeta ? 'none' : '';
+  $('rdMeta').style.display = isMeta ? '' : 'none';
+  if (isMeta) loadReaderMeta();
+  else renderReaderView();
+}
+function renderReaderView(){
+  if (RD.tab === 'meta') return;
+  const v = $('rdView');
+  const f = readerFile();
+  if (!f){
+    v.className = 'rdview';
+    v.innerHTML = '<div class="empty">先在左侧选系列，再在中间选一册</div>';
+    updateRdProgress();
+    return;
+  }
+  const n = RD.pages.length;
+  if (!n){ updateRdProgress(); return; }
+  const enc = encodeURIComponent(f.path);
+  if (RD.mode === 'horiz'){
+    RD.page = Math.max(1, Math.min(n, RD.page || 1));
+    v.className = 'rdview horiz';
+    v.onscroll = null;
+    v.innerHTML = '<button class="rdnav prev" onclick="readerTurn(-1)" title="上一页">‹</button>'
+      + '<img id="rdImg" alt="第 ' + RD.page + ' 页" src="/api/read/page?path=' + enc + '&index=' + (RD.page - 1) + '">'
+      + '<button class="rdnav next" onclick="readerTurn(1)" title="下一页">›</button>';
+    $('rdModeHint').textContent = '左右翻页：用两侧箭头或键盘 ← → 翻页';
+  } else {
+    v.className = 'rdview scroll';
+    let h = '';
+    for (let i = 0; i < n; i++){
+      h += '<div class="rdpage" data-index="' + i + '"><img loading="' + (i > 1 ? 'lazy' : 'eager')
+        + '" onload="readerImgLoaded(this,' + i + ')" src="/api/read/page?path=' + enc + '&index=' + i + '" alt="第 ' + (i + 1) + ' 页"></div>';
+    }
+    v.innerHTML = h;
+    v.scrollTop = 0;
+    v.onscroll = readerOnScroll;
+    $('rdModeHint').textContent = '上下滚动：滚轮或拖动底部进度条切换页数';
+    const p = Math.max(1, Math.min(n, RD.page || 1));
+    if (p > 1){
+      const rev = RD.loadRev, path = f.path;
+      setTimeout(function(){ if (RD.loadRev === rev && readerFile() && readerFile().path === path) readerGoPage(p, false); }, 0);
+    }
+  }
+  updateRdProgress();
+}
+function updateRdProgress(){
+  const n = RD.pages.length || 0;
+  if (!n) RD.page = 0;
+  const sl = $('rdSlider');
+  sl.max = Math.max(1, n);
+  sl.value = Math.max(1, Math.min(Math.max(1, n), RD.page || 1));
+  sl.disabled = !n;
+  $('rdPageLabel').textContent = n ? ((RD.page || 1) + ' / ' + n + ' 页') : '0 / 0 页';
+  $('rdPrev').disabled = !n || (RD.page || 1) <= 1;
+  $('rdNext').disabled = !n || (RD.page || 1) >= n;
+}
+function readerGoPage(p, fromUser){
+  const n = RD.pages.length;
+  if (!n) return;
+  p = parseInt(p, 10) || 1;
+  p = Math.max(1, Math.min(n, p));
+  RD.page = p;
+  if (RD.tab !== 'read'){ updateRdProgress(); return; }
+  if (RD.mode === 'horiz'){
+    const img = $('rdImg'); const f = readerFile();
+    if (img && f) img.src = '/api/read/page?path=' + encodeURIComponent(f.path) + '&index=' + (p - 1);
+  } else {
+    const v = $('rdView');
+    const el = v.querySelector('.rdpage[data-index="' + (p - 1) + '"]');
+    if (el){
+      RD_SCROLL_LOCK = Date.now() + 220;
+      RD.jumpTarget = p - 1;
+      RD.jumpUntil = Date.now() + 2500;
+      const delta = el.getBoundingClientRect().top - v.getBoundingClientRect().top + v.scrollTop - 8;
+      v.scrollTop = Math.max(0, delta);
+    }
+  }
+  updateRdProgress();
+}
+function readerImgLoaded(img, index){
+  if (RD.mode !== 'scroll' || RD.tab !== 'read') return;
+  if (RD.jumpTarget !== index || Date.now() > (RD.jumpUntil || 0)) return;
+  const v = $('rdView');
+  const el = img.closest('.rdpage');
+  if (!el || !v) return;
+  RD_SCROLL_LOCK = Date.now() + 150;
+  const delta = el.getBoundingClientRect().top - v.getBoundingClientRect().top + v.scrollTop - 8;
+  v.scrollTop = Math.max(0, delta);
+}
+function readerSlide(v){ readerGoPage(v, true); }
+function readerTurn(d){
+  if (!RD.pages.length) return;
+  readerGoPage((RD.page || 1) + d, true);
+}
+function readerOnScroll(){
+  if (RD.mode !== 'scroll' || RD.tab !== 'read') return;
+  if (Date.now() < RD_SCROLL_LOCK) return;
+  const v = $('rdView');
+  const pages = v.querySelectorAll('.rdpage');
+  if (!pages.length) return;
+  const vrect = v.getBoundingClientRect();
+  const threshold = vrect.top + Math.min(140, vrect.height * 0.3);
+  let cur = 1;
+  for (let i = 0; i < pages.length; i++){
+    if (pages[i].getBoundingClientRect().top <= threshold) cur = i + 1;
+    else break;
+  }
+  if (cur !== RD.page){ RD.page = cur; updateRdProgress(); }
+}
+function readerSetMode(mode){
+  RD.mode = mode === 'horiz' ? 'horiz' : 'scroll';
+  const rs = $('rdm_scroll'), rh = $('rdm_horiz');
+  if (rs) rs.checked = RD.mode === 'scroll';
+  if (rh) rh.checked = RD.mode === 'horiz';
+  renderReaderView();
+}
+async function loadReaderMeta(){
+  const f = readerFile();
+  if (!f){ $('rdMeta').innerHTML = '<div class="empty">先选一册漫画</div>'; return; }
+  const rev = ++RD.metaRev;
+  $('rdMeta').innerHTML = '<div class="empty">读取元数据中…</div>';
+  try {
+    const j = await api('/api/read/meta', {path: f.path});
+    if (rev !== RD.metaRev) return;
+    if (!j || j.err){ $('rdMeta').innerHTML = '<div class="empty">读取失败：' + esc((j && j.err) || '未知错误') + '</div>'; return; }
+    RD.meta = j;
+    renderReaderMeta();
+  } catch(e){
+    if (rev === RD.metaRev) $('rdMeta').innerHTML = '<div class="empty">读取失败：' + esc((e && e.message) || e) + '</div>';
+  }
+}
+function renderReaderMeta(){
+  const j = RD.meta;
+  if (!j) return;
+  const box = $('rdMeta');
+  let h = '<div class="hint" style="margin:0 0 6px">' + esc(j.file || '') + '　·　' + (j.pages || 0) + ' 页</div>';
+  if (!j.meta){
+    h += '<div class="empty">包内没有 ComicInfo.xml</div>';
+  } else {
+    const extra = [['month', '出版月'], ['day', '出版日'], ['pageCount', '页数'], ['scanInformation', '扫描信息'],
+                   ['volumeUrl', '单册链接'], ['inker', '描线'], ['colorist', '上色'], ['letterer', '嵌字'],
+                   ['coverArtist', '封面画师'], ['editor', '编辑'], ['characters', '角色'], ['teams', '团队'],
+                   ['locations', '地点'], ['alternateSeries', '备用系列'], ['alternateNumber', '备用号']];
+    const labels = {};
+    FIELD_LABELS.concat(extra).forEach(function(p){ labels[p[0]] = p[1]; });
+    let rows = '';
+    Object.keys(j.meta).forEach(function(k){
+      const v = j.meta[k];
+      if (v == null || String(v).trim() === '') return;
+      rows += '<tr><td>' + esc(labels[k] || k) + '</td><td class="mono">' + esc(String(v)) + '</td></tr>';
+    });
+    h += rows ? '<table class="prev"><tbody>' + rows + '</tbody></table>' : '<div class="empty">ComicInfo.xml 没有非空字段</div>';
+  }
+  if (j.xml) h += '<details><summary>ComicInfo.xml 原文</summary><pre class="rdxml">' + esc(j.xml) + '</pre></details>';
+  if (j.series) h += '<details><summary>系列元数据（series.json）</summary><pre class="json">' + jsonView(JSON.stringify(j.series)) + '</pre></details>';
+  box.innerHTML = h;
+  box.scrollTop = 0;
+}
+
+/* ---------- 阅读页三栏布局：可拖动调整间距，双击恢复默认 ---------- */
+const LAY_RD = {key: 'cm.layout.reader', v: null, used: null};
+function readerLayoutMain(){ return document.querySelector('main.reader'); }
+function readerLayoutBounds(){
+  const el = readerLayoutMain();
+  if (!el) return null;
+  const W = el.clientWidth - 22;
+  const v = LAY_RD.v || (LAY_RD.v = {});
+  const c1 = v.c1 || 0, c2 = v.c2 || 0;
+  return {c1: [170, Math.max(170, W - 22 - c2 - 360)], c2: [190, Math.max(190, W - 22 - c1 - 360)]};
+}
+function readerLayoutApply(){
+  const el = readerLayoutMain();
+  if (!el || !LAY_RD.v) return;
+  const b = readerLayoutBounds();
+  if (!b) return;
+  const used = {
+    c1: clampNum(LAY_RD.v.c1, b.c1[0], b.c1[1]),
+    c2: clampNum(LAY_RD.v.c2, b.c2[0], b.c2[1])
+  };
+  LAY_RD.used = used;
+  el.style.setProperty('--c1', Math.round(used.c1) + 'px');
+  el.style.setProperty('--c2', Math.round(used.c2) + 'px');
+}
+function readerLayoutInit(){
+  const el = readerLayoutMain();
+  if (!el) return;
+  const secs = el.querySelectorAll('section');
+  if (secs.length < 3 || el.clientWidth < 200 || el.clientHeight < 200) return;
+  if (LAY_RD.v && LAY_RD.v.c1){ readerLayoutApply(); return; }
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(LAY_RD.key) || '{}') || {}; } catch(e){ saved = {}; }
+  LAY_RD.v = {
+    c1: saved.c1 || secs[0].getBoundingClientRect().width,
+    c2: saved.c2 || secs[1].getBoundingClientRect().width
+  };
+  readerLayoutApply();
+}
+function readerLayoutBind(){
+  document.querySelectorAll('main.reader .spx').forEach(function(sp){
+    if (sp._bound) return;
+    sp._bound = true;
+    const kind = sp.dataset.sp;
+    sp.addEventListener('pointerdown', function(e){
+      if (e.button !== 0) return;
+      const el = readerLayoutMain();
+      if (!el) return;
+      readerLayoutInit();
+      if (!LAY_RD.v) return;
+      const secs = el.querySelectorAll('section');
+      if (secs.length < 2) return;
+      const v0 = {c1: secs[0].getBoundingClientRect().width, c2: secs[1].getBoundingClientRect().width};
+      const x0 = e.clientX;
+      sp.classList.add('drag');
+      document.body.classList.add('col-resize');
+      try { sp.setPointerCapture(e.pointerId); } catch(err){}
+      function move(ev){
+        if (kind === 'c1') LAY_RD.v.c1 = v0.c1 + (ev.clientX - x0);
+        else if (kind === 'c2') LAY_RD.v.c2 = v0.c2 + (ev.clientX - x0);
+        readerLayoutApply();
+      }
+      function up(){
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        sp.classList.remove('drag');
+        document.body.classList.remove('col-resize');
+        if (LAY_RD.used) LAY_RD.v = Object.assign({}, LAY_RD.used);
+        try { localStorage.setItem(LAY_RD.key, JSON.stringify(LAY_RD.used || {})); } catch(err){}
+      }
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+      e.preventDefault();
+    });
+    sp.addEventListener('dblclick', function(e){
+      e.preventDefault();
+      const el = readerLayoutMain();
+      if (!el) return;
+      const secs = el.querySelectorAll('section');
+      if (secs.length < 2) return;
+      ['--c1', '--c2'].forEach(function(k){ el.style.removeProperty(k); });
+      LAY_RD.v = {c1: secs[0].getBoundingClientRect().width, c2: secs[1].getBoundingClientRect().width};
+      readerLayoutApply();
+      try { localStorage.removeItem(LAY_RD.key); } catch(err){}
+      toast('布局已恢复默认');
+    });
+  });
+}
+function renderReaderAll(){
+  renderReaderSeries();
+  renderReaderFiles();
+  readerUpdateHeader();
+  if (!RD.tab) RD.tab = 'read';
+  readerTab(RD.tab);
 }
 
 /* ================================================================
@@ -7016,6 +7517,16 @@ document.addEventListener('keydown', e => {
   const k = (e.key || '').toLowerCase();
 
   /* 设置：Ctrl+, 打开；Esc 关闭（先关设置，再关确认条） */
+  if (PAGE === 'reader' && RD.tab === 'read' && !e.ctrlKey && !e.metaKey
+      && (k === 'arrowleft' || k === 'arrowright')){
+    const t = e.target;
+    const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+    if (!typing){
+      e.preventDefault();
+      readerTurn(k === 'arrowright' ? 1 : -1);
+      return;
+    }
+  }
   if (e.ctrlKey && (k === ',' || k === '，')){ e.preventDefault(); settings(); return; }
   if (k === 'escape' && $('renModal').classList.contains('on')){
     e.preventDefault(); closeRename(); return;
@@ -7091,10 +7602,11 @@ window.UI = {
     $('scLog').innerHTML = '<div class="empty">暂无日志</div>';
     $('log').innerHTML = '<div class="empty">暂无日志</div>'; },
   clearPreview(){
-    $('prevBox').innerHTML = '<div class="empty">点「预演」查看命名结果</div>';
+    $('prevBox').innerHTML = '<div class="empty">选好系列后点「预演」</div>';
     $('prevCount').textContent = '';
     showPreText('点「生成预览」看将要写进包里的 ComicInfo.xml');
   },
+  readerScan(){ if (PAGE !== 'reader') go('reader'); readerScan(); },
   reload(){ booting = true; loadCfg().then(() => { report(); }); },
   report(){ report(); },
   toast(m){ toast(m); },
@@ -7104,6 +7616,7 @@ window.UI = {
 loadCfg().then(() => { report(); syncTermWidth(); renderRenTokens(); });
 layoutBind();     /* 轨道绑定与页面无关，先绑好；真正量尺寸在进入刮削页时做 */
 convLayoutBind();
+readerLayoutBind();
 /* 外部 id 改动后，系列链接框跟着重算：删 id → 那条链接消失，补 id → 链接出现 */
 ['bangumiId', 'mangaUpdatesId', 'mangaDexId', 'kxxId', 'aniListId', 'malId', 'mangaBakaId']
   .forEach(function(k){

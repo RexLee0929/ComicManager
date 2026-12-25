@@ -795,6 +795,12 @@ namespace ComicManager
                         WriteCover(ns, req);
                         return;
                     }
+                    // 在线阅读：按页取 CBZ 里的单张图片
+                    if (req.Method == "GET" && req.Path == "/api/read/page")
+                    {
+                        WriteReaderPage(ns, req);
+                        return;
+                    }
 
                     int code; string body, type;
                     Route(req, out code, out body, out type);
@@ -983,6 +989,87 @@ namespace ComicManager
             ns.Flush();
         }
 
+        /// <summary>阅读接口只读 .cbz / .zip：先确认路径与扩展名再打开压缩包。</summary>
+        static bool ReadableArchivePath(string path, out string full)
+        {
+            full = "";
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            try { full = Path.GetFullPath(path.Trim()); } catch { return false; }
+            var ext = (Path.GetExtension(full) ?? "").ToLowerInvariant();
+            if (ext != ".cbz" && ext != ".zip") return false;
+            return File.Exists(full);
+        }
+
+        /// <summary>包内可作为阅读页的图片条目，按文件名排序（与首图封面同一套过滤规则）。</summary>
+        static List<ZipArchiveEntry> ReaderPageEntries(ZipArchive zip)
+        {
+            var list = new List<ZipArchiveEntry>();
+            foreach (var e in zip.Entries)
+            {
+                var n = e.FullName;
+                if (string.IsNullOrEmpty(n) || n.EndsWith("/")) continue;
+                if (n.IndexOf("__MACOSX", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                var slash = n.LastIndexOf('/');
+                var name = slash >= 0 ? n.Substring(slash + 1) : n;
+                if (name.Length == 0 || name.StartsWith(".")) continue;
+                if (!IsImageName(n)) continue;
+                list.Add(e);
+            }
+            list.Sort((a, b) => string.Compare(a.FullName, b.FullName, StringComparison.OrdinalIgnoreCase));
+            return list;
+        }
+
+        static void WriteReaderPage(NetworkStream ns, Req req)
+        {
+            try
+            {
+                var file = QueryValue(req.Query, "path");
+                var idx = QueryValue(req.Query, "index");
+                string full;
+                if (!ReadableArchivePath(file, out full))
+                {
+                    WriteResponse(ns, 404, "{}", "application/json; charset=utf-8");
+                    return;
+                }
+                int index;
+                if (!int.TryParse(idx, out index) || index < 0)
+                {
+                    WriteResponse(ns, 404, "{}", "application/json; charset=utf-8");
+                    return;
+                }
+                byte[] bytes = null;
+                string type = "image/jpeg";
+                using (var fs = File.OpenRead(full))
+                using (var zip = new ZipArchive(fs, ZipArchiveMode.Read))
+                {
+                    var pages = ReaderPageEntries(zip);
+                    if (index >= pages.Count)
+                    {
+                        WriteResponse(ns, 404, "{}", "application/json; charset=utf-8");
+                        return;
+                    }
+                    var entry = pages[index];
+                    using (var st = entry.Open())
+                    using (var ms = new MemoryStream())
+                    {
+                        st.CopyTo(ms);
+                        bytes = ms.ToArray();
+                    }
+                    var ext = Path.GetExtension(entry.FullName).ToLowerInvariant();
+                    type = ext == ".png" ? "image/png" : ext == ".webp" ? "image/webp"
+                         : ext == ".gif" ? "image/gif" : ext == ".bmp" ? "image/bmp"
+                         : ext == ".avif" ? "image/avif" : "image/jpeg";
+                }
+                var head = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: " + type
+                    + "\r\nContent-Length: " + bytes.Length
+                    + "\r\nCache-Control: private, max-age=300\r\nConnection: close\r\n\r\n");
+                ns.Write(head, 0, head.Length);
+                ns.Write(bytes, 0, bytes.Length);
+                ns.Flush();
+            }
+            catch (Exception ex) { Log("读取漫画页失败：" + ex.Message, "w"); }
+        }
+
         static void WriteResponse(NetworkStream ns, int code, string body, string type)
         {
             var bytes = Encoding.UTF8.GetBytes(body ?? "");
@@ -1093,6 +1180,64 @@ namespace ComicManager
                 if (req.Path == "/api/preview")
                 {
                     body = MiniJson.Serialize(RunPreview(data));
+                    return;
+                }
+                /* 在线阅读：列出 CBZ 的图片页条目（只返回页数与条目名，不吐图片）。 */
+                if (req.Path == "/api/read/pages")
+                {
+                    body = MiniJson.Serialize(Guard(delegate
+                    {
+                        string full;
+                        if (!ReadableArchivePath(Core.GetStr(data, "path", ""), out full))
+                            return new Dictionary<string, object> { { "err", "文件不存在或不是 CBZ" } };
+                        using (var fs = File.OpenRead(full))
+                        using (var zip = new ZipArchive(fs, ZipArchiveMode.Read))
+                        {
+                            var pages = ReaderPageEntries(zip);
+                            var entries = new List<object>();
+                            foreach (var e in pages) entries.Add(e.FullName);
+                            return new Dictionary<string, object>
+                            {
+                                {"pages", pages.Count}, {"entries", entries.ToArray()},
+                                {"file", Path.GetFileName(full)}
+                            };
+                        }
+                    }));
+                    return;
+                }
+                /* 在线阅读：读取该册包内 ComicInfo.xml（以及同目录 series.json，如果有）。 */
+                if (req.Path == "/api/read/meta")
+                {
+                    body = MiniJson.Serialize(Guard(delegate
+                    {
+                        string full;
+                        if (!ReadableArchivePath(Core.GetStr(data, "path", ""), out full))
+                            return new Dictionary<string, object> { { "err", "文件不存在或不是 CBZ" } };
+                        Metadata meta = null;
+                        string rawXml = null;
+                        int pages = 0;
+                        using (var fs = File.OpenRead(full))
+                        using (var zip = new ZipArchive(fs, ZipArchiveMode.Read))
+                        {
+                            pages = ReaderPageEntries(zip).Count;
+                            meta = ComicInfo.ReadFromArchive(zip);
+                            if (meta != null) rawXml = ComicInfo.ReadRawFromArchive(zip);
+                        }
+                        Dictionary<string, object> series = null;
+                        try
+                        {
+                            var side = Path.Combine(Path.GetDirectoryName(full) ?? "", "series.json");
+                            if (File.Exists(side))
+                                series = MiniJson.Parse(File.ReadAllText(side, Encoding.UTF8)) as Dictionary<string, object>;
+                        }
+                        catch { }
+                        return new Dictionary<string, object>
+                        {
+                            {"file", Path.GetFileName(full)}, {"pages", pages},
+                            {"meta", meta == null ? null : Scrape.MetaToJson(meta)},
+                            {"xml", rawXml ?? ""}, {"series", series}
+                        };
+                    }));
                     return;
                 }
                 /* 转换页扫描源目录：返回按文件列出的「可转换系列」条目（含将被识别与转换的字段）。 */
