@@ -383,20 +383,13 @@ namespace ComicManager
 
         /// <summary>
         /// Kavita 系档位的「不写 Number」规则（界面开关，切到 Kavita 档默认开）：
-        /// 正传有卷 → 只写 Volume，Number 清空（Kavita 排卷只看 Volume，双写没有意义）；
-        /// 话（没有卷）→ 只写 Number，不再把话抄成卷号。
-        /// 番外的号位归 <see cref="SpecialVolumeZero"/> 管。
+        /// 只作用于普通类型（Format 为空）的正传 —— 有卷 → 只写 Volume，Number 清空
+        /// （Kavita 排卷只看 Volume，双写没有意义）；话（没有卷）→ 只写 Number，不再把话抄成卷号。
+        /// 番外 / OneShot / TPB 等其他类型不受这条开关影响。
         /// 写入时的明确开关：单册表单里手动填的 Number 同样不落盘（2.1.1 起）；
         /// WriteCbz 的跳过判定按关闭渲染，磁盘残留的 Number 照样修得掉。
         /// </summary>
         public bool SkipNumber;
-
-        /// <summary>
-        /// 「番外卷号占 0」（界面开关，Kavita Custom 档默认开）：番外的 Volume 写 0 而不是清空，
-        /// Number 按原有顺序照写 —— Specials 区里靠它排序，也不会跟正传挤进同一张卷卡片。
-        /// 关掉则回到第 5 步的行为：番外卷号清空。
-        /// </summary>
-        public bool SpecialVolumeZero;
 
         /// <summary>Kavita 系（原版 / Custom）档位判定。</summary>
         public static bool IsKavitaFamily(string target)
@@ -505,7 +498,12 @@ namespace ComicManager
 
             // 1. 系列名里的卷号后缀。Komga 默认会把 Series + Volume 显示成「系列名 (卷号)」，
             //    用户可能把那个显示名直接抄进了 Series 字段，于是卷号在名字里出现两次。
-            if (opt.SplitSeriesVolume)
+            bool oneShot = IsOneShot(m);
+            bool tpb = IsTpb(m);
+            bool normal = IsNormalFormat(m);
+            bool skipNumber = opt.SkipNumber && MetaOptions.IsKavitaFamily(opt.Target) && normal;
+
+            if (opt.SplitSeriesVolume && !tpb && !oneShot)
             {
                 var hit = TrailingVolume.Match(m.Series ?? "");
                 if (hit.Success)
@@ -525,29 +523,33 @@ namespace ComicManager
             bool hasVol = !string.IsNullOrEmpty(m.Volume);
             bool hasNum = !string.IsNullOrEmpty(m.Number);
 
-            if (MetaOptions.IsKavitaFamily(opt.Target))
+            // TPB 的卷 / 话必须手填，不替用户补号；OneShot 固定为空。
+            if (!tpb && !oneShot)
             {
-                // 「不写 Number」开着时不抄：话就该留在 Number（进 Kavita 的章节区按号排），
-                // 抄成卷号反而把话伪装成了卷。
-                if (!opt.SkipNumber && !hasVol && hasNum && opt.FillMissingNumbers)
+                if (MetaOptions.IsKavitaFamily(opt.Target))
                 {
-                    int v;
-                    if (TryFirstInt(m.Number, out v)) m.Volume = v.ToString(CultureInfo.InvariantCulture);
+                    // 「不写 Number」开着（仅普通类型）时不抄：话就该留在 Number（进 Kavita 的章节区按号排），
+                    // 抄成卷号反而把话伪装成了卷。
+                    if (!skipNumber && !hasVol && hasNum && opt.FillMissingNumbers)
+                    {
+                        int v;
+                        if (TryFirstInt(m.Number, out v)) m.Volume = v.ToString(CultureInfo.InvariantCulture);
+                    }
+                    // Kavita 认 Format=Special 判特刊，不靠小数号
+                    if (string.IsNullOrEmpty(m.Format) && IsSpecial(m)) m.Format = "Special";
                 }
-                // Kavita 认 Format=Special 判特刊，不靠小数号
-                if (string.IsNullOrEmpty(m.Format) && IsSpecial(m)) m.Format = "Special";
-            }
-            else if (opt.Target == "komga")
-            {
-                if (!hasNum && hasVol && opt.FillMissingNumbers) m.Number = m.Volume;
-            }
-            else
-            {
-                if (!hasNum && hasVol && opt.FillMissingNumbers) m.Number = m.Volume;
-                if (!hasVol && hasNum && opt.FillMissingNumbers)
+                else if (opt.Target == "komga")
                 {
-                    int v;
-                    if (TryFirstInt(m.Number, out v)) m.Volume = v.ToString(CultureInfo.InvariantCulture);
+                    if (!hasNum && hasVol && opt.FillMissingNumbers) m.Number = m.Volume;
+                }
+                else
+                {
+                    if (!hasNum && hasVol && opt.FillMissingNumbers) m.Number = m.Volume;
+                    if (!hasVol && hasNum && opt.FillMissingNumbers)
+                    {
+                        int v;
+                        if (TryFirstInt(m.Number, out v)) m.Volume = v.ToString(CultureInfo.InvariantCulture);
+                    }
                 }
             }
 
@@ -574,44 +576,28 @@ namespace ComicManager
                     m.Number = m.Volume;
             }
 
-            // 5. 番外不挂卷号。番外本来就不属于任何一卷，写着 Volume=1 会跟正传第 1 卷
-            //    挤进同一张卷卡片（Kavita 里点进卷 1 会看到「正传第 1 话 + 番外」），
-            //    连带把系列级的 ISBN / Web 继承成番外那一本（番外没有书号 → 显示 Not set）。
-            //    Kavita 认 Format=Special 就把它放进 Specials 区；Komga 档保留卷号（它只按 Number 排）。
-            //    手动编辑时跳过：用户特意给番外留的卷号（比如只清了话）不能被这条吃掉，
-            //    否则改完永远和盘上一致 → 第二次写入「跳过」，看着就像怎么改都没用。
-            if (!opt.ManualEdit && opt.Target != "komga" && IsSpecial(m))
-            {
-                m.Volume = "";
-                if (string.IsNullOrEmpty(m.Format)) m.Format = "Special";
-            }
-
-            // 5b. Kavita 系 + 「不写 Number」：卷 / 话各写各的，不双写（只管正传）。
-            //     正传有卷 → Number 清空（排卷只看 Volume）；正传无卷有话 → Number 原样写。
-            //     番外的号位归 5c 的「番外卷号占 0」开关管。
-            //     SkipNumber 是写入时的明确开关，手动编辑的册同样生效 ——
-            //     开关开着，单册表单里填的 Number 也不落盘（「不管填没填值都不写」）。
-            //     WriteCbz 的「跳过判定」用的严格渲染会把 SkipNumber 关掉
-            //     （见 WriteCbz 里 strict 那几行），所以这里对开关无条件生效不会
-            //     修不掉磁盘残留：严格渲染按原值走，磁盘有 Number=5 就渲染 5，
-            //     新值渲染成空 → 有差异 → 照写。
-            if (opt.SkipNumber && MetaOptions.IsKavitaFamily(opt.Target)
-                && !IsSpecial(m) && !string.IsNullOrEmpty(m.Volume))
-            {
-                m.Number = "";
-            }
-
-            // 5c. 「番外卷号占 0」（独立开关，Custom 档默认开）：覆盖第 5 步的清空 ——
-            //     番外 Volume 写 0，Number 按原有顺序照写（Specials 区里靠 Number 排序）。
-            //     跟 SkipNumber 相互独立：只开这一个也生效。
-            //     手动编辑的册仍以手填卷号为准（ManualEdit 门控保留）：
-            //     「不写 Number」清正传的话号是写入时的明确开关才越过手动值，
-            //     番外占 0 不越过 —— 用户特意给番外填的卷号不能被程序吃掉。
-            if (!opt.ManualEdit && opt.SpecialVolumeZero && MetaOptions.IsKavitaFamily(opt.Target)
-                && IsSpecial(m))
+            // 5. 番外（SP）在 Kavita 系固定占 0 卷：不跟正传挤进同一张卷卡片，
+            //    但 Specials 区仍靠 Number 排序，所以 Number 原样保留。
+            //    以前这是可关的界面开关；现在只要单册类型是 Special 就固定为 0（Komga 档除外，
+            //    它靠 Number 的 x.5 插队，保留卷号）。
+            //    手动编辑也按这条走：表单里选择 SP 时卷号就实时显示 0，后端也统一落 0。
+            if (opt.Target != "komga" && IsSpecial(m))
             {
                 m.Volume = "0";
                 if (string.IsNullOrEmpty(m.Format)) m.Format = "Special";
+            }
+
+            // 5b. Kavita 系 + 「不写 Number」：只作用于普通类型；卷 / 话各写各的，不双写。
+            //     正传有卷 → Number 清空（排卷只看 Volume）；正传无卷有话 → Number 原样写。
+            //     番外 / OneShot / TPB / Annual / Omnibus 等其他类型不适用这条开关。
+            if (skipNumber && IsNormalFormat(m) && !string.IsNullOrEmpty(m.Volume))
+                m.Number = "";
+
+            // 5c. OneShot：卷号与话号都为空；TPB：保持用户手填的卷 / 话，不参与任何自动规则。
+            if (oneShot)
+            {
+                m.Volume = "";
+                m.Number = "";
             }
 
             // 6. 关掉「生成收藏」时不写 SeriesGroup。
@@ -619,6 +605,28 @@ namespace ComicManager
             //    清空以后重新 Scan 一次，那个只有一本书的收藏就不会再被补回去
             //    （已存在的收藏要自己去 Kavita 里删，扫描不会删用户建的收藏）。
             if (!opt.WriteSeriesGroup) m.SeriesGroup = "";
+        }
+
+        /// <summary>普通类型：Format 为空（或写成 Normal）。「不写 Number」等规则只作用于这一类。</summary>
+        public static bool IsNormalFormat(Metadata m)
+        {
+            var f = (m == null ? "" : (m.Format ?? "")).Trim();
+            return f.Length == 0 || f.Equals("Normal", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>OneShot 单本完结：卷号与话号都为空。</summary>
+        public static bool IsOneShot(Metadata m)
+        {
+            var f = (m == null ? "" : (m.Format ?? "")).Trim();
+            return f.Equals("One-Shot", StringComparison.OrdinalIgnoreCase)
+                || f.Equals("OneShot", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>TPB：卷号与话号必须手动填写，不依赖自动生成。</summary>
+        public static bool IsTpb(Metadata m)
+        {
+            var f = (m == null ? "" : (m.Format ?? "")).Trim();
+            return f.Equals("TPB", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>特刊判定：Format 已标明，或标签里写了番外/特别篇。</summary>

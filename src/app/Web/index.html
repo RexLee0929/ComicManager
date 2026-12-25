@@ -1328,9 +1328,6 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
               <div class="switch" title="Kavita 系档位的写号规则：正传只写卷（Volume），话只写话（Number），两个字段不互相抄。单册里手动改过的册以手动值为准。切到 Kavita / Kavita Custom 档自动打开，可以手动关掉；Komga 档不生效。">
                 <span class="t">不写 Number</span>
                 <input type="checkbox" id="stSkipNum"><label class="track" for="stSkipNum"></label></div>
-              <div class="switch" title="番外的卷号写成 0（而不是清空），Number 按原有顺序保留 —— Specials 区里靠 Number 排序，也不会跟正传挤进同一张卷卡片。独立开关：关掉则番外卷号直接清空。Kavita Custom 档默认打开；Komga 档不生效。">
-                <span class="t">番外卷号占 0</span>
-                <input type="checkbox" id="stSpVolZero"><label class="track" for="stSpVolZero"></label></div>
               <div class="switch" title="把来源站的封面下载成系列目录里的 cover.jpg。">
                 <span class="t">下载系列封面</span>
                 <input type="checkbox" id="stCover"><label class="track" for="stCover"></label></div>
@@ -1778,7 +1775,6 @@ function getCfg(){
     scrape_target: SC.target,
     scrape_backup: $('stBackup').checked,
     scrape_skip_number: $('stSkipNum').checked,
-    scrape_sp_vol_zero: $('stSpVolZero').checked,
     scrape_cover: $('stCover').checked,
     scrape_cover_overwrite: $('stCoverOver').checked,
     scrape_collections: $('stCollections').checked,
@@ -1984,11 +1980,9 @@ async function loadCfg(){
   applyScrapeTarget(c.scrape_target || 'kavitacustom');
   $('stBackup').checked = c.scrape_backup === true;
   $('stVolumeTitle').checked = c.volume_title_fallback === true;
-  /* 「不写 Number」「番外卷号占 0」：applyScrapeTarget 已按档位给了默认值，存过的话以配置为准 */
+  /* 「不写 Number」：applyScrapeTarget 已按档位给了默认值，存过的话以配置为准 */
   if (c.scrape_skip_number !== undefined && SC.target !== 'komga')
     $('stSkipNum').checked = !!c.scrape_skip_number;
-  if (c.scrape_sp_vol_zero !== undefined && SC.target !== 'komga')
-    $('stSpVolZero').checked = !!c.scrape_sp_vol_zero;
   $('stCover').checked = c.scrape_cover !== false;
   $('stCoverOver').checked = !!c.scrape_cover_overwrite;
   $('stCollections').checked = c.scrape_collections !== false;
@@ -2690,18 +2684,13 @@ function applyScrapeTarget(t){
   SC.target = t;
   const e = document.querySelector('input[name=starget][value="' + t + '"]');
   if (e) e.checked = true;
-  /* 切档位时重置两个写号开关的默认值：不写 Number —— Kavita 系开、Komga 关；
-     番外卷号占 0 —— 只有 Kavita Custom 默认开，原版档保持卷号清空的老行为；
-     之后仍可手动改，改过的值由 loadCfg 从配置里恢复 */
+  /* 切档位时重置写号开关的默认值：不写 Number —— Kavita 系开、Komga 关；
+     之后仍可手动改，改过的值由 loadCfg 从配置里恢复。
+     番外（SP）卷号固定 0 不再有开关：Kavita 系一律 0，Komga 档保持 x.5 插队。 */
   const sw = $('stSkipNum');
   if (sw){
     if (t === 'komga'){ sw.checked = false; sw.disabled = true; }
     else { sw.disabled = false; sw.checked = true; }
-  }
-  const swz = $('stSpVolZero');
-  if (swz){
-    if (t === 'komga'){ swz.checked = false; swz.disabled = true; }
-    else { swz.disabled = false; swz.checked = (t === 'kavitacustom'); }
   }
   setScrapeHint();
   syncPerFileFields();   // 单册面板的「话」输入框要跟着开关状态走
@@ -2751,12 +2740,12 @@ function setScrapeHint(){
   const h = $('stgHint'), p = $('presetHint');
   if (SC.target === 'kavitacustom'){
     h.textContent = 'Kavita Custom 按 Volume 归类，番外靠 Format=Special 识别；链接逗号、空格都认，外部 id 直接进「外部元数据」。';
-    if (p) p.textContent = '预设：系列名末尾的「(3)」拆成卷号；正传只写卷、话只写话（不写 Number 默认开）；'
-      + '番外 Volume 占 0、Number 保序落 Specials；series.json 写 Custom 侧车全量字段。';
+    if (p) p.textContent = '预设：系列名末尾的「(3)」拆成卷号；普通类型只写卷、话只写话（不写 Number 默认开）；'
+      + '番外（SP）Volume 固定 0、Number 保序落 Specials；series.json 写 Custom 侧车全量字段。';
   } else if (SC.target === 'kavita'){
     h.textContent = 'Kavita（原版）按 Volume 归类，番外靠 Format=Special 识别；多个链接写逗号分隔（原版只按逗号认外部 id）。';
-    if (p) p.textContent = '预设：系列名末尾的「(3)」拆成卷号；正传只写卷、话只写话（不写 Number 默认开）；'
-      + '番外 Volume 占 0、Number 保序落 Specials；series.json 写 Mylar 格式（原版不读，留着无害）。';
+    if (p) p.textContent = '预设：系列名末尾的「(3)」拆成卷号；普通类型只写卷、话只写话（不写 Number 默认开）；'
+      + '番外（SP）Volume 固定 0、Number 保序落 Specials；series.json 写 Mylar 格式（原版不读，留着无害）。';
   } else {
     h.textContent = 'Komga 按 Number 排序，番外写 x.5 才能插在正传之间；多个链接写空格分隔（它只按空格拆）。';
     if (p) p.textContent = '预设：不拆系列名里的括号数字（Number 说了算）；番外写成 0.5 / 1.5 这类小数号；series.json 写 Mylar 格式。';
@@ -3669,6 +3658,20 @@ function fillForm(m){
   if (typeof refreshSeriesCover === 'function') refreshSeriesCover();
 }
 
+/* 单册类型的号位规则（与后端 ComicInfo.Normalize 对齐）：
+   - 普通（Format 为空）：Kavita 系且「不写 Number」开着时，话号清空并置灰；
+   - SP（Special）：Kavita 系卷号固定 0（实时预览 / 模型一致），话号保留用于 Specials 排序；
+   - OneShot：卷号与话号都为空，两格置灰；
+   - TPB：卷号与话号强制手填（可编辑），不套用自动规则。 */
+function fileFormatKind(fmt){
+  const t = String(fmt || '').trim().toLowerCase();
+  if (!t || t === 'normal') return 'normal';
+  if (t === 'special') return 'special';
+  if (t === 'one-shot' || t === 'oneshot') return 'oneshot';
+  if (t === 'tpb') return 'tpb';
+  return 'other';
+}
+
 /*
   单册字段（单册标题 / 特殊类型 / ISBN）在整组模式下没有意义：
   每本的值不一样，显示一个「整组共用值」只会让人以为所有本都会被写成同一个。
@@ -3681,12 +3684,7 @@ function syncPerFileFields(){
   /* 多本系列停在「整组」时，单册字段一律锁死：这些字段每本不同，
      让它们可编辑就等着「写入整组」把 18 卷写成同一个书名 / 同一个书号。 */
   const lock = multi && !f;
-  /* 「不写 Number」开着（Kavita 系档位）：正传只写卷，话号不落盘 ——
-     输入框置灰标注，值留在模型里不动（开关关掉或换档位后原值还在）。
-     番外相反：卷号占 0，话号要照写排序。 */
-  const skip = SC.target !== 'komga' && $('stSkipNum').checked && !!f;
-  const spz = SC.target !== 'komga' && $('stSpVolZero').checked && !!f;
-  const special = !!(f && f.format === 'Special');
+  const lockText = '这些字段每册不同：先在上面选一个号（V01 / SP01）';
 
   ['f_volume', 'f_number', 'f_title', 'f_format', 'f_gtin', 'f_fweb', 'f_fsummary',
    'f_fyear', 'f_fmonth', 'f_fday']
@@ -3696,20 +3694,54 @@ function syncPerFileFields(){
       e.disabled = lock;
       const box = e.closest('.fld');
       if (box) box.classList.toggle('muted', lock);
-      e.title = lock ? '这些字段每册不同：先在上面选一个号（V01 / SP01）' : '';
+      e.title = lock ? lockText : '';
     });
 
   const num = $('f_number');
-  if (num && !lock && skip && !special){
-    num.disabled = true;
-    const box = num.closest('.fld');
-    if (box) box.classList.add('muted');
-    num.title = '「不写 Number」开着：正传只写卷，这一格的值不会落盘（生成预览可核对）';
-  }
   const vol = $('f_volume');
-  if (vol && !lock && special && SC.target !== 'komga'){
-    vol.title = spz ? '番外：卷号落 0（进 Specials 区），话号按原顺序保留'
-                    : '番外：卷号清空（「番外卷号占 0」没开），话号按原顺序保留';
+  if (!lock && f && f.path === SHOWN_FILE){
+    const fmt = $('f_format') ? $('f_format').value : (f.format || '');
+    const kind = fileFormatKind(fmt);
+    const kav = SC.target !== 'komga';
+    const skip = kav && $('stSkipNum').checked;
+    let vDis = false, nDis = false, vMut = false, nMut = false, vTip = '', nTip = '';
+    if (kind === 'special'){
+      if (kav){
+        if (vol) vol.value = '0';
+        f.volume = '0';
+        vDis = true; vMut = true;
+        vTip = '番外（SP）：卷号固定为 0（进 Specials 区），话号可填作排序';
+      } else {
+        vTip = '番外（SP）：Komga 档保留卷号，话号按 x.5 排在正传之间';
+      }
+      nTip = '番外（SP）：话号用于 Specials 区排序，不套用「不写 Number」';
+    } else if (kind === 'oneshot'){
+      if (vol) vol.value = '';
+      if (num) num.value = '';
+      f.volume = ''; f.number = '';
+      vDis = nDis = vMut = nMut = true;
+      vTip = nTip = 'One-Shot：卷号与话号为空';
+    } else if (kind === 'tpb'){
+      vTip = nTip = 'TPB：卷号与话号需手动填写，不自动生成';
+    } else if (kind === 'normal' && skip){
+      if (num) num.value = '';
+      nDis = true; nMut = true;
+      nTip = '「不写 Number」只作用于普通类型：普通册只写卷号，话号清空、不落盘（模型里的原值保留，关掉开关会恢复）';
+    } else if (kind === 'other'){
+      vTip = nTip = '该特殊类型不套用「不写 Number」，卷号与话号按填写值写入';
+    }
+    if (vol){
+      vol.disabled = vDis || lock;
+      const box = vol.closest('.fld');
+      if (box) box.classList.toggle('muted', vMut || lock);
+      if (!lock) vol.title = vTip || '';
+    }
+    if (num){
+      num.disabled = nDis || lock;
+      const box = num.closest('.fld');
+      if (box) box.classList.toggle('muted', nMut || lock);
+      if (!lock) num.title = nTip || '';
+    }
   }
 
   /* 多卷合一：一个目录只有一本时没有可合的多卷 —— 置灰说明原因。
@@ -3797,9 +3829,18 @@ function readForm(){
   const f = activeFile();
   if (f && f.path === SHOWN_FILE){
     const volume = $('f_volume').value.trim(), format = $('f_format').value;
+    const kind = fileFormatKind(format), kav = SC.target !== 'komga';
     const refreshTitle = volume !== (f.volume || '') || format !== (f.format || '');
-    f.volume = volume;
-    f.number = $('f_number').value.trim();
+    if (kind === 'special' && kav){
+      f.volume = '0';
+    } else if (kind === 'oneshot'){
+      f.volume = ''; f.number = '';
+    } else {
+      f.volume = volume;
+      /* 普通 + 不写 Number：输入框显示空，但模型保留原话号，关掉开关或切档位后能恢复 */
+      if (!(kind === 'normal' && kav && $('stSkipNum').checked))
+        f.number = $('f_number').value.trim();
+    }
     readVolumeFields(f);
     f.format = format;
     if (refreshTitle) refreshFileTitle();
@@ -5602,7 +5643,6 @@ async function writeJobs(jobs, single){
     target: SC.target,
     backup: $('stBackup').checked,
     skipNumber: $('stSkipNum').checked,
-    spVolZero: $('stSpVolZero').checked,
     cover: $('stCover').checked,
     coverOverwrite: $('stCoverOver').checked,
     collections: $('stCollections').checked,
@@ -6009,7 +6049,7 @@ async function previewOne(s, m, f){
     DATE_KEYS.forEach(k => { meta[k] = file[k]; });
   return api('/api/scrape/preview', {meta, seriesMeta: job.meta, target: SC.target, restore: job.restore, manual: file.manual,
     collections: $('stCollections').checked, skipNumber: $('stSkipNum').checked,
-    spVolZero: $('stSpVolZero').checked, pageCount: f.pages, totalIssues: job.totalIssues});
+    pageCount: f.pages, totalIssues: job.totalIssues});
 }
 
 async function doPreviewMeta(){
@@ -6478,7 +6518,19 @@ $('confirmOk').addEventListener('click', () => {
 document.addEventListener('change', e => {
   if (e.target.name === 'target'){ setTargetHint(); saveCfg(); return; }
   if (e.target.name === 'starget'){ applyScrapeTarget(e.target.value); saveCfg(); return; }
-  if (e.target.id === 'stSkipNum' || e.target.id === 'stSpVolZero'){ syncPerFileFields(); saveCfg(); return; }
+  if (e.target.id === 'stSkipNum'){ syncPerFileFields(); saveCfg(); return; }
+  if (e.target.id === 'f_format'){
+    const f0 = activeFile();
+    /* 切到 TPB：清掉之前自动生成的号，强制重新手填（普通切换不清，保留用户已填的值） */
+    if (f0 && f0.path === SHOWN_FILE && fileFormatKind(e.target.value) === 'tpb'){
+      $('f_volume').value = ''; $('f_number').value = '';
+    }
+    META = readForm();
+    syncPerFileFields();
+    refreshFileTitle();
+    if (ETAB === 'diff') renderDiff();
+    saveCfg(); return;
+  }
   if (e.target.id === 'stVolumeTitle'){
     refreshFileTitle();
     if (ETAB === 'diff') renderDiff();

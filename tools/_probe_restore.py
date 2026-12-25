@@ -437,6 +437,46 @@ window.addEventListener('load', () => setTimeout(async () => {
       && mixJob.files[1].title === '改二' && !mixJob.files[1].seriesOnly
       && mixJob.files[2].title === '改三' && !mixJob.files[2].seriesOnly,
       'apply-all syncs series fields to untouched volumes via seriesOnly while writing changed volumes');
+    // 2.2.6 号位规则：普通 + 不写 Number 清空话号；SP 卷号固定 0；OneShot 全空；TPB 可手填
+    const fmtSet = make('Formats', 4);
+    Object.assign(fmtSet.files[0], {label:'V01', volume:'3', number:'7', format:''});
+    Object.assign(fmtSet.files[1], {label:'SP01', volume:'3', number:'7', format:'Special'});
+    Object.assign(fmtSet.files[2], {label:'V02', volume:'2', number:'9', format:'One-Shot'});
+    Object.assign(fmtSet.files[3], {label:'V03', volume:'5', number:'11', format:'TPB'});
+    disk = [fmtSet];
+    await doScan();
+    selectSeries(0);
+    selectFile(0);
+    check($('stSkipNum').checked && $('f_format').value === '' && $('f_number').value === ''
+      && $('f_number').disabled && !$('f_volume').disabled, 'normal + skipNumber clears and disables number only');
+    check(fmtSet.files[0].number === '7' && buildJob(fmtSet, readForm(), 0).files[0].number === '7',
+      'normal skipNumber keeps model number so it can be restored later');
+    selectFile(1);
+    check($('f_volume').value === '0' && $('f_volume').disabled
+      && !$('f_number').disabled && $('f_number').value === '7', 'SP fills volume 0 disabled and keeps number editable');
+    selectFile(2);
+    check($('f_volume').value === '' && $('f_number').value === ''
+      && $('f_volume').disabled && $('f_number').disabled, 'OneShot clears and disables volume and number');
+    selectFile(3);
+    check($('f_volume').value === '5' && $('f_number').value === '11'
+      && !$('f_volume').disabled && !$('f_number').disabled, 'TPB keeps both values manually editable');
+    $('stSkipNum').checked = false;
+    selectFile(0);
+    check($('f_number').value === '7' && !$('f_number').disabled, 'turning skipNumber off restores the model number');
+    $('stSkipNum').checked = true;
+    const savedFmt = $('f_format').value;
+    selectFile(1);
+    $('f_format').value = 'TPB';
+    $('f_format').dispatchEvent(new Event('change', {bubbles:true}));
+    check($('f_volume').value === '' && $('f_number').value === '' && !$('f_volume').disabled && !$('f_number').disabled,
+      'switching to TPB clears auto numbers and forces manual entry');
+    $('f_format').value = 'One-Shot';
+    $('f_format').dispatchEvent(new Event('change', {bubbles:true}));
+    check($('f_volume').value === '' && $('f_number').value === '' && $('f_volume').disabled && $('f_number').disabled,
+      'switching to One-Shot clears and locks both fields');
+    $('f_format').value = 'Special';
+    $('f_format').dispatchEvent(new Event('change', {bubbles:true}));
+    check($('f_volume').value === '0' && $('f_volume').disabled, 'switching to SP shows volume 0 live');
     report.textContent = 'PASS';
   } catch (e) { report.textContent = e.stack || String(e); }
   document.body.appendChild(report);
@@ -972,6 +1012,24 @@ def run(exe, work, live=False):
         write(job(folder, init, [file(a, volume='1')]))
         check_date(ET.fromstring(raw(a)), NEW)
         print('PASS: repeat scrape restores Bangumi date after rollback')
+
+        def pxml(meta, target='kavita', **kw):
+            p = call('scrape/preview', dict(meta=meta, target=target, pageCount=3, **kw))
+            assert 'xml' in p, p
+            return p['xml']
+        xml = pxml(dict(series='Fmt', volume='3', number='7', format='Special'))
+        assert '<Volume>0</Volume>' in xml and '<Number>7</Number>' in xml, xml
+        xml = pxml(dict(series='Fmt', volume='2', number='9', format='One-Shot'), skipNumber=True)
+        assert '<Volume>' not in xml and '<Number>' not in xml and '<Format>One-Shot</Format>' in xml, xml
+        xml = pxml(dict(series='Book (9)', volume='', number='', format='TPB'), skipNumber=True)
+        assert '<Series>Book (9)</Series>' in xml and '<Volume>' not in xml and '<Number>' not in xml, xml
+        xml = pxml(dict(series='Fmt', volume='3', number='7', format=''), skipNumber=True)
+        assert '<Volume>3</Volume>' in xml and '<Number>' not in xml, xml
+        xml = pxml(dict(series='Fmt', volume='3', number='7', format='Annual'), skipNumber=True)
+        assert '<Volume>3</Volume>' in xml and '<Number>7</Number>' in xml, xml
+        xml = pxml(dict(series='Fmt', volume='3', number='7', format='Special'), target='komga')
+        assert '<Number>6.5</Number>' in xml and '<Volume>3</Volume>' in xml, xml
+        print('PASS: number rules for normal / SP / One-Shot / TPB and target presets')
     finally:
         if proc.poll() is None:
             proc.terminate()

@@ -1662,10 +1662,8 @@ namespace ComicManager
                         // 刮削页三档：Kavita Custom / Kavita（原版）/ Komga，缺省按 Kavita Custom
                         var opt = MetaOptions.Preset(Core.GetStr(data, "target", "kavitacustom"));
                         opt.WriteSeriesGroup = Core.GetBool(data, "collections", true);
-                        // 「不写 Number」：Kavita 系档位的界面开关，正传只写卷 / 话只写话
+                        // 「不写 Number」：Kavita 系档位的界面开关，只作用于普通类型
                         opt.SkipNumber = Core.GetBool(data, "skipNumber", false);
-                        // 「番外卷号占 0」：独立开关，Custom 档默认开；关掉则番外卷号清空
-                        opt.SpecialVolumeZero = Core.GetBool(data, "spVolZero", false);
                         opt.PreserveValues = Core.GetBool(data, "restore", false);
                         if (Core.GetBool(data, "manual", false))
                         {
@@ -1702,10 +1700,8 @@ namespace ComicManager
                         var metaOpt = MetaOptions.Preset(target);
                         // 生成收藏：Kavita 靠 SeriesGroup 自动建 Collections，关掉就不写这个标签
                         metaOpt.WriteSeriesGroup = Core.GetBool(data, "collections", true);
-                        // 「不写 Number」：Kavita 系档位的界面开关
+                        // 「不写 Number」：Kavita 系档位的界面开关，只作用于普通类型
                         metaOpt.SkipNumber = Core.GetBool(data, "skipNumber", false);
-                        // 「番外卷号占 0」：独立开关，Custom 档默认开
-                        metaOpt.SpecialVolumeZero = Core.GetBool(data, "spVolZero", false);
                         var opt = new MetaWriter.Options
                         {
                             // series.json 固定写（Kavita Custom 的系列数据全靠它），界面不再给开关
