@@ -16,7 +16,7 @@ namespace ComicManager
         public const string Email = "rexlee@rexleepro.com";
 
         /// <summary>编辑区里的测试版标识；正式发布时改回 false。</summary>
-        public static readonly bool IsDev = false;
+        public static readonly bool IsDev = true;
 
         static string _version;
 
