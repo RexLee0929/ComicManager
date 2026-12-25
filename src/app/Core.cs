@@ -23,6 +23,9 @@ namespace ComicManager
         public bool IsSpecial;
         public int Pages;
         public string Title = "";
+        /// <summary>手动指定的输出系列文件夹名 / 文件名（转换页改写结果时用）；空串走模板。</summary>
+        public string OutFolder = "";
+        public string OutFile = "";
         public Dictionary<string, string> Meta = new Dictionary<string, string>();
     }
 
@@ -330,6 +333,7 @@ namespace ComicManager
         // ---------------------------------------------------------- 输出命名
         public static string SeriesFolder(Item it, Dictionary<string, object> cfg)
         {
+            if (!string.IsNullOrWhiteSpace(it.OutFolder)) return SafeName(it.OutFolder.Trim(), 120);
             var name = it.Series;
             if (it.IsSpecial && GetStr(cfg, "special", "series") == "series")
                 name = name + " " + GetStr(cfg, "special_suffix", "番外");
@@ -338,6 +342,13 @@ namespace ComicManager
 
         public static string BuildFileName(Item it, Dictionary<string, object> cfg)
         {
+            if (!string.IsNullOrWhiteSpace(it.OutFile))
+            {
+                var custom = Path.GetFileName(it.OutFile.Trim());
+                var stem = custom.EndsWith(".cbz", StringComparison.OrdinalIgnoreCase)
+                    ? custom.Substring(0, custom.Length - 4) : custom;
+                if (stem.Length > 0) return SafeName(stem, 110) + ".cbz";
+            }
             var tpl = GetStr(cfg, "name_template", "{series} v{vol:02d}");
             int vol = it.Vol ?? 1;
             var core = tpl.Replace("{series}", it.Series)
@@ -618,6 +629,165 @@ namespace ComicManager
             var s = v.ToString();
             if (s.Length > 0) res.Add(s);
             return res;
+        }
+
+        /// <summary>把 JSON 里的 items 数组转成字典列表（兼容 object[] / ArrayList）。</summary>
+        public static List<Dictionary<string, object>> ItemList(object raw)
+        {
+            var res = new List<Dictionary<string, object>>();
+            if (raw == null) return res;
+            var arr = raw as object[];
+            if (arr == null)
+            {
+                var al = raw as System.Collections.ArrayList;
+                if (al != null) arr = al.Cast<object>().ToArray();
+            }
+            if (arr == null) return res;
+            foreach (var o in arr)
+            {
+                var d = o as Dictionary<string, object>;
+                if (d != null) res.Add(d);
+            }
+            return res;
+        }
+
+        /// <summary>
+        /// 按路径筛选源条目，并把转换页手动改过的结果（系列名 / 卷 / 番外 / 标题 / 标签 / 输出文件夹与文件名）盖上去。
+        /// 返回只包含 items 列表里出现过的文件；rawItems 为 null 表示没有筛选（旧接口走全量）。
+        /// </summary>
+        public static List<Item> ApplyOverrides(List<Item> items, object rawItems)
+        {
+            var overrides = ItemList(rawItems);
+            if (overrides.Count == 0) return new List<Item>();
+            var map = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var o in overrides)
+            {
+                var path = GetStr(o, "path", "").Trim();
+                if (path.Length == 0) continue;
+                try { path = Path.GetFullPath(path); } catch { }
+                map[path] = o;
+            }
+            var res = new List<Item>();
+            foreach (var it in items)
+            {
+                string key;
+                try { key = Path.GetFullPath(it.Src); } catch { key = it.Src; }
+                Dictionary<string, object> ov;
+                if (!map.TryGetValue(key, out ov)) continue;
+
+                if (ov.ContainsKey("series"))
+                {
+                    var series = GetStr(ov, "series", "").Trim();
+                    if (series.Length > 0) { it.Series = series; it.RawSeries = series; }
+                }
+                if (ov.ContainsKey("vol"))
+                {
+                    var vs = ov["vol"] == null ? "" : ov["vol"].ToString().Trim();
+                    int n;
+                    if (int.TryParse(vs, out n) && n >= 0) it.Vol = n;
+                    else if (vs.Length == 0) it.Vol = null;
+                }
+                if (ov.ContainsKey("special")) it.IsSpecial = GetBool(ov, "special", it.IsSpecial);
+                if (ov.ContainsKey("title")) it.Title = GetStr(ov, "title", "").Trim();
+                if (ov.ContainsKey("label")) it.Label = GetStr(ov, "label", "").Trim();
+                it.OutFolder = GetBool(ov, "folderEdited", false) ? GetStr(ov, "folder", "").Trim() : "";
+                it.OutFile = GetBool(ov, "fileEdited", false) ? GetStr(ov, "file", "").Trim() : "";
+                res.Add(it);
+            }
+            return res;
+        }
+
+        static int CountZipImages(ZipArchive zip)
+        {
+            int n = 0;
+            foreach (var e in zip.Entries)
+            {
+                if (e.FullName.EndsWith("/")) continue;
+                var ext = Path.GetExtension(e.FullName).ToLowerInvariant();
+                if (ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".webp"
+                    || ext == ".gif" || ext == ".bmp" || ext == ".avif") n++;
+            }
+            return n;
+        }
+
+        /// <summary>格式互转模式的扫描：列出源目录里的 CBZ 及其现有元数据，供转换页按系列多选。</summary>
+        public static List<Item> ScanRepack(Dictionary<string, object> cfg, List<string> errors, Action<string> log)
+        {
+            var files = new List<string>();
+            foreach (var s in GetList(cfg, "sources"))
+            {
+                if (string.IsNullOrEmpty(s) || !Directory.Exists(s)) continue;
+                files.AddRange(Directory.GetFiles(s, "*.cbz", SearchOption.AllDirectories));
+            }
+            files = files.OrderBy(x => x, StringComparer.Ordinal).ToList();
+            int limit = GetInt(cfg, "limit", 0);
+            if (limit > 0 && files.Count > limit) files = files.Take(limit).ToList();
+            if (log != null) log("找到 " + files.Count + " 个 CBZ");
+
+            var items = new List<Item>();
+            foreach (var f in files)
+            {
+                try
+                {
+                    Metadata meta = null;
+                    int pages = 0;
+                    using (var fs = File.OpenRead(f))
+                    using (var zip = new ZipArchive(fs, ZipArchiveMode.Read))
+                    {
+                        meta = ComicInfo.ReadFromArchive(zip);
+                        pages = CountZipImages(zip);
+                    }
+                    var series = meta != null && !string.IsNullOrWhiteSpace(meta.Series)
+                        ? meta.Series.Trim() : Path.GetFileName(Path.GetDirectoryName(f) ?? "");
+                    int vol = 1;
+                    if (meta != null)
+                    {
+                        double d;
+                        if (double.TryParse(meta.Volume, System.Globalization.NumberStyles.Float,
+                                System.Globalization.CultureInfo.InvariantCulture, out d)) vol = (int)d;
+                    }
+                    var fmt = meta == null ? "" : (meta.Format ?? "");
+                    bool special = !string.IsNullOrEmpty(fmt)
+                        && fmt.IndexOf("special", StringComparison.OrdinalIgnoreCase) >= 0;
+                    items.Add(new Item
+                    {
+                        Src = f,
+                        Series = series,
+                        RawSeries = series,
+                        Vol = vol,
+                        IsSpecial = special,
+                        Pages = pages,
+                        Label = special ? "SP" : "V" + vol.ToString("D2"),
+                        Title = meta == null ? "" : (meta.Title ?? "")
+                    });
+                }
+                catch (Exception ex)
+                {
+                    errors.Add(Path.GetFileName(f) + "：" + ex.Message);
+                }
+            }
+            return items;
+        }
+
+        /// <summary>格式互转的目标文件夹 / 文件名（与 Repack.RepackOne 保持一致，供扫描结果展示）。</summary>
+        public static string RepackFolder(Item it)
+        {
+            return SafeName(it.Series, 120);
+        }
+
+        public static string RepackFileName(Item it, Dictionary<string, object> cfg)
+        {
+            var tpl = GetStr(cfg, "target", "both") == "komga"
+                ? GetStr(cfg, "name_template_komga", "{series} #{vol3}")
+                : GetStr(cfg, "name_template", "{series} v{vol:02d}");
+            int vol = it.Vol ?? 1;
+            var core = tpl.Replace("{series}", it.Series)
+                          .Replace("{vol:02d}", vol.ToString("D2"))
+                          .Replace("{vol3}", vol.ToString("D3"))
+                          .Replace("{vol}", vol.ToString())
+                          .Replace("{num}", vol.ToString());
+            core = SafeName(core, 110);
+            return core + ".cbz";
         }
 
         // ---------------------------------------------------------- 转换

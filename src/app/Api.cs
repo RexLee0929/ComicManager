@@ -563,12 +563,14 @@ namespace ComicManager
         {
             try
             {
-                Log("扫描源目录…", "i");
+                var hasSelection = cfg.ContainsKey("items");
+                Log(hasSelection ? "读取选中系列…" : "扫描源目录…", "i");
                 var errors = new List<string>();
                 var items = Core.ScanSources(cfg, errors, delegate(string m) { Log(m, "i"); });
+                if (hasSelection) items = Core.ApplyOverrides(items, cfg["items"]);
                 lock (Sync) { _total = items.Count; _phase = "转换中"; }
                 foreach (var e in errors.Take(80)) Log("跳过 " + e, "w");
-                if (items.Count == 0) { Finish("没有可转换的文件"); return; }
+                if (items.Count == 0) { Finish(hasSelection ? "选中的系列没有可转换的文件" : "没有可转换的文件"); return; }
 
                 int jobs = Math.Max(1, Core.GetInt(cfg, "jobs", 6));
                 Log("共 " + items.Count + " 个文件，" + jobs + " 并发", "i");
@@ -626,9 +628,20 @@ namespace ComicManager
             try
             {
                 var files = new List<string>();
-                foreach (var s in Core.GetList(cfg, "sources"))
-                    if (Directory.Exists(s))
-                        files.AddRange(Directory.GetFiles(s, "*.cbz", SearchOption.AllDirectories).OrderBy(x => x));
+                if (cfg.ContainsKey("items"))
+                {
+                    foreach (var o in Core.ItemList(cfg["items"]))
+                    {
+                        var path = Core.GetStr(o, "path", "").Trim();
+                        if (path.Length > 0 && File.Exists(path)) files.Add(path);
+                    }
+                }
+                else
+                {
+                    foreach (var s in Core.GetList(cfg, "sources"))
+                        if (Directory.Exists(s))
+                            files.AddRange(Directory.GetFiles(s, "*.cbz", SearchOption.AllDirectories).OrderBy(x => x));
+                }
 
                 lock (Sync) { _total = files.Count; _phase = "互转中"; }
                 Log("找到 " + files.Count + " 个 CBZ → 目标 " + Core.GetStr(cfg, "target", "both"), "i");
@@ -666,21 +679,58 @@ namespace ComicManager
         static Dictionary<string, object> RunPreview(Dictionary<string, object> cfg)
         {
             var errors = new List<string>();
-            var items = Core.ScanSources(cfg, errors, delegate(string m) { Log(m, "i"); });
+            var mode = Core.GetStr(cfg, "mode", "convert");
+            var items = mode == "repack"
+                ? Core.ScanRepack(cfg, errors, delegate(string m) { Log(m, "i"); })
+                : Core.ScanSources(cfg, errors, delegate(string m) { Log(m, "i"); });
+            if (cfg.ContainsKey("items"))
+                items = Core.ApplyOverrides(items, cfg["items"]);
+            var rows = new List<object>();
+            foreach (var it in items)
+            {
+                var row = new Dictionary<string, object>
+                {
+                    {"src", Path.GetFileName(it.Src)},
+                    {"path", SafeFullPath(it.Src)},
+                    {"series", it.Series},
+                    {"title", it.Title},
+                    {"label", it.Label},
+                    {"folder", mode == "repack" ? Core.RepackFolder(it) : Core.SeriesFolder(it, cfg)},
+                    {"file", mode == "repack" ? Core.RepackFileName(it, cfg) : Core.BuildFileName(it, cfg)},
+                    {"pages", it.Pages},
+                    {"vol", it.Vol ?? 0},
+                    {"special", it.IsSpecial}
+                };
+                rows.Add(row);
+            }
+            return new Dictionary<string, object> { { "rows", rows }, { "errors", errors }, { "mode", mode } };
+        }
+
+        static string SafeFullPath(string path)
+        {
+            try { return Path.GetFullPath(path); } catch { return path ?? ""; }
+        }
+
+        static List<object> ItemRows(List<Item> items, Dictionary<string, object> cfg, string mode)
+        {
             var rows = new List<object>();
             foreach (var it in items)
             {
                 rows.Add(new Dictionary<string, object>
                 {
                     {"src", Path.GetFileName(it.Src)},
-                    {"folder", Core.SeriesFolder(it, cfg)},
-                    {"file", Core.BuildFileName(it, cfg)},
+                    {"path", SafeFullPath(it.Src)},
+                    {"series", it.Series},
+                    {"title", it.Title},
+                    {"label", it.Label},
+                    {"folder", mode == "repack" ? Core.RepackFolder(it) : Core.SeriesFolder(it, cfg)},
+                    {"file", mode == "repack" ? Core.RepackFileName(it, cfg) : Core.BuildFileName(it, cfg)},
                     {"pages", it.Pages},
                     {"vol", it.Vol ?? 0},
                     {"special", it.IsSpecial}
                 });
             }
-            return new Dictionary<string, object> { { "rows", rows }, { "errors", errors } };
+            return rows;
         }
 
         // ---------------------------------------------------------------- TCP HTTP
@@ -1045,14 +1095,75 @@ namespace ComicManager
                     body = MiniJson.Serialize(RunPreview(data));
                     return;
                 }
+                /* 转换页扫描源目录：返回按文件列出的「可转换系列」条目（含将被识别与转换的字段）。 */
+                if (req.Path == "/api/convert/scan")
+                {
+                    body = MiniJson.Serialize(Guard(delegate
+                    {
+                        var cfg = LoadConfig();
+                        foreach (var kv in data) if (kv.Key != "items") cfg[kv.Key] = kv.Value;
+                        var mode = Core.GetStr(data, "mode", "convert");
+                        var errors = new List<string>();
+                        var items = mode == "repack"
+                            ? Core.ScanRepack(cfg, errors, null)
+                            : Core.ScanSources(cfg, errors, null);
+                        return new Dictionary<string, object>
+                        {
+                            {"items", ItemRows(items, cfg, mode).ToArray()},
+                            {"errors", errors.ToArray()},
+                            {"mode", mode}
+                        };
+                    }));
+                    return;
+                }
+                /* 转换结果手动编辑后，按当前模板重算未手改的输出文件夹 / 文件名。 */
+                if (req.Path == "/api/convert/names")
+                {
+                    body = MiniJson.Serialize(Guard(delegate
+                    {
+                        var cfg = LoadConfig();
+                        foreach (var kv in data) if (kv.Key != "items") cfg[kv.Key] = kv.Value;
+                        var rows = new List<object>();
+                        foreach (var o in Core.ItemList(data.ContainsKey("items") ? data["items"] : null))
+                        {
+                            var it = new Item
+                            {
+                                Src = Core.GetStr(o, "path", ""),
+                                Series = Core.GetStr(o, "series", ""),
+                                Title = Core.GetStr(o, "title", ""),
+                                Label = Core.GetStr(o, "label", ""),
+                                IsSpecial = Core.GetBool(o, "special", false),
+                                OutFolder = Core.GetBool(o, "folderEdited", false) ? Core.GetStr(o, "folder", "") : "",
+                                OutFile = Core.GetBool(o, "fileEdited", false) ? Core.GetStr(o, "file", "") : ""
+                            };
+                            int n;
+                            if (int.TryParse(Core.GetStr(o, "vol", ""), out n) && n >= 0) it.Vol = n;
+                            rows.Add(new Dictionary<string, object>
+                            {
+                                {"path", it.Src},
+                                {"folder", Core.SeriesFolder(it, cfg)},
+                                {"file", Core.BuildFileName(it, cfg)}
+                            });
+                        }
+                        return new Dictionary<string, object> { { "rows", rows.ToArray() } };
+                    }));
+                    return;
+                }
                 if (req.Path == "/api/start")
                 {
                     lock (StartGate)
                     {
                         if (ArchiveTaskRunning()) { code = 409; body = "{\"err\":\"已有转换或刮削写入任务在跑\"}"; return; }
                         var cfg = LoadConfig();
-                        foreach (var kv in data) cfg[kv.Key] = kv.Value;
+                        object jobItems = null;
+                        foreach (var kv in data)
+                        {
+                            if (kv.Key == "items") { jobItems = kv.Value; continue; }
+                            cfg[kv.Key] = kv.Value;
+                        }
                         SaveConfig(cfg);
+                        /* 选中列表只用于本次任务，不落配置；后台线程按它筛文件 */
+                        if (jobItems != null) cfg["items"] = jobItems;
                         var mode = Core.GetStr(cfg, "mode", "convert");
                         _stop = false;
                         ResetState();

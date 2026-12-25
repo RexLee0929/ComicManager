@@ -99,6 +99,25 @@ overflow:hidden;box-shadow:0 1px 2px rgba(16,24,40,.035)}
 .bottomrow>.spx{grid-column:2}
 .bottomrow>#scProgPanel{grid-column:3}
 .bottomrow>.panel{min-height:0}
+/* 转换页：三栏同刮削页一样可拖分割（列宽变量 --c1 / --c2，双击轨道恢复默认） */
+main.convert{--c1:290px;--c2:400px;
+  grid-template-columns:var(--c1) 11px var(--c2) 11px minmax(0,1fr);
+  column-gap:0;row-gap:0}
+main.convert>section:nth-of-type(1){grid-column:1;grid-row:1}
+main.convert>section:nth-of-type(2){grid-column:3;grid-row:1}
+main.convert>section:nth-of-type(3){grid-column:5;grid-row:1}
+main.convert>.spx[data-sp="c1"]{grid-column:2;grid-row:1}
+main.convert>.spx[data-sp="c2"]{grid-column:4;grid-row:1}
+main.convert .panel.act{flex:none}
+table.convedit{width:100%;border-collapse:collapse;font-size:11.5px}
+table.convedit th{text-align:left;padding:5px 5px;color:var(--muted);font-weight:600;
+border-bottom:1px solid var(--line);position:sticky;top:0;background:#F4F4F4;z-index:1;white-space:nowrap}
+table.convedit td{padding:3px 4px;border-bottom:1px solid var(--line2);vertical-align:middle}
+table.convedit td.mono{font-family:Consolas,"Courier New",monospace;font-size:11px;
+max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+table.convedit td.n{color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+table.convedit input[type=text]{min-height:24px;padding:2px 5px;font-size:11.5px;width:100%}
+table.convedit input[type=checkbox]{width:13px;height:13px;margin:0}
 /* 需要「头部固定 + 列表自己滚」的面板：系列列表、搜索结果都用它 */
 .panel.stack{display:flex;flex-direction:column}
 .panel.stack>*:last-child{min-height:0}
@@ -627,7 +646,7 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
     </div>
   </section>
 
-  <!-- ============================ 格式转换（原有页面保持不变） ============================ -->
+  <!-- ============================ 格式转换 ============================ -->
   <section class="page" id="pg-convert">
     <div class="nav">
       <span class="tab" onclick="go('home')">首页</span>
@@ -638,9 +657,9 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
       <span class="tab" onclick="settings()" title="设置（Ctrl+,）">设置</span>
     </div>
 
-    <main>
-      <!-- 第一栏：任务与路径 -->
-      <section class="col scroll">
+    <main class="convert">
+      <!-- 左栏：任务 / 目录摘要 / 扫描到的源系列 -->
+      <section class="col">
         <div class="panel">
           <h2>任务类型</h2>
           <div class="tabs">
@@ -660,95 +679,40 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
           </div>
         </div>
 
+        <div class="panel stack" style="flex:1 1 0;min-height:0">
+          <h2>系列<span class="cnt" id="convSeriesCount"></span><span class="rt" id="convSeriesHint"></span></h2>
+          <div class="row" style="margin-bottom:6px;align-items:center;flex-wrap:wrap">
+            <button class="mini" id="btnConvScan" onclick="doConvScan()"
+                    title="扫描设置里指定的源目录，按系列列出可转换的文件">扫描目录</button>
+            <button class="mini" onclick="settings('convopt')" title="设置转换选项（目标服务器、文件名模板、打包与性能）">转换选项</button>
+            <span style="flex:1"></span>
+            <button class="mini" onclick="selectAllConvSeries()" title="全选 / 全不选">全选</button>
+          </div>
+          <div class="slist" id="convSeriesList"><div class="empty">先扫描源目录</div></div>
+        </div>
+      </section>
+
+      <!-- 中栏：选中系列将被转换与识别到的信息（可直接修改转换结果） -->
+      <section class="col">
+        <div class="panel stack" style="flex:1 1 0;min-height:0">
+          <h2>转换结果<span class="cnt" id="convItemCount"></span><span class="rt" id="convSelHint"></span></h2>
+          <div class="hint" id="convEditHint">选中左侧要转换的系列（Ctrl / Shift 可多选）；这里只列出会被转换和识别到的信息，可直接修改系列名、卷号、番外、标题、原卷标签与输出名称。</div>
+          <div class="prevwrap" id="convEditBox" style="margin-top:4px"><div class="empty">先在左侧选中要转换的系列</div></div>
+        </div>
+      </section>
+
+      <!-- 右栏：动作、进度与预演结果 -->
+      <section class="col col3">
         <div class="panel act">
           <div class="row">
             <button class="grow" id="btnPrev" onclick="doPreview()">预演</button>
-            <button class="grow primary" id="btnStart" onclick="doStart()">开始</button>
+            <button class="grow primary" id="btnStart" onclick="doStart()">开始转换</button>
             <button id="btnStop" onclick="doStop()" disabled>停止</button>
           </div>
-          <div class="hint">预演只读元数据，不写任何文件。</div>
-        </div>
-      </section>
-
-      <!-- 第二栏：目标与阅读设置 -->
-      <section class="col">
-        <div class="panel">
-          <h2>目标服务器</h2>
-          <div class="seg">
-            <input type="radio" name="target" id="tg_both" value="both"><label for="tg_both">双兼容</label>
-            <input type="radio" name="target" id="tg_kav" value="kavita"><label for="tg_kav">Kavita</label>
-            <input type="radio" name="target" id="tg_kom" value="komga"><label for="tg_kom">Komga</label>
-          </div>
-          <div class="hint" id="targetHint"></div>
-          <div class="field" style="margin-top:9px">
-            <label class="lbl">文件名模板</label>
-            <input type="text" id="tpl">
-            <div class="hint">变量：{series} {vol} {vol3}　·　原卷标签自动加在末尾括号内</div>
-          </div>
+          <div class="hint" id="convActHint">只转换左侧选中的系列；预演只读元数据并刷新结果，不写任何文件。</div>
         </div>
 
-        <div class="panel">
-          <h2>文字与番外</h2>
-          <div class="field">
-            <label class="lbl">繁转简</label>
-            <div class="seg">
-              <input type="radio" name="t2s" id="cc_none" value=""><label for="cc_none">不转</label>
-              <input type="radio" name="t2s" id="cc_tw" value="tw2s"><label for="cc_tw">台湾正体</label>
-              <input type="radio" name="t2s" id="cc_t" value="t2s"><label for="cc_t">通用繁体</label>
-            </div>
-            <div class="hint">含假名的日文标题整条保留。</div>
-            <div class="switch" style="margin-top:6px"><span class="t">卷名 / 话名也转换</span>
-              <input type="checkbox" id="t2sLabel"><label class="track" for="t2sLabel"></label></div>
-            <div class="hint">关掉就保留原始字形，例如 <code>(馮寶寶03)</code>。</div>
-          </div>
-          <div class="field">
-            <label class="lbl">番外 / 特别篇</label>
-            <div class="seg">
-              <input type="radio" name="special" id="sp_series" value="series"><label for="sp_series">独立成系列</label>
-              <input type="radio" name="special" id="sp_num" value="number"><label for="sp_num">接在正传后</label>
-            </div>
-            <div class="hint">「接在正传后」把番外写成 3 → 2.5 这类号，插在正传中间（Komga 档用）。</div>
-          </div>
-          <div class="hint" style="padding-top:2px;border-top:1px solid var(--line2);margin-top:8px">
-            阅读方向（左开 / 右开）不在这里判定：转换只写书名、卷号与页数，
-            方向交给「元数据刮削」按来源资料写进 ComicInfo 的 Manga 字段。
-          </div>
-        </div>
-
-        <div class="panel">
-          <h2>打包与性能</h2>
-          <div class="row" style="align-items:flex-end">
-            <div class="grow">
-              <label class="lbl">压缩方式</label>
-              <div class="seg">
-                <input type="radio" name="compress" id="cp_store" value="store"><label for="cp_store">不压缩</label>
-                <input type="radio" name="compress" id="cp_def" value="deflate"><label for="cp_def">Deflate</label>
-              </div>
-            </div>
-            <div style="width:78px">
-              <label class="lbl">并发数</label>
-              <input type="number" id="jobs" min="1" max="32">
-            </div>
-          </div>
-          <div class="switches">
-            <div class="switch"><span class="t">保留原卷标签</span>
-              <input type="checkbox" id="keepLabel"><label class="track" for="keepLabel"></label></div>
-            <div class="switch"><span class="t">剔除站点水印页</span>
-              <input type="checkbox" id="dropJunk"><label class="track" for="dropJunk"></label></div>
-            <div class="switch"><span class="t">覆盖已存在文件</span>
-              <input type="checkbox" id="overwrite"><label class="track" for="overwrite"></label></div>
-            <div class="switch"><span class="t">只处理前 N 个</span>
-              <input type="checkbox" id="useLimit"><label class="track" for="useLimit"></label></div>
-          </div>
-          <div class="field" id="limitWrap" style="display:none;margin-top:7px">
-            <input type="number" id="limit" min="1">
-          </div>
-        </div>
-      </section>
-
-      <!-- 第三栏：进度与结果 -->
-      <section class="col col3">
-        <div class="panel">
+        <div class="panel stack" style="flex:1 1 0;min-height:0">
           <h2>进度</h2>
           <div class="barwrap"><div class="bar" id="bar"></div></div>
           <div class="stat">
@@ -761,11 +725,14 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
           <div class="log" id="log"><div class="empty">暂无日志</div></div>
         </div>
 
-        <div class="panel">
+        <div class="panel stack" style="flex:1 1 0;min-height:0">
           <h2>预演结果<span class="cnt" id="prevCount"></span></h2>
-          <div class="prevwrap" id="prevBox"><div class="empty">点「预演」查看命名结果</div></div>
+          <div class="prevwrap" id="prevBox"><div class="empty">选好系列后点「预演」</div></div>
         </div>
       </section>
+
+      <div class="spx" data-sp="c1" title="拖动调整「源目录 / 系列」栏宽度（双击恢复默认）"></div>
+      <div class="spx" data-sp="c2" title="拖动调整「转换结果」栏宽度（双击恢复默认）"></div>
     </main>
   </section>
 
@@ -1190,6 +1157,7 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
 
         <div class="sdnGrp">格式转换</div>
         <button data-sec="convert" onclick="settingsTab('convert')">目录与模板</button>
+        <button data-sec="convopt" onclick="settingsTab('convopt')">转换选项</button>
 
         <div class="sdnGrp">元数据刮削</div>
         <button data-sec="scan" onclick="settingsTab('scan')">扫描范围</button>
@@ -1465,7 +1433,84 @@ color:var(--muted);cursor:pointer;user-select:none;line-height:1.4}
           <div class="panel">
             <h2>文件名模板</h2>
             <div class="fld"><label>转换后的文件名</label><input type="text" id="tplMirror" readonly></div>
-            <div class="hint">模板与「目标服务器」联动，在转换页切换目标（双兼容 / Kavita / Komga）时自动换；这里只显示当前值。</div>
+            <div class="hint">模板与「目标服务器」联动，在「设置 → 格式转换 → 转换选项」切换目标（双兼容 / Kavita / Komga）时自动换；这里只显示当前值。</div>
+          </div>
+        </section>
+
+        <section class="ssec" id="sec-convopt">
+          <div class="sdesc"><b>转换选项</b><span>目标服务器、文件名模板、文字与番外以及打包与性能</span></div>
+
+          <div class="panel">
+            <h2>目标服务器</h2>
+            <div class="seg">
+              <input type="radio" name="target" id="tg_both" value="both"><label for="tg_both">双兼容</label>
+              <input type="radio" name="target" id="tg_kav" value="kavita"><label for="tg_kav">Kavita</label>
+              <input type="radio" name="target" id="tg_kom" value="komga"><label for="tg_kom">Komga</label>
+            </div>
+            <div class="hint" id="targetHint"></div>
+            <div class="fld" style="margin-top:9px">
+              <label>文件名模板</label>
+              <input type="text" id="tpl">
+              <div class="hint">变量：{series} {vol} {vol3}　·　原卷标签自动加在末尾括号内</div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h2>文字与番外</h2>
+            <div class="fld">
+              <label>繁转简</label>
+              <div class="seg">
+                <input type="radio" name="t2s" id="cc_none" value=""><label for="cc_none">不转</label>
+                <input type="radio" name="t2s" id="cc_tw" value="tw2s"><label for="cc_tw">台湾正体</label>
+                <input type="radio" name="t2s" id="cc_t" value="t2s"><label for="cc_t">通用繁体</label>
+              </div>
+              <div class="hint">含假名的日文标题整条保留。</div>
+              <div class="switch" style="margin-top:6px"><span class="t">卷名 / 话名也转换</span>
+                <input type="checkbox" id="t2sLabel"><label class="track" for="t2sLabel"></label></div>
+              <div class="hint">关掉就保留原始字形，例如 <code>(馮寶寶03)</code>。</div>
+            </div>
+            <div class="fld">
+              <label>番外 / 特别篇</label>
+              <div class="seg">
+                <input type="radio" name="special" id="sp_series" value="series"><label for="sp_series">独立成系列</label>
+                <input type="radio" name="special" id="sp_num" value="number"><label for="sp_num">接在正传后</label>
+              </div>
+              <div class="hint">「接在正传后」把番外写成 3 → 2.5 这类号，插在正传中间（Komga 档用）。</div>
+            </div>
+            <div class="hint" style="padding-top:2px;border-top:1px solid var(--line2);margin-top:8px">
+              阅读方向（左开 / 右开）不在这里判定：转换只写书名、卷号与页数，
+              方向交给「元数据刮削」按来源资料写进 ComicInfo 的 Manga 字段。
+            </div>
+          </div>
+
+          <div class="panel">
+            <h2>打包与性能</h2>
+            <div class="row" style="align-items:flex-end">
+              <div class="grow">
+                <label class="lbl">压缩方式</label>
+                <div class="seg">
+                  <input type="radio" name="compress" id="cp_store" value="store"><label for="cp_store">不压缩</label>
+                  <input type="radio" name="compress" id="cp_def" value="deflate"><label for="cp_def">Deflate</label>
+                </div>
+              </div>
+              <div style="width:78px">
+                <label class="lbl">并发数</label>
+                <input type="number" id="jobs" min="1" max="32">
+              </div>
+            </div>
+            <div class="switches">
+              <div class="switch"><span class="t">保留原卷标签</span>
+                <input type="checkbox" id="keepLabel"><label class="track" for="keepLabel"></label></div>
+              <div class="switch"><span class="t">剔除站点水印页</span>
+                <input type="checkbox" id="dropJunk"><label class="track" for="dropJunk"></label></div>
+              <div class="switch"><span class="t">覆盖已存在文件</span>
+                <input type="checkbox" id="overwrite"><label class="track" for="overwrite"></label></div>
+              <div class="switch"><span class="t">只处理前 N 个</span>
+                <input type="checkbox" id="useLimit"><label class="track" for="useLimit"></label></div>
+            </div>
+            <div class="fld" id="limitWrap" style="display:none;margin-top:7px">
+              <input type="number" id="limit" min="1">
+            </div>
           </div>
         </section>
 
@@ -1687,6 +1732,10 @@ function go(page){
   });
   closeConfirm();
   if ($('settings').classList.contains('on')) $('settings').classList.remove('on');
+  if (page === 'convert'){
+    convLayoutBind();
+    requestAnimationFrame(function(){ convLayoutInit(); });
+  }
   if (page === 'scrape'){
     pollScrape();
     layoutBind();
@@ -1716,7 +1765,7 @@ function setMode(m, silent){
   $('srcHint').textContent = m === 'convert'
     ? '可添加多个目录，递归查找其中的 EPUB。' : '可添加多个目录，递归查找其中的 CBZ。';
   $('btnPrev').style.display = m === 'convert' ? '' : 'none';
-  if (!silent) saveCfg();
+  if (!silent){ resetConvScan(); saveCfg(); }
   report();
 }
 
@@ -2043,40 +2092,355 @@ async function loadCfg(){
   go('home');   /* 需求：启动不直接进那两个大页面，先停在首页 */
 }
 
-async function doPreview(){
+/* ================================================================
+   转换页：扫描源目录 → 左侧选中系列（支持多选）→ 中间编辑结果 → 预演 / 开始
+   ================================================================ */
+let CONV_ITEMS = [], CONV_GROUPS = [], CONV_SEL = -1, CONV_ANCHOR = -1;
+let CONV_MULTI = new Set(), CONV_SCAN_BUSY = false, CONV_NAME_SEQ = 0;
+
+function convCfgPayload(extra){
   const cfg = getCfg();
-  if (!cfg.sources.length){ toast('请先添加源目录'); return; }
-  $('prevBox').innerHTML = '<div class="empty">扫描中…</div>';
-  const j = await (await fetch('/api/preview', {method:'POST',
-    headers:{'Content-Type':'application/json'}, body: JSON.stringify(cfg)})).json();
-  if (j.err){ $('prevBox').innerHTML = '<div class="empty">出错：' + esc(j.err) + '</div>'; return; }
-  const rows = j.rows || [];
-  $('prevCount').textContent = '　共 ' + rows.length + ' 个';
-  if (!rows.length){ $('prevBox').innerHTML = '<div class="empty">没有找到文件</div>'; return; }
-  /* 方向列已经取消（判定挪到刮削页），这里只留卷号与页数 */
-  let h = '<table class="prev"><thead><tr><th>系列目录</th><th>文件名</th><th>卷</th><th>页</th></tr></thead><tbody>';
-  rows.slice(0, 600).forEach(x => {
-    h += '<tr><td>' + esc(x.folder) + (x.special ? ' <span class="pill">番外</span>' : '') + '</td>'
-       + '<td>' + esc(x.file) + '</td>'
-       + '<td class="n">' + (x.vol || '—') + '</td>'
-       + '<td class="n">' + x.pages + '</td></tr>';
+  cfg.mode = MODE;
+  return Object.assign(cfg, extra || {});
+}
+function convSelectedGroups(){
+  return CONV_GROUPS.filter(function(g){ return CONV_MULTI.has(g.key); });
+}
+function convItemPayload(it){
+  return {
+    path: it.path, series: it.series || '',
+    vol: it.vol == null ? '' : String(it.vol), special: !!it.special,
+    title: it.title || '', label: it.label || '',
+    folderEdited: !!it.folderEdited, fileEdited: !!it.fileEdited,
+    folder: it.folder || '', file: it.file || ''
+  };
+}
+function convSelectedItems(){
+  const out = [];
+  convSelectedGroups().forEach(function(g){
+    g.items.forEach(function(it){ out.push(convItemPayload(it)); });
+  });
+  return out;
+}
+function buildConvGroups(){
+  const map = new Map();
+  CONV_ITEMS.forEach(function(it){
+    const key = it.group || it.series || '(未命名)';
+    let g = map.get(key);
+    if (!g){ g = {key: key, name: key, items: []}; map.set(key, g); }
+    g.items.push(it);
+  });
+  CONV_GROUPS = [...map.values()];
+}
+function renderConvSeries(){
+  const box = $('convSeriesList');
+  if (!CONV_GROUPS.length){
+    box.innerHTML = '<div class="empty">' + (CONV_SCAN_BUSY ? '扫描中…' : '先扫描源目录') + '</div>';
+    $('convSeriesCount').textContent = '';
+    renderConvEdits();
+    return;
+  }
+  $('convSeriesCount').textContent = '　' + CONV_GROUPS.length + ' 个';
+  let h = '';
+  CONV_GROUPS.forEach(function(g, i){
+    const sp = g.items.filter(function(x){ return x.special; }).length;
+    h += '<div class="srow' + (i === CONV_SEL ? ' on' : '') + (CONV_MULTI.has(g.key) ? ' sel' : '')
+       + '" onclick="convSeriesClick(event,' + i + ')">'
+       + '<div class="nm"><div class="n1">' + esc(g.name) + '</div></div>'
+       + (sp ? '<span class="pill" title="这个系列里有 ' + sp + ' 个番外">番外 ' + sp + '</span>' : '')
+       + '<span class="ct">' + g.items.length + ' 本</span></div>';
+  });
+  box.innerHTML = h;
+  renderConvEdits();
+}
+function convSeriesClick(ev, i){
+  const g = CONV_GROUPS[i];
+  if (!g) return;
+  if (ev.shiftKey && CONV_ANCHOR >= 0){
+    const a = Math.min(CONV_ANCHOR, i), b = Math.max(CONV_ANCHOR, i);
+    for (let k = a; k <= b; k++) CONV_MULTI.add(CONV_GROUPS[k].key);
+    CONV_SEL = i;
+  } else if (ev.ctrlKey || ev.metaKey){
+    if (CONV_MULTI.has(g.key)) CONV_MULTI.delete(g.key); else CONV_MULTI.add(g.key);
+    CONV_ANCHOR = i;
+    CONV_SEL = CONV_MULTI.size ? i : -1;
+  } else {
+    CONV_MULTI.clear(); CONV_MULTI.add(g.key);
+    CONV_SEL = i; CONV_ANCHOR = i;
+  }
+  renderConvSeries();
+}
+function selectAllConvSeries(){
+  if (!CONV_GROUPS.length){ toast('先扫描源目录'); return; }
+  const all = CONV_GROUPS.every(function(g){ return CONV_MULTI.has(g.key); });
+  CONV_MULTI.clear();
+  if (!all){
+    CONV_GROUPS.forEach(function(g){ CONV_MULTI.add(g.key); });
+    if (CONV_SEL < 0) CONV_SEL = 0;
+  } else { CONV_SEL = -1; CONV_ANCHOR = -1; }
+  renderConvSeries();
+  toast(CONV_MULTI.size ? '已选 ' + CONV_MULTI.size + ' 个系列' : '已取消全选');
+}
+function convFieldEl(idx, col){
+  return document.querySelector('#convEditBox [data-idx="' + idx + '"][data-col="' + col + '"]');
+}
+function convEdit(idx, field, value, edited){
+  const it = CONV_ITEMS[idx];
+  if (!it) return;
+  if (field === 'special') it.special = !!value;
+  else it[field] = value;
+  if (edited === 'folder') it.folderEdited = true;
+  if (edited === 'file') it.fileEdited = true;
+  if (field === 'series' || field === 'vol' || field === 'special' || field === 'label')
+    convRefreshNames(it);
+}
+async function convRefreshNames(it){
+  if (MODE !== 'convert') return;
+  if (it.folderEdited && it.fileEdited) return;
+  const idx = CONV_ITEMS.indexOf(it);
+  if (idx < 0) return;
+  const tick = ++CONV_NAME_SEQ;
+  it._nameTick = tick;
+  try {
+    const j = await api('/api/convert/names', convCfgPayload({items: [convItemPayload(it)]}));
+    if (it._nameTick !== tick) return;
+    const r = j && j.rows && j.rows[0];
+    if (!r) return;
+    if (!it.folderEdited){
+      it.folder = r.folder || '';
+      const e = convFieldEl(idx, 'folder'); if (e) e.value = it.folder;
+    }
+    if (!it.fileEdited){
+      it.file = r.file || '';
+      const e = convFieldEl(idx, 'file'); if (e) e.value = it.file;
+    }
+  } catch(e){}
+}
+function renderConvEdits(){
+  const box = $('convEditBox');
+  const groups = convSelectedGroups();
+  const total = groups.reduce(function(n, g){ return n + g.items.length; }, 0);
+  $('convItemCount').textContent = total ? '　' + total + ' 项' : '';
+  $('convSelHint').textContent = groups.length ? '已选 ' + groups.length + ' 个系列' : '';
+  if (!CONV_ITEMS.length){
+    box.innerHTML = '<div class="empty">先扫描源目录</div>';
+    return;
+  }
+  if (!groups.length){
+    box.innerHTML = '<div class="empty">在左侧选中要转换的系列（Ctrl / Shift 可多选）</div>';
+    return;
+  }
+  const dis = MODE === 'repack' ? ' disabled' : '';
+  let h = '<table class="convedit"><thead><tr>'
+        + '<th style="min-width:110px">源文件</th><th style="min-width:120px">系列名</th>'
+        + '<th style="width:52px">卷</th><th style="width:42px">番外</th><th style="min-width:130px">标题</th>'
+        + '<th style="min-width:80px">原卷标签</th><th style="min-width:120px">输出文件夹</th>'
+        + '<th style="min-width:150px">输出文件名</th><th style="width:44px">页数</th></tr></thead><tbody>';
+  groups.forEach(function(g){
+    g.items.forEach(function(it){
+      const idx = CONV_ITEMS.indexOf(it);
+      h += '<tr data-row="' + idx + '">'
+        + '<td class="mono" title="' + esc(it.path) + '">' + esc(it.src) + '</td>'
+        + '<td><input type="text" data-idx="' + idx + '" data-col="series" value="' + esc(it.series || '')
+        + '" oninput="convEdit(' + idx + ',\'series\',this.value)"' + dis + '></td>'
+        + '<td><input type="text" data-idx="' + idx + '" data-col="vol" value="' + esc(it.vol == null ? '' : it.vol)
+        + '" oninput="convEdit(' + idx + ',\'vol\',this.value)"' + dis + '></td>'
+        + '<td style="text-align:center"><input type="checkbox" data-idx="' + idx + '" data-col="special"'
+        + (it.special ? ' checked' : '') + ' onchange="convEdit(' + idx + ',\'special\',this.checked)"' + dis + '></td>'
+        + '<td><input type="text" data-idx="' + idx + '" data-col="title" value="' + esc(it.title || '')
+        + '" oninput="convEdit(' + idx + ',\'title\',this.value)"' + dis + '></td>'
+        + '<td><input type="text" data-idx="' + idx + '" data-col="label" value="' + esc(it.label || '')
+        + '" oninput="convEdit(' + idx + ',\'label\',this.value)"' + dis + '></td>'
+        + '<td><input type="text" data-idx="' + idx + '" data-col="folder" value="' + esc(it.folder || '')
+        + '" oninput="convEdit(' + idx + ',\'folder\',this.value,\'folder\')"' + dis + '></td>'
+        + '<td><input type="text" data-idx="' + idx + '" data-col="file" value="' + esc(it.file || '')
+        + '" oninput="convEdit(' + idx + ',\'file\',this.value,\'file\')"' + dis + '></td>'
+        + '<td class="n">' + (it.pages || 0) + '</td></tr>';
+    });
   });
   h += '</tbody></table>';
-  if (rows.length > 600) h += '<div class="hint">仅显示前 600 条</div>';
-  $('prevBox').innerHTML = h;
+  if (MODE === 'repack')
+    h += '<div class="hint" style="padding:6px 8px">格式互转按原始 ComicInfo 执行，这里只列出结果；切回 EPUB→CBZ 可手动修改。</div>';
+  box.innerHTML = h;
 }
-
+async function doConvScan(){
+  if (CONV_SCAN_BUSY) return;
+  const srcs = [...document.querySelectorAll('#srcList input')].map(function(i){ return i.value.trim(); }).filter(Boolean);
+  if (!srcs.length){ toast('请在「设置 → 格式转换 → 目录与模板」里添加源目录'); settings('convert'); return; }
+  CONV_SCAN_BUSY = true;
+  $('convSeriesList').innerHTML = '<div class="empty">扫描中…</div>';
+  $('convSeriesHint').textContent = '';
+  try {
+    const j = await api('/api/convert/scan', convCfgPayload());
+    if (!j || j.err){
+      $('convSeriesList').innerHTML = '<div class="empty">出错：' + esc((j && j.err) || '扫描失败') + '</div>';
+      return;
+    }
+    CONV_ITEMS = (j.items || []).map(function(x){
+      return Object.assign({}, x, {group: x.series || x.src || '', folderEdited: false, fileEdited: false});
+    });
+    buildConvGroups();
+    CONV_SEL = -1; CONV_ANCHOR = -1; CONV_MULTI = new Set();
+    CONV_SCAN_BUSY = false;
+    renderConvSeries();
+    $('convSeriesHint').textContent = CONV_GROUPS.length + ' 个系列 · ' + CONV_ITEMS.length + ' 本'
+      + (j.errors && j.errors.length ? ' · ' + j.errors.length + ' 个失败' : '');
+  } catch(e){
+    $('convSeriesList').innerHTML = '<div class="empty">出错：' + esc((e && e.message) || e) + '</div>';
+  } finally { CONV_SCAN_BUSY = false; }
+}
+function resetConvScan(){
+  CONV_ITEMS = []; CONV_GROUPS = []; CONV_SEL = -1; CONV_ANCHOR = -1; CONV_MULTI = new Set();
+  $('convSeriesList').innerHTML = '<div class="empty">先扫描源目录</div>';
+  $('convSeriesCount').textContent = '';
+  $('convSeriesHint').textContent = '';
+  $('convItemCount').textContent = '';
+  $('convSelHint').textContent = '';
+  $('convEditBox').innerHTML = '<div class="empty">先在左侧选中要转换的系列</div>';
+  $('prevBox').innerHTML = '<div class="empty">选好系列后点「预演」</div>';
+  $('prevCount').textContent = '';
+}
+async function doPreview(){
+  if (MODE !== 'convert'){ toast('格式互转不使用预演，选好系列后直接开始转换'); return; }
+  const items = convSelectedItems();
+  if (!items.length){ toast('请先扫描并在左侧选中要转换的系列'); return; }
+  $('prevBox').innerHTML = '<div class="empty">预演中…</div>';
+  try {
+    const j = await api('/api/preview', convCfgPayload({items: items}));
+    if (j.err){ $('prevBox').innerHTML = '<div class="empty">出错：' + esc(j.err) + '</div>'; return; }
+    const rows = j.rows || [];
+    $('prevCount').textContent = '　共 ' + rows.length + ' 个';
+    if (!rows.length){ $('prevBox').innerHTML = '<div class="empty">选中系列没有可转换的文件</div>'; return; }
+    let h = '<table class="prev"><thead><tr><th>系列目录</th><th>文件名</th><th>卷</th><th>页</th></tr></thead><tbody>';
+    rows.slice(0, 600).forEach(function(x){
+      h += '<tr><td>' + esc(x.folder) + (x.special ? ' <span class="pill">番外</span>' : '') + '</td>'
+        + '<td>' + esc(x.file) + '</td>'
+        + '<td class="n">' + ((x.vol == null || x.vol === '') ? '—' : x.vol) + '</td>'
+        + '<td class="n">' + x.pages + '</td></tr>';
+    });
+    h += '</tbody></table>';
+    if (rows.length > 600) h += '<div class="hint">仅显示前 600 条</div>';
+    $('prevBox').innerHTML = h;
+  } catch(e){
+    $('prevBox').innerHTML = '<div class="empty">出错：' + esc((e && e.message) || e) + '</div>';
+  }
+}
 async function doStart(){
+  const items = convSelectedItems();
+  if (!items.length){ toast('请先扫描并在左侧选中要转换的系列'); return; }
   const cfg = getCfg();
   if (!cfg.sources.length){ toast('请先添加源目录'); return; }
   if (!cfg.out){ toast('请填写输出目录'); return; }
   $('btnStart').disabled = true; $('btnStop').disabled = false;
-  const j = await (await fetch('/api/start', {method:'POST',
-    headers:{'Content-Type':'application/json'}, body: JSON.stringify(cfg)})).json();
-  if (j.err){ toast(j.err, 3200); $('btnStart').disabled = false; }
+  try {
+    const j = await api('/api/start', convCfgPayload({items: items}));
+    if (j.err){ toast(j.err, 3200); $('btnStart').disabled = false; }
+  } catch(e){
+    toast('启动失败：' + ((e && e.message) || e), 3200);
+    $('btnStart').disabled = false;
+  }
 }
 
 async function doStop(){ await fetch('/api/stop', {method:'POST', body:'{}'}); }
+
+/* ---------- 转换页三栏布局：可拖动调整间距，双击恢复默认 ---------- */
+const LAY_CONV = {key: 'cm.layout.convert', v: null, used: null};
+function convLayoutMain(){ return document.querySelector('main.convert'); }
+function convLayoutBounds(){
+  const el = convLayoutMain();
+  if (!el) return null;
+  const W = el.clientWidth - 22;
+  const v = LAY_CONV.v || (LAY_CONV.v = {});
+  const c1 = v.c1 || 0, c2 = v.c2 || 0;
+  return {
+    c1: [200, Math.max(200, W - 22 - c2 - 300)],
+    c2: [260, Math.max(260, W - 22 - c1 - 300)]
+  };
+}
+function convLayoutApply(){
+  const el = convLayoutMain();
+  if (!el || !LAY_CONV.v) return;
+  const b = convLayoutBounds();
+  if (!b) return;
+  const used = {
+    c1: clampNum(LAY_CONV.v.c1, b.c1[0], b.c1[1]),
+    c2: clampNum(LAY_CONV.v.c2, b.c2[0], b.c2[1])
+  };
+  LAY_CONV.used = used;
+  el.style.setProperty('--c1', Math.round(used.c1) + 'px');
+  el.style.setProperty('--c2', Math.round(used.c2) + 'px');
+}
+function convLayoutInit(){
+  const el = convLayoutMain();
+  if (!el) return;
+  const secs = el.querySelectorAll('section');
+  if (secs.length < 3 || el.clientWidth < 200 || el.clientHeight < 200) return;
+  if (LAY_CONV.v && LAY_CONV.v.c1){ convLayoutApply(); return; }
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(LAY_CONV.key) || '{}') || {}; } catch(e){ saved = {}; }
+  LAY_CONV.v = {
+    c1: saved.c1 || secs[0].getBoundingClientRect().width,
+    c2: saved.c2 || secs[1].getBoundingClientRect().width
+  };
+  convLayoutApply();
+}
+function convLayoutBind(){
+  document.querySelectorAll('main.convert .spx').forEach(function(sp){
+    if (sp._bound) return;
+    sp._bound = true;
+    const kind = sp.dataset.sp;
+    sp.addEventListener('pointerdown', function(e){
+      if (e.button !== 0) return;
+      const el = convLayoutMain();
+      if (!el) return;
+      convLayoutInit();
+      if (!LAY_CONV.v) return;
+      const secs = el.querySelectorAll('section');
+      if (secs.length < 2) return;
+      const v0 = {
+        c1: secs[0].getBoundingClientRect().width,
+        c2: secs[1].getBoundingClientRect().width
+      };
+      const x0 = e.clientX;
+      sp.classList.add('drag');
+      document.body.classList.add('col-resize');
+      try { sp.setPointerCapture(e.pointerId); } catch(err){}
+      function move(ev){
+        if (kind === 'c1') LAY_CONV.v.c1 = v0.c1 + (ev.clientX - x0);
+        else if (kind === 'c2') LAY_CONV.v.c2 = v0.c2 + (ev.clientX - x0);
+        convLayoutApply();
+      }
+      function up(){
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        sp.classList.remove('drag');
+        document.body.classList.remove('col-resize');
+        if (LAY_CONV.used) LAY_CONV.v = Object.assign({}, LAY_CONV.used);
+        try { localStorage.setItem(LAY_CONV.key, JSON.stringify(LAY_CONV.used || {})); } catch(err){}
+      }
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+      e.preventDefault();
+    });
+    sp.addEventListener('dblclick', function(e){
+      e.preventDefault();
+      const el = convLayoutMain();
+      if (!el) return;
+      const secs = el.querySelectorAll('section');
+      if (secs.length < 2) return;
+      ['--c1', '--c2'].forEach(function(k){ el.style.removeProperty(k); });
+      LAY_CONV.v = {
+        c1: secs[0].getBoundingClientRect().width,
+        c2: secs[1].getBoundingClientRect().width
+      };
+      convLayoutApply();
+      try { localStorage.removeItem(LAY_CONV.key); } catch(err){}
+      toast('布局已恢复默认');
+    });
+  });
+}
 
 let lastLog = -1;
 async function poll(){
@@ -6374,7 +6738,10 @@ function layoutBind(){
 }
 
 /* 窗口大小变了只重新夹一遍，不改用户记下的尺寸 —— 再放大回来能回到原来的比例 */
-window.addEventListener('resize', function(){ if (PAGE === 'scrape') layoutApply(); });
+window.addEventListener('resize', function(){
+  if (PAGE === 'convert') convLayoutApply();
+  else if (PAGE === 'scrape') layoutApply();
+});
 
 /* ---------- 刮削进度 ---------- */
 let SC_WRITE = null; // 已受理的写入；等完成后才更新磁盘基线
@@ -6736,6 +7103,7 @@ window.UI = {
 
 loadCfg().then(() => { report(); syncTermWidth(); renderRenTokens(); });
 layoutBind();     /* 轨道绑定与页面无关，先绑好；真正量尺寸在进入刮削页时做 */
+convLayoutBind();
 /* 外部 id 改动后，系列链接框跟着重算：删 id → 那条链接消失，补 id → 链接出现 */
 ['bangumiId', 'mangaUpdatesId', 'mangaDexId', 'kxxId', 'aniListId', 'malId', 'mangaBakaId']
   .forEach(function(k){
