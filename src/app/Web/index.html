@@ -4189,6 +4189,7 @@ function syncPerFileFields(){
       } else {
         vTip = '番外（SP）：Komga 档保留卷号，话号按 x.5 排在正传之间';
       }
+      if (num) num.value = f.number || '';
       nTip = '番外（SP）：话号用于 Specials 区排序，不套用「不写 Number」';
     } else if (kind === 'oneshot'){
       if (vol) vol.value = '';
@@ -4197,12 +4198,18 @@ function syncPerFileFields(){
       vDis = nDis = vMut = nMut = true;
       vTip = nTip = 'One-Shot：卷号与话号为空';
     } else if (kind === 'tpb'){
+      if (vol) vol.value = f.volume || '';
+      if (num) num.value = f.number || '';
       vTip = nTip = 'TPB：卷号与话号需手动填写，不自动生成';
     } else if (kind === 'normal' && skip){
       if (num) num.value = '';
       nDis = true; nMut = true;
       nTip = '「不写 Number」只作用于普通类型：普通册只写卷号，话号清空、不落盘（模型里的原值保留，关掉开关会恢复）';
+    } else if (kind === 'normal'){
+      if (num) num.value = f.number || '';
     } else if (kind === 'other'){
+      if (vol) vol.value = f.volume || '';
+      if (num) num.value = f.number || '';
       vTip = nTip = '该特殊类型不套用「不写 Number」，卷号与话号按填写值写入';
     }
     if (vol){
@@ -4308,6 +4315,7 @@ function readForm(){
     const refreshTitle = volume !== (f.volume || '') || format !== (f.format || '');
     if (kind === 'special' && kav){
       f.volume = '0';
+      f.number = $('f_number').value.trim();
     } else if (kind === 'oneshot'){
       f.volume = ''; f.number = '';
     } else {
@@ -7389,9 +7397,17 @@ document.addEventListener('change', e => {
   if (e.target.id === 'stSkipNum'){ syncPerFileFields(); saveCfg(); return; }
   if (e.target.id === 'f_format'){
     const f0 = activeFile();
-    /* 切到 TPB：清掉之前自动生成的号，强制重新手填（普通切换不清，保留用户已填的值） */
-    if (f0 && f0.path === SHOWN_FILE && fileFormatKind(e.target.value) === 'tpb'){
-      $('f_volume').value = ''; $('f_number').value = '';
+    if (f0 && f0.path === SHOWN_FILE){
+      const kind = fileFormatKind(e.target.value);
+      if (kind === 'tpb' || kind === 'oneshot'){
+        /* 切到 TPB / OneShot：清掉之前自动生成的号，强制重新手填 */
+        $('f_volume').value = ''; $('f_number').value = '';
+      } else {
+        /* 从普通 + 不写 Number 切回 SP 等时，先把模型里保存的话号恢复到输入框，避免被读成空值 */
+        $('f_number').value = f0.number || '';
+        if (kind === 'special' && SC.target !== 'komga') $('f_volume').value = '0';
+        else $('f_volume').value = f0.volume || '';
+      }
     }
     META = readForm();
     syncPerFileFields();

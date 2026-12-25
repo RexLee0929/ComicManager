@@ -449,7 +449,7 @@ window.addEventListener('load', () => setTimeout(async () => {
     selectFile(0);
     check($('stSkipNum').checked && $('f_format').value === '' && $('f_number').value === ''
       && $('f_number').disabled && !$('f_volume').disabled, 'normal + skipNumber clears and disables number only');
-    check(fmtSet.files[0].number === '7' && buildJob(fmtSet, readForm(), 0).files[0].number === '7',
+    check(SERIES[0].files[0].number === '7' && buildJob(SERIES[0], readForm(), 0).files[0].number === '7',
       'normal skipNumber keeps model number so it can be restored later');
     selectFile(1);
     check($('f_volume').value === '0' && $('f_volume').disabled
@@ -477,6 +477,12 @@ window.addEventListener('load', () => setTimeout(async () => {
     $('f_format').value = 'Special';
     $('f_format').dispatchEvent(new Event('change', {bubbles:true}));
     check($('f_volume').value === '0' && $('f_volume').disabled, 'switching to SP shows volume 0 live');
+    $('f_number').value = '12'; $('f_number').dispatchEvent(new Event('input', {bubbles:true}));
+    check(SERIES[0].files[1].number === '12', 'SP number remains editable and persists to model');
+    selectFile(0);
+    $('stSkipNum').checked = false; $('stSkipNum').dispatchEvent(new Event('change', {bubbles:true}));
+    check($('f_number').value === '7' && !$('f_number').disabled, 'toggling skipNumber off restores visible number immediately');
+    $('stSkipNum').checked = true; $('stSkipNum').dispatchEvent(new Event('change', {bubbles:true}));
     report.textContent = 'PASS';
   } catch (e) { report.textContent = e.stack || String(e); }
   document.body.appendChild(report);
